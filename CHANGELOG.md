@@ -1,3 +1,54 @@
+## [1.4.143] - 2026-12-01
+
+### 项目隔离：步骤 4d 血战/定缺流程迁移（用户 01-01）
+
+#### 内容
+
+**新增共享层** `robot/projects/blood_battle_flow.py`
+```
+BloodBattleMixin
+  · BLOOD_MIN_ALIVE = 2
+  · should_continue_blood_battle(ctx) —— 剩余未胡 >= 2 就继续
+```
+
+**归属修正**：血战继续判定**不属于血战麻将专属** ——
+荣昌系 3/4 人局也是血战 → 抽成共享 Mixin，由三个血战类型项目继承：
+
+| 项目 | blood_battle_flow | baoting_flow |
+|---|---|---|
+| 血战麻将 | ✅ | ❌ |
+| 荣昌麻将 | ✅ | ✅ |
+| 荣昌幺鸡变 | ✅ | ✅ |
+| 綦江麻将 | ❌ | ❌ |
+
+**定缺决策**（血战麻将专属）
+```
+mj_xuezhan.py 新增 choose_dingque_suit(ctx)
+  · 选手中张数最少的花色；并列随机
+  · 手牌未识别到 → None（调用方重试，绝不瞎选）
+  · 只统计当前规则启用的花色（2 人局只有条/筒）
+```
+
+**接线**（robot_main）
+```
+· 新增 _handler_call(method, default, *args)  通用 handler 调用入口
+· _choose_dingque    → handler.choose_dingque_suit
+· should_continue_blood_battle（Poco + 识图两处）
+                     → handler.should_continue_blood_battle
+· 全部带回落（未实现/异常 → 原逻辑）
+```
+
+#### 测试
+
+```
+test_mj_projects.py 新增 3 项：
+  血战流程隔离 / BLOOD_MIN_ALIVE=2 / 定缺只在血战
+测试总计 12 个文件 / 76 项断言，全 PASS
+```
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.142] - 2026-12-01
 
 ### 停止按钮二次修复 + 设置按钮 + 步骤 4c 报听流程迁移（用户 01-01）

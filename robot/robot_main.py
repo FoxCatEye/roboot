@@ -2211,7 +2211,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         策略（用户确认）：选手牌中**张数最少**的花色作为缺门；
         若最少的花色有多个（并列），随机选其中一个。
+
+        **项目隔离（步骤 4d，用户 01-01）**：优先走
+        `handler.choose_dingque_suit()`（血战麻将实现）；
+        其他项目未实现 → 回落下方原逻辑。
         """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "choose_dingque_suit"):
+                _r = _h.choose_dingque_suit(_HCtx(self))
+                if _r is not None:
+                    return _r
+        except Exception as _e:
+            logger.debug("[项目隔离] choose_dingque_suit 回落：%s", _e)
         try:
             import random as _random
             snap = getattr(self, "_last_snapshot", None)
@@ -5873,7 +5889,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 # → 误判 True → 走"血战继续对局"分支 →
                                 # 不点番鸡、不进重开局 → 全场卡死。
                                 if self._is_blood_battle():
-                                    cb = self.scheduler.should_continue_blood_battle()
+                                    # **项目隔离（步骤 4d）**：优先走 handler
+                                    _hb = self._handler_call(
+                                        "should_continue_blood_battle", None)
+                                    if _hb is not None:
+                                        cb = bool(_hb)
+                                    else:
+                                        cb = self.scheduler.should_continue_blood_battle()
                             except Exception:
                                 cb = False
                             if not cb:
@@ -6275,7 +6297,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         pass
                     if self._is_blood_battle():
                         try:
-                            continue_battle = self.scheduler.should_continue_blood_battle()
+                            # **项目隔离（步骤 4d）**：优先走 handler
+                            _hb2 = self._handler_call(
+                                "should_continue_blood_battle", None)
+                            if _hb2 is not None:
+                                continue_battle = bool(_hb2)
+                            else:
+                                continue_battle =                                     self.scheduler.should_continue_blood_battle()
                         except Exception as ex:
                             logger.debug("[血战] 判定继续对局失败：%s", ex)
                             continue_battle = False

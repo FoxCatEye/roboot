@@ -173,6 +173,34 @@ def test_baoting_threshold():
         assert h.BAOTING_CONFLICT_RADIUS == 40, "互斥半径应为 40"
 
 
+def test_blood_battle_flow_isolated():
+    """血战继续判定只在血战类型实现（blood_battle_flow 隔离）。"""
+    for pid in ("xuezhan_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian"):
+        h = get_handler(pid)
+        assert handler_implements(h, "should_continue_blood_battle"),             "%s 应实现 should_continue_blood_battle" % pid
+    h = get_handler("qijiang_mahjong")
+    assert not handler_implements(h, "should_continue_blood_battle"),         "綦江不应实现血战继续判定"
+
+
+def test_blood_min_alive():
+    """血战继续规则：剩余未胡 >= 2。"""
+    for pid in ("xuezhan_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian"):
+        h = get_handler(pid)
+        assert h.BLOOD_MIN_ALIVE == 2, "应为 2"
+
+
+def test_dingque_only_xuezhan():
+    """定缺决策只在血战麻将实现。"""
+    h = get_handler("xuezhan_mahjong")
+    assert handler_implements(h, "choose_dingque_suit"),         "血战应实现定缺决策"
+    for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian"):
+        assert not handler_implements(
+            get_handler(pid), "choose_dingque_suit"),             "%s 不应实现定缺决策" % pid
+
+
 def test_yaodiren_has_no_rule_flag():
     """幺地人没实现 rule_flag（麻将专属能力，不串味）。"""
     h = get_handler("yaodiren")
@@ -193,6 +221,9 @@ def main():
         test_fanji_animation_config,
         test_baoting_flow_isolated,
         test_baoting_threshold,
+        test_blood_battle_flow_isolated,
+        test_blood_min_alive,
+        test_dingque_only_xuezhan,
         test_yaodiren_has_no_rule_flag,
     ]
     failed = 0

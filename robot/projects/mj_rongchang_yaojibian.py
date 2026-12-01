@@ -17,10 +17,11 @@ from __future__ import annotations
 from typing import Optional
 
 from robot.projects.base import HandlerContext, ProjectHandler
+from robot.projects.blood_battle_flow import BloodBattleMixin
 from robot.projects.baoting_flow import RongchangBaotingMixin
 
 
-class RongchangYaojibianHandler(RongchangBaotingMixin, ProjectHandler):
+class RongchangYaojibianHandler(BloodBattleMixin, RongchangBaotingMixin, ProjectHandler):
     """荣昌幺鸡变（含报听流程）。"""
 
     id = "rongchang_yaojibian"
