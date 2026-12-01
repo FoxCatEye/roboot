@@ -135,6 +135,26 @@ def test_projects_isolated():
     assert blood2 == ["xuezhan_mahjong"],         "2 人时只有血战麻将血战，实际 %s" % blood2
 
 
+def test_only_qijiang_has_fanji_flow():
+    """只有綦江实现 run_fanji_flow / on_hu（番鸡流程隔离）。"""
+    qj = get_handler("qijiang_mahjong")
+    assert handler_implements(qj, "run_fanji_flow"),         "綦江应实现 run_fanji_flow"
+    assert handler_implements(qj, "on_hu"), "綦江应实现 on_hu"
+    for pid in ("rongchang_mahjong", "rongchang_yaojibian",
+                "xuezhan_mahjong"):
+        h = get_handler(pid)
+        assert not handler_implements(h, "run_fanji_flow"),             "%s 不应实现番鸡流程" % pid
+        assert not handler_implements(h, "on_hu"),             "%s 不应实现番鸡 on_hu" % pid
+
+
+def test_fanji_animation_config():
+    """綦江番鸡参数（动画 3 秒 / 重试 6 次）。"""
+    qj = get_handler("qijiang_mahjong")
+    assert qj.FANJI_ANIMATION_SEC == 3.0
+    assert qj.FANJI_FIND_RETRY == 6
+    assert qj.FANJI_FIND_INTERVAL == 0.5
+
+
 def test_yaodiren_has_no_rule_flag():
     """幺地人没实现 rule_flag（麻将专属能力，不串味）。"""
     h = get_handler("yaodiren")
@@ -151,6 +171,8 @@ def main():
         test_rongchang_yaojibian_flags,
         test_xuezhan_flags,
         test_projects_isolated,
+        test_only_qijiang_has_fanji_flow,
+        test_fanji_animation_config,
         test_yaodiren_has_no_rule_flag,
     ]
     failed = 0

@@ -9622,6 +9622,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     def _run_fanji_flow(self) -> bool:
         """番鸡流程：点「番鸡」按钮 → 播动画 3 秒（可点击关闭）→ 进结算。
 
+        **项目隔离（步骤 4c，用户 12-01）**：优先走
+        `handler.run_fanji_flow()`（綦江麻将的完整实现）；
+        未实现/异常时回落下方原有实现（行为不变）。
+        """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "run_fanji_flow"):
+                _r = _h.run_fanji_flow(_HCtx(self))
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] run_fanji_flow 回落：%s", _e)
+
+        # ---------- 以下为原有实现（回落路径）----------
+        """原有实现（识图/Poco 通用）。
+
         用户需求：
             "綦江麻将内，玩家胡牌，增加流程-番鸡：胡牌玩家点击番鸡按钮
              （待我添加模版）---> 播放番鸡动画3s（该动画可以主动点击屏幕关闭）

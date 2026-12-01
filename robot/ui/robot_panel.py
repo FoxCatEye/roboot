@@ -191,41 +191,6 @@ class RobotPanel(QWidget):
         self._populate_project_combo()
         self.cmb_project.currentIndexChanged.connect(self._on_project_combo_changed)
         sw_row.addWidget(self.cmb_project)
-        # **全局决策模式**（用户 12-01）：放在「项目」**右侧**，
-        # 切换**立即应用到所有机器人**（含运行中的）。
-        # 选项只有「人工确认 / 全自动」（去掉试运行）。
-        sw_row.addSpacing(16)
-        _lbl_mode = QLabel("决策模式：")
-        sw_row.addWidget(_lbl_mode)
-        self.cmb_global_mode = QComboBox()
-        self.cmb_global_mode.setMinimumHeight(26)
-        self.cmb_global_mode.addItem("人工确认", "confirm")
-        self.cmb_global_mode.addItem("全自动", "auto")
-        _nl_m = chr(10)
-        self.cmb_global_mode.setToolTip(
-            "全局决策模式（对所有机器人生效）" + _nl_m +
-            "人工确认：每次出牌前弹窗确认，可补充决策" + _nl_m +
-            "全自动：直接执行")
-        try:
-            from config.app_config import get as _cfg_get
-            _gm = str(_cfg_get("robot.global_mode", "auto") or "auto")
-        except Exception:
-            _gm = "auto"
-        if _gm == "dry":
-            _gm = "auto"          # **旧值迁移**（用户 12-01：dry → 全自动）
-        if _gm not in ("confirm", "auto"):
-            _gm = "auto"
-        self.cmb_global_mode.blockSignals(True)
-        self.cmb_global_mode.setCurrentIndex(
-            max(0, self.cmb_global_mode.findData(_gm)))
-        self.cmb_global_mode.blockSignals(False)
-        self.cmb_global_mode.currentIndexChanged.connect(
-            self._on_global_mode_changed)
-        sw_row.addWidget(self.cmb_global_mode)
-        # **右对齐**：后面的控件都靠右
-        sw_row.addStretch(1)
-        # 稍作间隔，避免与换三张挤在一起
-        sw_row.addSpacing(16)
         # ==================================================================
         # 【已移除】「换三张」勾选框（用户 11-16 方案 A）
         #
@@ -384,7 +349,35 @@ class RobotPanel(QWidget):
         self.lbl_exchange_hint = QLabel("")
         self.lbl_exchange_hint.setStyleSheet("color:#888;font-size:11px;")
         sw_row.addWidget(self.lbl_exchange_hint)
+        # **右对齐后**再放决策模式 → 位于**右下角**（用户 01-01）
         sw_row.addStretch(1)
+        _lbl_mode = QLabel("决策模式：")
+        sw_row.addWidget(_lbl_mode)
+        self.cmb_global_mode = QComboBox()
+        self.cmb_global_mode.setMinimumHeight(26)
+        self.cmb_global_mode.addItem("人工确认", "confirm")
+        self.cmb_global_mode.addItem("全自动", "auto")
+        _nl_m = chr(10)
+        self.cmb_global_mode.setToolTip(
+            "全局决策模式（对所有机器人生效）" + _nl_m +
+            "人工确认：每次出牌前弹窗确认，可补充决策" + _nl_m +
+            "全自动：直接执行")
+        try:
+            from config.app_config import get as _cfg_get
+            _gm = str(_cfg_get("robot.global_mode", "auto") or "auto")
+        except Exception:
+            _gm = "auto"
+        if _gm == "dry":
+            _gm = "auto"          # 旧值迁移（dry → 全自动）
+        if _gm not in ("confirm", "auto"):
+            _gm = "auto"
+        self.cmb_global_mode.blockSignals(True)
+        self.cmb_global_mode.setCurrentIndex(
+            max(0, self.cmb_global_mode.findData(_gm)))
+        self.cmb_global_mode.blockSignals(False)
+        self.cmb_global_mode.currentIndexChanged.connect(
+            self._on_global_mode_changed)
+        sw_row.addWidget(self.cmb_global_mode)
         v.addLayout(sw_row)
 
         # 决策日志已移到右侧每个机器人专属面板；此处不再保留汇总日志框
@@ -829,9 +822,43 @@ class RobotPanel(QWidget):
             except Exception as e:
                 logger.debug("[幺地人统计] 停止钩子异常：%s", e)
             self._log_info("已停止 %d 个机器人" % len(_running))
-            self.refresh()
+            # **等线程真正退出后再刷新按钮**（用户 01-01）：
+            # 后台 _stop(wait=True) 已 wait，但线程退出与 isRunning()
+            # 状态刷新之间可能有极短延迟 → 立即刷新时按钮仍显示"停止"。
+            # 这里轮询几次，确认全部退出后刷新。
+            self._refresh_after_stop(_running, 0)
 
         self._stop_async(_running, on_done=_done)
+
+    def _refresh_after_stop(self, robots, attempt: int = 0) -> None:
+        """停止后轮询线程状态，全部退出后刷新 UI（用户 01-01）。"""
+        _still = []
+        for r in robots:
+            lp = getattr(r, "_loop", None)
+            if lp is not None and hasattr(lp, "isRunning") and lp.isRunning():
+                _still.append(r)
+        if _still and attempt < 20:
+            # 还有线程在退出中 → 100ms 后再看（最多 2 秒）
+            QTimer.singleShot(
+                100, lambda: self._refresh_after_stop(robots, attempt + 1))
+            return
+        # 全部退出（或超时）→ 强制刷新按钮/状态列
+        for r in robots:
+            lp = getattr(r, "_loop", None)
+            if lp is not None and hasattr(lp, "isRunning") and lp.isRunning():
+                # 超时仍没退 → 强制 terminate（避免按钮永远卡在"停止"）
+                try:
+                    logger.warning("[%s] 停止超时，强制 terminate",
+                                   getattr(r, "name", "?"))
+                    lp.terminate()
+                    lp.wait(1000)
+                except Exception:
+                    pass
+            try:
+                r._loop = None
+            except Exception:
+                pass
+        self.refresh()
 
     def _should_graceful_stop(self) -> bool:
         """是否应走优雅停止（幺地人 + 统计开启 + 有机器人运行）。"""
@@ -2676,7 +2703,8 @@ class RobotPanel(QWidget):
 
             def _done():
                 self._log_info("停止 %s" % robot.name)
-                self.refresh()
+                # 等线程真正退出后刷新（否则按钮仍显示"停止"）
+                self._refresh_after_stop([robot], 0)
 
             self._stop_async([robot], on_done=_done)
         else:

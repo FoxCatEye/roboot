@@ -357,6 +357,13 @@ class FunctionalPanel(QWidget):
         self.refresh_btn = _make_btn("刷新", "normal")
         self.refresh_btn.clicked.connect(self.refresh_requested.emit)
         top_row.addWidget(self.refresh_btn)
+        # **通用设置移到右上角，用锯齿图标**（用户 01-01）
+        # 原来"启动APP"按钮取消（用户要求）
+        self.general_settings_btn = _make_btn("⚙", "normal")
+        self.general_settings_btn.setFixedWidth(30)
+        self.general_settings_btn.setToolTip("通用设置（通用等待秒数 / 出牌重试次数）")
+        self.general_settings_btn.clicked.connect(self._open_general_settings)
+        top_row.addWidget(self.general_settings_btn)
         layout.addLayout(top_row)
 
         self.emu_list = QListWidget()
@@ -364,14 +371,7 @@ class FunctionalPanel(QWidget):
         self.emu_list.setUniformItemSizes(False)
         layout.addWidget(self.emu_list)
 
-        self.start_app_btn = _make_btn("启动APP", "normal")
-        self.start_app_btn.clicked.connect(self._on_start_app)
-        layout.addWidget(self.start_app_btn)
-
-        self.general_settings_btn = _make_btn("通用设置", "normal")
-        self.general_settings_btn.setToolTip("通用等待秒数 / 出牌重试次数")
-        self.general_settings_btn.clicked.connect(self._open_general_settings)
-        layout.addWidget(self.general_settings_btn)
+        # **【启动APP】按钮已取消**（用户 01-01）
 
         card = _make_section_card("模拟器", widget, "#00b894")
         card.setMinimumWidth(180)
