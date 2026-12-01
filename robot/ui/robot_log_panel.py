@@ -236,13 +236,17 @@ class RobotLogArea(QWidget):
         # **横向排列**（用户 12-01）：决策日志区移到底部后，
         # 各机器人的日志块改为**从左往右**排，新加的往右侧加。
         self.container_layout = QHBoxLayout(self.container)
-        self.container_layout.setContentsMargins(0, 0, 0, 0)
+        # **底部留白**（用户 12-01 修复）：原来 margins 全 0，
+        # 容器高度紧贴内容 → 最底部一条日志被裁掉/遮挡。
+        self.container_layout.setContentsMargins(0, 0, 0, 6)
         self.container_layout.setSpacing(6)
         # **不加 stretch**（用户 12-01）：面板按 stretchFactor 平分总宽度
         self.scroll.setWidget(self.container)
         # 横向滚动：面板固定宽度，不被拉伸
         self.scroll.setWidgetResizable(False)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # **垂直滚动条按需显示**（用户 12-01 修复）：
+        # 原来 AlwaysOff → 内容超高时底部被裁掉且无法滚动 → 遮挡。
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         # **容器撑满可视区宽度**（用户 12-01：太窄，总宽度参考原执行
         # 日志在底部时的宽度）——viewport 变化时同步 minimumWidth，
@@ -258,11 +262,19 @@ class RobotLogArea(QWidget):
     # ------------------------------------------------------------------
 
     def _sync_container_width(self) -> None:
-        """容器最小宽度 = 可视区宽度（撑满底部区域）。"""
+        """容器最小宽/高 = 可视区宽/高（撑满底部区域，底部不被裁）。
+
+        **高度同步**（用户 12-01 修复）：只同步宽度时，容器高度紧贴
+        内容 → 最底部一条日志被裁掉/遮挡。这里同时把高度撑到视口高度
+        （面板会随之拉伸，日志框内部滚动）。
+        """
         try:
             _w = self.scroll.viewport().width()
             if _w > 0:
                 self.container.setMinimumWidth(_w)
+            _h = self.scroll.viewport().height()
+            if _h > 0:
+                self.container.setMinimumHeight(_h)
         except Exception:
             pass
 
@@ -271,14 +283,16 @@ class RobotLogArea(QWidget):
         self._sync_container_width()
 
     def eventFilter(self, obj, event):
-        """viewport 尺寸变化 → 容器最小宽度跟着变（撑满底部宽度）。"""
+        """viewport 尺寸变化 → 容器最小宽/高跟着变（用户 12-01）。
+
+        宽高都同步：只同步宽度时容器高度紧贴内容，
+        最底部一条日志会被裁掉/遮挡。
+        """
         try:
             from PySide6.QtCore import QEvent as _QE
             if obj is self.scroll.viewport() and \
                     event.type() == _QE.Resize:
-                _w = self.scroll.viewport().width()
-                if _w > 0:
-                    self.container.setMinimumWidth(_w)
+                self._sync_container_width()
         except Exception:
             pass
         return super().eventFilter(obj, event)
