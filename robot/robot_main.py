@@ -1938,7 +1938,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[换三张] 异常：%s", ex)
         return None
     def _need_dingque(self) -> bool:
-        """当前人数是否需要定缺流程（血战 3/4 人局）。"""
+        """当前人数是否需要定缺流程（血战 3/4 人局）。
+
+        **项目隔离（步骤 4b，用户 12-01）**：优先走 handler.rule_flag
+        —— 血战麻将返回 None（交回按人数判断），其他项目明确 False。
+        """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "rule_flag"):
+                _r = _h.rule_flag(_HCtx(self), "dingque")
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] rule_flag(dingque) 回落：%s", _e)
         try:
             if self.kb.has_dingque(self._player_count()):
                 return True
@@ -2311,7 +2327,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         取值必须走**按人数解析后的规则**（`_effective_rules`），
         这样荣昌麻将这类「2 人普通 / 3、4 人血战」的项目才能在切换人数时
         正确切换玩法；静态的 self.kb.rules 无法表达按人数分档。
+
+        **项目隔离（步骤 4b，用户 12-01）**：优先走 handler.rule_flag
+        —— 荣昌系按人数（3/4 人血战）、血战麻将恒血战、綦江不血战。
         """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "rule_flag"):
+                _r = _h.rule_flag(_HCtx(self), "blood_battle")
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] rule_flag(blood_battle) 回落：%s", _e)
         try:
             rules = self._effective_rules() or {}
             if rules.get("blood_battle") or rules.get("continue_after_hu"):
@@ -5455,7 +5486,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     # ------------------------------------------------------------------
 
     def _need_baoting(self) -> bool:
-        """当前项目是否启用报听流程（荣昌麻将系列专属）。"""
+        """当前项目是否启用报听流程（荣昌麻将系列专属）。
+
+        **项目隔离（步骤 4b，用户 12-01）**：优先走 handler.rule_flag
+        —— 只由荣昌系（荣昌麻将 / 荣昌幺鸡变）返回 True。
+        """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "rule_flag"):
+                _r = _h.rule_flag(_HCtx(self), "baoting")
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] rule_flag(baoting) 回落：%s", _e)
         try:
             rules = self._effective_rules() or {}
             if rules.get("baoting"):
@@ -9510,7 +9557,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     # ------------------------------------------------------------------
 
     def _has_fanji_flow(self) -> bool:
-        """当前项目是否需要走「番鸡」流程（rules.fanji_flow = true）。"""
+        """当前项目是否需要走「番鸡」流程（rules.fanji_flow = true）。
+
+        **项目隔离（步骤 4b，用户 12-01）**：优先走 handler.rule_flag
+        —— 只由綦江麻将的 handler 返回 True，其他麻将项目互不影响。
+        """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "rule_flag"):
+                _r = _h.rule_flag(_HCtx(self), "fanji_flow")
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] rule_flag(fanji_flow) 回落：%s", _e)
         try:
             rules = self.rules
             if rules is not None and bool(getattr(rules, "fanji_flow", False)):

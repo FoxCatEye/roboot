@@ -1,3 +1,55 @@
+## [1.4.136] - 2026-12-01
+
+### 项目隔离重构：步骤 4b 麻将规则判定接线（用户 12-01）
+
+#### 内容
+
+`robot_main.py` 4 个规则判定改为**优先走 handler**（带回落）：
+
+```
+_has_fanji_flow   → handler.rule_flag("fanji_flow")
+_is_blood_battle  → handler.rule_flag("blood_battle")
+_need_baoting     → handler.rule_flag("baoting")
+_need_dingque     → handler.rule_flag("dingque")
+```
+
+`_need_exchange` **不接线** —— 它主要靠界面证据判断（不是纯项目
+配置），保持原逻辑更安全。
+
+#### 实测规则矩阵（各项目互不影响）
+
+```
+项目                      番鸡   血战(3人)  血战(2人)  报听
+qijiang_mahjong           True   False     False     False
+rongchang_mahjong         False  True      False     True
+rongchang_yaojibian       False  True      False     True
+xuezhan_mahjong           False  True      True      False
+```
+
+**关键**：荣昌系 3 人血战 / 2 人普通 —— 按人数动态切换，与知识库
+`rules_by_player_count` 一致。
+
+#### 零风险保证
+
+```
+· handler 返回 None / 抛异常 → 回落现有逻辑（行为完全不变）
+· 未注册 handler 的项目 → 走现有逻辑
+· 回归测试 10 个文件 / 60 项断言全 PASS
+```
+
+#### 迁移进度
+
+```
+[x] 步骤 1  骨架            [x] 步骤 2  幺地人决策
+[x] 步骤 3a-3d 幺地人流程/统计/结算
+[x] 步骤 4a 麻将按项目拆分
+[x] 步骤 4b 规则判定接线  ← 本次
+[ ] 步骤 5  扑克专属        [ ] 步骤 6  robot_main 瘦身
+```
+
+注：本次改动**需重启应用**（规则判定路径变了）。
+
+---
 ## [1.4.135] - 2026-12-01
 
 ### 项目隔离重构：步骤 4a 麻将按项目拆分（用户 12-01）
