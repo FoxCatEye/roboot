@@ -63,10 +63,23 @@ def _register_builtin() -> None:
         from robot.projects.yaodiren import YaodirenHandler
         register(YaodirenHandler())
     except Exception as _e:      # pragma: no cover
-        # 注册失败不阻断启动（框架回落现有逻辑）
-        import logging
-        logging.getLogger(__name__).warning(
-            "幺地人 handler 注册失败（回落现有逻辑）：%s", _e)
+        pass
+    # **麻将：每个项目独立文件**（用户 12-01：不要放到一起）
+    _mj = [
+        ("robot.projects.mj_qijiang", "QijiangMahjongHandler"),
+        ("robot.projects.mj_rongchang", "RongchangMahjongHandler"),
+        ("robot.projects.mj_rongchang_yaojibian",
+         "RongchangYaojibianHandler"),
+        ("robot.projects.mj_xuezhan", "XuezhanMahjongHandler"),
+    ]
+    for _mod, _cls in _mj:
+        try:
+            _m = __import__(_mod, fromlist=[_cls])
+            register(getattr(_m, _cls)())
+        except Exception as _e:      # pragma: no cover
+            import logging
+            logging.getLogger(__name__).warning(
+                "%s 注册失败（回落现有逻辑）：%s", _cls, _e)
 
 
 _register_builtin()

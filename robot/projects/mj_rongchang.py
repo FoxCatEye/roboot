@@ -1,0 +1,62 @@
+# -*- coding: utf-8 -*-
+"""荣昌麻将项目处理器（用户 12-01：每个项目独立文件）。
+
+项目专属规则：
+    · 报听流程（baoting=True）—— 胡牌前需点【报听】，报听后只查杠/胡
+    · 番鸡：无
+    · 血战：无
+    · 定缺：无
+    · 换三张：支持
+    · 按人数规则：2 / 3 / 4 人
+
+迁移完成度：
+    [x] 步骤 4a 规则开关（rule_flag）
+    [ ] 步骤 4b 报听流程
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from robot.projects.base import HandlerContext, ProjectHandler
+
+
+class RongchangMahjongHandler(ProjectHandler):
+    """荣昌麻将。"""
+
+    id = "rongchang_mahjong"
+
+    #: 本项目专属规则
+    HAS_FANJI = False
+    HAS_BAOTING = True
+    # **血战按人数**（用户 12-01）：3/4 人是血战，2 人不是
+    BLOOD_BATTLE_BY_PLAYERS = {2: False, 3: True, 4: True}
+    HAS_DINGQUE = False
+    HAS_EXCHANGE_THREE = True
+
+    def _blood_battle(self, ctx: HandlerContext) -> bool:
+        """按人数判断是否血战（3/4 人 = 血战，2 人 = 普通）。"""
+        n = 3
+        try:
+            n = int(ctx.loop._player_count())
+        except Exception:
+            n = 3
+        return bool(self.BLOOD_BATTLE_BY_PLAYERS.get(n, False))
+
+    def rule_flag(self, ctx: HandlerContext,
+                  name: str) -> Optional[bool]:
+        """荣昌麻将规则开关。
+
+        本项目**有报听、无番鸡、无血战、无定缺**。
+        """
+        if name == "baoting":
+            return self.HAS_BAOTING
+        if name == "fanji_flow":
+            return self.HAS_FANJI
+        if name == "blood_battle":
+            # **血战按人数**（用户 12-01）：3/4 人血战，2 人普通
+            return self._blood_battle(ctx)
+        if name == "dingque":
+            return self.HAS_DINGQUE
+        if name == "exchange_three":
+            return None if self.HAS_EXCHANGE_THREE else False
+        return None

@@ -1702,6 +1702,32 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[前置阶段] 检查异常：%s", ex)
             return False
 
+    def _rule_flag(self, name: str, default_fn):
+        """项目 handler 的规则开关（带回落，用户 12-01 步骤 4a）。
+
+        Args:
+            name: fanji_flow / blood_battle / baoting / dingque / exchange_three
+            default_fn: 无 handler 时的现有判定函数（零参，返回 bool）
+
+        Returns: bool
+        """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "rule_flag"):
+                _r = _h.rule_flag(_HCtx(self), name)
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] rule_flag(%s) 异常（回落）：%s", name, _e)
+        try:
+            return bool(default_fn())
+        except Exception:
+            return False
+
     def _need_exchange(self) -> bool:
         """当前是否需要「换三张」流程 —— **自动判断，不再需要勾选**（用户 11-16）。
 

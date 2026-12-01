@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""麻将各项目规则判定回归测试（步骤 4a，纯逻辑不需要设备）。
+
+每个麻将项目**独立文件**（用户 12-01：不要放到一起），本测试验证
+各项目的规则开关互不串味：
+
+  綦江麻将      fanji=True,  baoting=False, blood=False, dingque=False
+  荣昌麻将      fanji=False, baoting=True,  blood=False, dingque=False
+  荣昌幺鸡变    fanji=False, baoting=True,  blood=False, dingque=False
+  血战麻将      fanji=False, baoting=False, blood=True,  dingque=None(按人数)
+
+运行：python robot/tests/test_mj_projects.py
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))))
+
+from robot.projects import get_handler, handler_implements, _HANDLERS  # noqa
+from robot.projects.base import HandlerContext  # noqa
+
+
+class _FakeKB(object):
+    id = ""
+    rules = {}
+    strategy = {}
+
+
+class _FakeLoop(object):
+    robot = None
+    scheduler = None
+    poco_game = None
+    kb = _FakeKB()
+    _use_poco = True
+
+    def _effective_rules(self):
+        return {}
+
+    _n = 3
+
+    def _player_count(self):
+        return self._n
+
+
+def _flag(pid, name):
+    h = get_handler(pid)
+    assert h is not None, "handler %s 应已注册" % pid
+    return h.rule_flag(HandlerContext(_FakeLoop()), name)
+
+
+def test_all_projects_registered():
+    """5 个项目都注册（幺地人 + 4 个麻将）。"""
+    for pid in ("yaodiren", "qijiang_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian", "xuezhan_mahjong"):
+        assert get_handler(pid) is not None, "%s 应已注册" % pid
+
+
+def test_mahjong_handlers_implement_rule_flag():
+    """4 个麻将 handler 都实现了 rule_flag。"""
+    for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian", "xuezhan_mahjong"):
+        h = get_handler(pid)
+        assert handler_implements(h, "rule_flag"), \
+            "%s 应实现 rule_flag" % pid
+
+
+def test_qijiang_flags():
+    """綦江麻将：番鸡 True，报听/血战/定缺 False。"""
+    assert _flag("qijiang_mahjong", "fanji_flow") is True, "綦江应有番鸡"
+    assert _flag("qijiang_mahjong", "baoting") is False, "綦江无报听"
+    assert _flag("qijiang_mahjong", "blood_battle") is False, "綦江无血战"
+    assert _flag("qijiang_mahjong", "dingque") is False, "綦江无定缺"
+
+
+def _flag_n(pid, name, n):
+    """指定人数下的规则开关。"""
+    h = get_handler(pid)
+    loop = _FakeLoop()
+    loop._n = n
+    return h.rule_flag(HandlerContext(loop), name)
+
+
+def test_rongchang_flags():
+    """荣昌麻将：报听 True；血战按人数（3/4 人血战，2 人普通）。"""
+    assert _flag("rongchang_mahjong", "baoting") is True, "荣昌应有报听"
+    assert _flag("rongchang_mahjong", "fanji_flow") is False, "荣昌无番鸡"
+    assert _flag("rongchang_mahjong", "dingque") is False, "荣昌无定缺"
+    # **血战按人数**（用户 12-01：荣昌也是血战类型）
+    assert _flag_n("rongchang_mahjong", "blood_battle", 2) is False,         "荣昌 2 人不应血战"
+    assert _flag_n("rongchang_mahjong", "blood_battle", 3) is True,         "荣昌 3 人应是血战"
+    assert _flag_n("rongchang_mahjong", "blood_battle", 4) is True,         "荣昌 4 人应是血战"
+
+
+def test_rongchang_yaojibian_flags():
+    """荣昌幺鸡变：报听 True + 幺鸡万能。"""
+    assert _flag("rongchang_yaojibian", "baoting") is True, "幺鸡变应有报听"
+    assert _flag("rongchang_yaojibian", "fanji_flow") is False, "无番鸡"
+    assert _flag("rongchang_yaojibian", "wildcard_yaoji") is True, \
+        "幺鸡变应有万能幺鸡"
+
+
+def test_xuezhan_flags():
+    """血战麻将：血战 True，番鸡/报听 False，定缺交回框架按人数判。"""
+    assert _flag("xuezhan_mahjong", "blood_battle") is True, "血战应有血战"
+    assert _flag("xuezhan_mahjong", "fanji_flow") is False, "无番鸡"
+    assert _flag("xuezhan_mahjong", "baoting") is False, "无报听"
+    assert _flag("xuezhan_mahjong", "dingque") is None, \
+        "定缺应按人数判断（返回 None 交回框架）"
+
+
+def test_projects_isolated():
+    """各项目互不串味：番鸡只在綦江，报听只在荣昌系。"""
+    fanji = [pid for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                             "rongchang_yaojibian", "xuezhan_mahjong")
+             if _flag(pid, "fanji_flow") is True]
+    assert fanji == ["qijiang_mahjong"], \
+        "只有綦江有番鸡，实际 %s" % fanji
+
+    baoting = [pid for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                               "rongchang_yaojibian", "xuezhan_mahjong")
+               if _flag(pid, "baoting") is True]
+    assert baoting == ["rongchang_mahjong", "rongchang_yaojibian"], \
+        "只有荣昌系有报听，实际 %s" % baoting
+
+    # 血战类型：血战麻将（恒 True）+ 荣昌系（3/4 人时 True）
+    blood3 = [pid for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                              "rongchang_yaojibian", "xuezhan_mahjong")
+              if _flag_n(pid, "blood_battle", 3) is True]
+    assert blood3 == ["rongchang_mahjong", "rongchang_yaojibian",
+                      "xuezhan_mahjong"],         "3 人时血战类型应含荣昌系+血战，实际 %s" % blood3
+    blood2 = [pid for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                              "rongchang_yaojibian", "xuezhan_mahjong")
+              if _flag_n(pid, "blood_battle", 2) is True]
+    assert blood2 == ["xuezhan_mahjong"],         "2 人时只有血战麻将血战，实际 %s" % blood2
+
+
+def test_yaodiren_has_no_rule_flag():
+    """幺地人没实现 rule_flag（麻将专属能力，不串味）。"""
+    h = get_handler("yaodiren")
+    assert not handler_implements(h, "rule_flag"), \
+        "幺地人不应实现麻将的 rule_flag"
+
+
+def main():
+    tests = [
+        test_all_projects_registered,
+        test_mahjong_handlers_implement_rule_flag,
+        test_qijiang_flags,
+        test_rongchang_flags,
+        test_rongchang_yaojibian_flags,
+        test_xuezhan_flags,
+        test_projects_isolated,
+        test_yaodiren_has_no_rule_flag,
+    ]
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print("  [PASS] %s" % t.__name__)
+        except AssertionError as e:
+            failed += 1
+            print("  [FAIL] %s: %s" % (t.__name__, e))
+    print("=" * 40)
+    print("通过 %d / 失败 %d / 总数 %d"
+          % (len(tests) - failed, failed, len(tests)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -73,6 +73,21 @@ class ProjectHandler(object):
         return None
 
     # ------------------------------------------------------------------
+    # 规则开关判定（麻将专属：番鸡/血战/报听/换三张/定缺）
+    # ------------------------------------------------------------------
+
+    def rule_flag(self, ctx: HandlerContext, name: str) -> Optional[bool]:
+        """规则开关（项目配置驱动）。
+
+        Args:
+            name: fanji_flow / blood_battle / baoting / exchange_three / dingque
+
+        Returns:
+            True/False；None = 交给框架默认逻辑。
+        """
+        return None
+
+    # ------------------------------------------------------------------
     # 阶段识别
     # ------------------------------------------------------------------
 
