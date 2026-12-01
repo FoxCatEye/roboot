@@ -6553,6 +6553,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         并加全局单例兜底。
         """
         try:
+            # **项目隔离重构（步骤 3c，用户 12-01）**：优先走 handler
+            try:
+                from robot.projects import (
+                    get_handler as _gh, handler_implements as _hi,
+                    HandlerContext as _HCtx,
+                )
+                _h = _gh(getattr(self.kb, "id", "") or "")
+                if _hi(_h, "get_recorder"):
+                    _r = _h.get_recorder(_HCtx(self))
+                    if _r is not None:
+                        return _r
+            except Exception as _e:
+                logger.debug("[项目隔离] get_recorder 异常（回落）：%s", _e)
             # ① 取 RobotManager 模块级单例（`_LAST_MANAGER`）
             from robot import manager as _mgr_mod
             g = getattr(_mgr_mod, "_LAST_MANAGER", None)
@@ -6692,7 +6705,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         from robot.stats import ydr_analyzer as _A
                         _zhuang = self._ydr_is_zhuang(root)
                         st = _A.analyze(hand, is_zhuang=_zhuang)
-                        if rec.record_hand(self.robot.id, hand, st):
+                        _rec_ok = None
+                        try:
+                            from robot.projects import (
+                                get_handler as _gh2,
+                                handler_implements as _hi2,
+                                HandlerContext as _HC2,
+                            )
+                            _h2 = _gh2(getattr(self.kb, "id", "") or "")
+                            if _hi2(_h2, "record_hand"):
+                                _res2 = _h2.record_hand(_HC2(self), hand, st)
+                                if _res2 is not None:
+                                    _rec_ok = bool(_res2[0])
+                        except Exception:
+                            _rec_ok = None
+                        if _rec_ok is None:
+                            _rec_ok = rec.record_hand(self.robot.id, hand, st)
+                        if _rec_ok:
                             self._emit_log(
                                 "INFO",
                                 "幺地人统计：第%d局 发牌完成(识别到【过】按钮) "
@@ -7342,13 +7371,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     def _ydr_finish_report(self) -> None:
         """生成统计报表并打开浏览器。"""
         try:
-            rec = self._ydr_recorder()
-            if rec is None:
-                return
-            from robot.stats import report_html as _R
-            rec.finish()
-            path = _R.default_report_path()
-            saved = _R.save_html(rec, path)
+            # **项目隔离重构（步骤 3c，用户 12-01）**：优先走 handler
+            saved = None
+            try:
+                from robot.projects import (
+                    get_handler as _gh3, handler_implements as _hi3,
+                    HandlerContext as _HC3,
+                )
+                _h3 = _gh3(getattr(self.kb, "id", "") or "")
+                if _hi3(_h3, "finish_report"):
+                    saved = _h3.finish_report(_HC3(self))
+            except Exception as _e:
+                logger.debug("[项目隔离] finish_report 异常（回落）：%s", _e)
+            if saved is None:
+                rec = self._ydr_recorder()
+                if rec is None:
+                    return
+                from robot.stats import report_html as _R
+                rec.finish()
+                path = _R.default_report_path()
+                saved = _R.save_html(rec, path)
             if saved:
                 self._emit_log("INFO", "幺地人统计报表已生成：%s" % saved)
                 _R.open_in_browser(saved)

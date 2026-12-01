@@ -1,3 +1,42 @@
+## [1.4.130] - 2026-12-01
+
+### 项目隔离重构：步骤 3c 幺地人统计迁移（用户 12-01）
+
+#### 内容
+
+```
+robot/projects/yaodiren.py 新增三个统计方法：
+  · get_recorder(ctx)         取共享记录器（模块单例→反向引用→兜底）
+  · record_hand(ctx, hand, st) 记录手牌 → (recorded, round_no)
+  · finish_report(ctx)         生成 HTML 报表 → 路径
+
+robot_main.py 接线（统一带回落）：
+  · _ydr_recorder()    → 优先 handler.get_recorder
+  · 记录手牌           → 优先 handler.record_hand
+  · _ydr_finish_report → 优先 handler.finish_report
+  · 全部 None/异常 → 回落现有逻辑（行为不变）
+```
+
+#### 新增测试
+
+`robot/tests/test_ydr_stats.py`（5 项断言，全 PASS）：
+handler 实现检查、无记录器降级、转发正确性、(True, round_no) 返回。
+
+#### 当前测试总计 8 个（全 PASS）
+
+#### 迁移进度
+
+```
+[x] 步骤 1  骨架          [x] 步骤 2  幺地人决策
+[x] 步骤 3a 操作决策      [x] 步骤 3b 起牌/偷牌
+[x] 步骤 3c 统计          [ ] 步骤 3d 结算分支
+[ ] 步骤 4  麻将专属      [ ] 步骤 5  扑克专属
+[ ] 步骤 6  robot_main 瘦身
+```
+
+注：本次改动**不重启应用**（用户要求）。
+
+---
 ## [1.4.129] - 2026-12-01
 
 ### 项目隔离重构：步骤 3a/3b 幺地人操作与起偷判定迁移（用户 12-01）

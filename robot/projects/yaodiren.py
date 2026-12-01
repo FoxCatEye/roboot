@@ -10,7 +10,7 @@
     [x] 步骤 2  decide_discard（出牌决策 → ydr_strategy.pick_discard）
     [x] 步骤 3a decide_action（操作决策 → ydr_strategy.pick_operation）
     [ ] 步骤 3b 起牌/偷牌判定
-    [ ] 步骤 3c 统计
+    [x] 步骤 3c 统计（记录器/记录手牌/生成报表）
     [ ] 步骤 3d 结算分支
 """
 from __future__ import annotations
@@ -164,3 +164,65 @@ class YaodirenHandler(ProjectHandler):
             return (False, "无可偷（需≥4张相同）")
         except Exception as e:
             return (False, "判定异常：%s" % e)
+
+
+    # ------------------------------------------------------------------
+    # 统计（步骤 3c 已迁移）
+    # ------------------------------------------------------------------
+
+    def get_recorder(self, ctx: HandlerContext):
+        """取共享统计记录器（挂在 RobotManager 上，三台共用）。
+
+        背景（用户 11-18 实测）：RobotLoop 上**没有** manager 属性，
+        统计数据挂在 RobotManager 上。原实现用 getattr(self, "manager")
+        恒为 None → 记录器取不到 → 手牌一次都没记录（报表空白）。
+        这里通过 manager 模块单例 + emulator_manager 反向引用 + 兜底。
+        """
+        loop = ctx.loop
+        try:
+            from robot import manager as _mgr_mod
+            g = getattr(_mgr_mod, "_LAST_MANAGER", None)
+            if g is not None:
+                rec = getattr(g, "ydr_recorder", None)
+                if rec is not None:
+                    return rec
+            em = getattr(loop, "emulator_manager", None)
+            for attr in ("robot_manager", "owner", "_owner"):
+                g = getattr(em, attr, None)
+                if g is not None and getattr(g, "ydr_recorder", None) is not None:
+                    return g.ydr_recorder
+            mgr = getattr(loop, "manager", None)
+            if mgr is not None:
+                return getattr(mgr, "ydr_recorder", None)
+            return None
+        except Exception:
+            return None
+
+    def record_hand(self, ctx: HandlerContext, hand, stat):
+        """记录一手牌到统计（每局每台只记一次）。
+
+        Returns: (recorded: bool, round_no: int) —— 失败时 recorded=False。
+        """
+        rec = self.get_recorder(ctx)
+        if rec is None:
+            return (False, 0)
+        try:
+            rid = getattr(ctx.robot, "id", "") if ctx.robot else ""
+            fine = rec.record_hand(rid, hand, stat)
+            return (bool(fine), int(getattr(rec, "round_no", 0) or 0))
+        except Exception:
+            return (False, 0)
+
+    def finish_report(self, ctx: HandlerContext) -> Optional[str]:
+        """生成统计报表（HTML）并返回文件路径。"""
+        rec = self.get_recorder(ctx)
+        if rec is None:
+            return None
+        try:
+            from robot.stats import report_html as _R
+            rec.finish()
+            path = _R.default_report_path()
+            saved = _R.save_html(rec, path)
+            return saved or None
+        except Exception:
+            return None
