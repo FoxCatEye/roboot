@@ -1,0 +1,121 @@
+# -*- coding: utf-8 -*-
+"""跑得快（PDK）项目处理器回归测试（步骤 5a，纯逻辑不需要设备）。
+
+覆盖：
+  ① handler 已注册且实现 choose_play
+  ② 空手牌 → 返回 []
+  ③ 无 loop → 返回 None（回落）
+  ④ 首出能选出一手牌（简单手牌）
+  ⑤ 幺地人/麻将不实现 choose_play（不串味）
+
+运行：python robot/tests/test_pdk_project.py
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))))
+
+from robot.projects import get_handler, handler_implements  # noqa: E402
+from robot.projects.base import HandlerContext  # noqa: E402
+
+
+class _FakeKB(object):
+    id = "pdk_paodekuai"
+
+
+class _FakePoco(object):
+    def _dump(self):
+        return {}
+
+    def pdk_opponent_counts(self, root=None):
+        return {}
+
+    def pdk_recorder(self, root=None):
+        return {}
+
+
+class _FakeLoop(object):
+    robot = None
+    scheduler = None
+    poco_game = _FakePoco()
+    kb = _FakeKB()
+    _use_poco = True
+
+    def __init__(self):
+        self.logs = []
+
+    def _emit_log(self, level, msg):
+        self.logs.append((level, msg))
+
+
+def test_registered():
+    """PDK handler 已注册且实现 choose_play。"""
+    h = get_handler("pdk_paodekuai")
+    assert h is not None, "pdk_paodekuai 应已注册"
+    assert handler_implements(h, "choose_play"), "应实现 choose_play"
+
+
+def test_empty_cards_returns_empty():
+    """空手牌 → []。"""
+    h = get_handler("pdk_paodekuai")
+    ctx = HandlerContext(_FakeLoop())
+    assert h.choose_play(ctx, [], None) == [], "空手牌应返回 []"
+
+
+def test_no_loop_returns_none():
+    """HandlerContext(loop=None) → None（由框架回落）。"""
+    h = get_handler("pdk_paodekuai")
+    ctx = HandlerContext(None)
+    assert ctx.loop is None
+    assert h.choose_play(ctx, [], None) is None, \
+        "loop 为 None 时应返回 None"
+
+
+def test_first_play_picks_something():
+    """首出（last=None）应能选出合法的一手牌。"""
+    h = get_handler("pdk_paodekuai")
+    # 3=rank3 ... 简单给 4 张不同点数
+    cards = [("spade", 3, "t1", (0, 0)),
+             ("heart", 4, "t2", (0, 0)),
+             ("club", 5, "t3", (0, 0)),
+             ("diamond", 6, "t4", (0, 0))]
+    got = h.choose_play(HandlerContext(_FakeLoop()), cards, None)
+    assert got is not None, "首出不应返回 None"
+    assert isinstance(got, list) and len(got) >= 1, \
+        "首出应至少选出一张，实际 %s" % (got,)
+
+
+def test_other_projects_do_not_implement():
+    """幺地人/麻将不实现 choose_play（不串味）。"""
+    for pid in ("yaodiren", "qijiang_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian", "xuezhan_mahjong"):
+        h = get_handler(pid)
+        assert not handler_implements(h, "choose_play"), \
+            "%s 不应实现跑得快的 choose_play" % pid
+
+
+def main():
+    tests = [
+        test_registered,
+        test_empty_cards_returns_empty,
+        test_no_loop_returns_none,
+        test_first_play_picks_something,
+        test_other_projects_do_not_implement,
+    ]
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print("  [PASS] %s" % t.__name__)
+        except AssertionError as e:
+            failed += 1
+            print("  [FAIL] %s: %s" % (t.__name__, e))
+    print("=" * 40)
+    print("通过 %d / 失败 %d / 总数 %d"
+          % (len(tests) - failed, failed, len(tests)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

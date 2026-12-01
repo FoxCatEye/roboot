@@ -1,3 +1,48 @@
+## [1.4.148] - 2026-12-01
+
+### 项目隔离：步骤 5a 跑得快（PDK）决策迁移（用户 01-01）
+
+#### 内容
+
+新增 `robot/projects/pdk.py` —— **跑得快项目文件**：
+
+```
+PdkHandler(id="pdk_paodekuai")
+  · choose_play(ctx, cards, last)  出牌决策 → pdk_strategy.choose_move
+```
+
+**完整保留原有逻辑**：
+```
+· 评估上下文：我方张数 / 对手最少张数 / 记牌器（pdk_recorder）
+· 阶段日志：game_phase + describe_recorder
+· 候选日志：rank_moves(top=3) + summarize + describe
+· 无可压过 → 返回 []（点「不要」）
+```
+
+**接线**：`_pdk_choose_play` 优先走 handler，未实现/异常回落原实现。
+
+#### 现在 6 个项目全部注册
+
+```
+yaodiren              幺地人
+pdk_paodekuai         跑得快
+qijiang_mahjong       綦江麻将
+rongchang_mahjong     荣昌麻将
+rongchang_yaojibian   荣昌幺鸡变
+xuezhan_mahjong       血战麻将
+```
+
+#### 测试
+
+`robot/tests/test_pdk_project.py`（5 项断言，全 PASS）：
+注册/实现检查、空手牌返回 []、无 loop 返回 None、首出能选牌、
+**其他项目不实现 choose_play（不串味）**。
+
+#### 测试总计 14 个文件 / 90 项断言，全 PASS
+
+注：本次**不重启应用**（用户要求）。
+
+---
 ## [1.4.147] - 2026-12-01
 
 ### 日志优化：前缀加机器人位置（用户 01-01）

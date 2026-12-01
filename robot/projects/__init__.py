@@ -64,6 +64,15 @@ def _register_builtin() -> None:
         register(YaodirenHandler())
     except Exception as _e:      # pragma: no cover
         pass
+    # **扑克**（步骤 5，用户 01-01）
+    try:
+        from robot.projects.pdk import PdkHandler
+        register(PdkHandler())
+    except Exception as _e:      # pragma: no cover
+        import logging
+        logging.getLogger(__name__).warning(
+            "PdkHandler 注册失败（回落现有逻辑）：%s", _e)
+
     # **麻将：每个项目独立文件**（用户 12-01：不要放到一起）
     _mj = [
         ("robot.projects.mj_qijiang", "QijiangMahjongHandler"),

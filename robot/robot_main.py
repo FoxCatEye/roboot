@@ -7315,6 +7315,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
              · 拆散顺子/连对/三张 → 惩罚
              · 残局（对手剩牌 ≤2）→ 反而要出大牌压死，别被关门
         """
+        # **项目隔离（步骤 5a，用户 01-01）**：优先走 handler
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "choose_play"):
+                _r = _h.choose_play(_HCtx(self), cards, last)
+                if _r is not None:
+                    return _r
+        except Exception as _e:
+            logger.debug("[项目隔离] choose_play 回落：%s", _e)
         try:
             from robot.engine import pdk_cards as _pdk
             from robot.engine import pdk_strategy as _strat
