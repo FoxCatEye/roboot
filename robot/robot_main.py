@@ -7055,6 +7055,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         Returns: Decision 或 None
         """
+        # **项目隔离（步骤 5b，用户 01-01）**：优先走 handler
+        # （跑得快流程主体已迁至 robot/projects/pdk.py）
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            # **只有跑得快项目才走 handler**：其他项目没有 step 实现，
+            # 不能因为 handler 存在就跳过下面的原逻辑。
+            if _hi(_h, "step"):
+                return _h.step(_HCtx(self))
+        except Exception as _e:
+            logger.debug("[项目隔离] pdk step 回落：%s", _e)
+
         poco = getattr(self, "poco_game", None)
         if poco is None or not getattr(self, "_use_poco", False):
             # 跑得快目前只支持 Poco 模式

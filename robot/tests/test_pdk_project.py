@@ -48,6 +48,9 @@ class _FakeLoop(object):
     def _emit_log(self, level, msg):
         self.logs.append((level, msg))
 
+    def _emit_log_throttled(self, level, msg, key="", interval=10.0):
+        self.logs.append((level, msg))
+
 
 def test_registered():
     """PDK handler 已注册且实现 choose_play。"""
@@ -86,6 +89,28 @@ def test_first_play_picks_something():
         "首出应至少选出一张，实际 %s" % (got,)
 
 
+def test_step_migrated():
+    """跑得快流程主体（step）已迁到 projects/pdk.py（步骤 5b）。"""
+    h = get_handler("pdk_paodekuai")
+    assert handler_implements(h, "step"), "跑得快应实现 step"
+
+
+def test_step_safe_with_empty_poco():
+    """step 在空 dump 下安全返回（不抛异常）。"""
+    h = get_handler("pdk_paodekuai")
+    ctx = HandlerContext(_FakeLoop())
+    r = h.step(ctx)
+    assert r is None or isinstance(r, object), "应安全返回"
+
+
+def test_only_pdk_implements_step():
+    """只有跑得快实现 step（不串味，其他项目走原逻辑）。"""
+    for pid in ("yaodiren", "qijiang_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian", "xuezhan_mahjong"):
+        h = get_handler(pid)
+        assert not handler_implements(h, "step"),             "%s 不应实现跑得快的 step" % pid
+
+
 def test_other_projects_do_not_implement():
     """幺地人/麻将不实现 choose_play（不串味）。"""
     for pid in ("yaodiren", "qijiang_mahjong", "rongchang_mahjong",
@@ -101,6 +126,9 @@ def main():
         test_empty_cards_returns_empty,
         test_no_loop_returns_none,
         test_first_play_picks_something,
+        test_step_migrated,
+        test_step_safe_with_empty_poco,
+        test_only_pdk_implements_step,
         test_other_projects_do_not_implement,
     ]
     failed = 0

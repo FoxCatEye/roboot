@@ -1,3 +1,50 @@
+## [1.4.149] - 2026-12-01
+
+### 项目隔离：步骤 5b 跑得快流程主体迁移（用户 01-01）
+
+#### 内容
+
+`_pdk_step`（169 行）整体搬运到 `robot/projects/pdk.py`：
+
+```
+PdkHandler.step(ctx)
+  · Poco 模式检查
+  · pdk_is_card_game / pdk_is_my_turn（是否轮到我）
+  · 选牌（choose_play）→ 逐个点击提起 → 点【出牌】
+  · 出牌后验证（按钮消失）→ 失败则取消提起重试
+  · 出牌成功 → 通知下家
+```
+
+**搬运方式**：机械化提取（`self.` → `loop.`），逻辑零改动。
+
+#### 接线（重要修正）
+
+初版接线写成"handler 返回 None 也不走回落"，
+会让**非跑得快项目**的 `_pdk_step` 直接返回 None（危险）。
+
+**修正**：只有 `handler_implements(h, "step")` 为真才走 handler；
+其余项目（幺地人/麻将）**不实现 step** → 完全走原逻辑。
+
+实测确认：
+```
+pdk_paodekuai        | step: True
+qijiang_mahjong      | step: False
+rongchang_mahjong    | step: False
+rongchang_yaojibian  | step: False
+xuezhan_mahjong      | step: False
+yaodiren             | step: False
+```
+
+#### 测试
+
+`test_pdk_project.py` 新增 3 项：
+step 已迁移、空 dump 下安全返回、**只有 PDK 实现 step**。
+
+#### 测试总计 14 个文件 / 93 项断言，全 PASS
+
+注：本次**不重启应用**（用户要求）。
+
+---
 ## [1.4.148] - 2026-12-01
 
 ### 项目隔离：步骤 5a 跑得快（PDK）决策迁移（用户 01-01）

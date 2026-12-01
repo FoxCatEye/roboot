@@ -104,3 +104,174 @@ class PdkHandler(ProjectHandler):
         except Exception as e:
             logger.debug("[跑得快] 选牌异常：%s", e)
             return None
+
+    def step(self, ctx: HandlerContext) -> Optional[object]:
+        """跑得快的问询与出牌流程（用户 11-12 定义）。
+
+        流程：
+          ① `only_ShowCards/clock` 存在 → 本机被问询
+          ② 需要出牌时：把要打的牌**逐个点击（提起）**，
+             再点【出牌】（only_ShowCards/showHand/text）
+          ③ 点完验证：出牌按钮是否消失；未消失说明提牌出错，
+             取消提起后重试
+          ④ 出牌成功 → 问询下家
+
+        接牌规则：
+          · 首出玩家（其他人都不要）→ 出牌只要符合规则即可
+          · 接牌玩家 → 必须大于上家的牌，否则只能点【不要/要不起】
+
+        Returns: Decision 或 None
+        """
+        loop = ctx.loop
+        if loop is None:
+            return None
+        poco = getattr(self, "poco_game", None)
+        if poco is None or not getattr(self, "_use_poco", False):
+            # 跑得快目前只支持 Poco 模式
+            loop._emit_log_throttled(
+                "WARN", "跑得快目前仅支持 Poco 模式，请切换识别方式并连接",
+                key="pdk_poco_only", interval=15.0)
+            return None
+        try:
+            root = poco._dump()
+            if not root:
+                return None
+            if not poco.pdk_is_card_game(root):
+                return None
+            # ① 是否轮到本机
+            if not poco.pdk_is_my_turn(root):
+                loop._emit_log_throttled(
+                    "INFO", "跑得快：等待其他玩家出牌（本机未被问询）",
+                    key="pdk_wait", interval=6.0)
+                loop._release_turn(acted=False)
+                loop._notify_siblings()
+                return None
+
+            cards = poco.pdk_hand_cards(root)
+            if not cards:
+                loop._emit_log_throttled(
+                    "WARN", "跑得快：手牌识别为 0 张，稍后重试",
+                    key="pdk_no_hand", interval=3.0)
+                return None
+            # **三种问询状态**（用户 11-12 提供的完整定义）：
+            #   lead   首出玩家        → only_ShowCards：只能出牌
+            #   follow 接牌-可接       → show_Normal  ：可出牌/不要/提示
+            #   cannot 接牌-不可接     → only_Pass    ：**只能点「要不起」**
+            _st = poco.pdk_state(root)
+            _st_name = {"lead": "首出", "follow": "接牌-可接",
+                        "cannot": "接牌-不可接"}.get(_st, _st)
+            loop._emit_log(
+                "INFO", "跑得快：轮到本机（%s），手牌 %d 张：%s"
+                % (_st_name, len(cards),
+                   " ".join(loop._pdk_card_name(s, r)
+                            for s, r, _t, _c in cards)))
+
+            # 接牌-不可接 → 直接点「要不起」，不必再算牌
+            if _st == "cannot":
+                cb = poco.pdk_cannot_button(root)
+                em_index = loop._primary_emulator_index()
+                if cb is None or em_index is None:
+                    loop._emit_log_throttled(
+                        "WARN", "跑得快：不可接但未找到「要不起」按钮，稍后重试",
+                        key="pdk_no_cannot", interval=4.0)
+                    return None
+                loop._emit_log("INFO", "跑得快：本机接不上，点「要不起」")
+                if loop._click_at(em_index, cb[0], cb[1], times=1,
+                                  device_coord=True):
+                    loop._acted_this_step = True
+                    loop._pdk_clear_pending()
+                    loop.scheduler.notify_check()
+                return None
+
+            # ② 决定要出的牌
+            #
+            # **接牌依据改为读桌面控件里的实际出牌**（用户 11-13）：
+            # 不再依赖"机器人自己记录的上一手"——那可能漏记/错记
+            # （重连、别人代出、状态不同步都会导致判断错）。
+            # 桌面控件是唯一可信来源。
+            #
+            # 判断顺序（用户指定）：
+            #   · 3 人局：先看**左家**，左家没出再看**右家**
+            #   · 2 人局：看**对家**（down）
+            last = loop._pdk_last_from_desk(root)
+            if last is not None:
+                loop._emit_log(
+                    "INFO", "跑得快：桌面识别到上家出牌 %s，据此接牌"
+                    % loop._pdk_play_desc(last))
+            else:
+                loop._emit_log_throttled(
+                    "INFO", "跑得快：桌面无上家出牌 → 本机首出",
+                    key="pdk_desk_empty", interval=4.0)
+            picks = loop._pdk_choose_play(cards, last)
+            if not picks:
+                # 接不上 → 点【不要】
+                pb = poco.pdk_pass_button(root)
+                if pb is None:
+                    loop._emit_log_throttled(
+                        "WARN", "跑得快：需要「不要」但按钮未找到，稍后重试",
+                        key="pdk_no_pass", interval=4.0)
+                    return None
+                em_index = loop._primary_emulator_index()
+                if em_index is None:
+                    return None
+                loop._emit_log(
+                    "INFO", "跑得快：接不上上家的牌，点「不要」")
+                if loop._click_at(em_index, pb[0], pb[1], times=1,
+                                  device_coord=True):
+                    loop._acted_this_step = True
+                    loop._pdk_clear_pending()
+                    loop.scheduler.notify_check()
+                return None
+
+            # ③ 逐张点击提起
+            # **先清掉残留提起**（用户 11-13）：上一轮失败可能留下已提起的牌，
+            # 若不清掉，本轮的"提起"会把它们点回去 → 出牌必然失败。
+            try:
+                _pre = poco.pdk_raised_cards(root)
+                if _pre:
+                    loop._emit_log(
+                        "INFO", "跑得快：清理上次残留的提起 %s"
+                        % " ".join(loop._pdk_card_name(s, r)
+                                   for s, r, _t, _c in _pre))
+                    _pos = {}
+                    for suit, rank, _tex, pos in cards:
+                        _pos.setdefault((suit, rank), pos)
+                    _em = loop._primary_emulator_index()
+                    for suit, rank, _t, _c in _pre:
+                        pp = _pos.get((suit, rank))
+                        if pp and _em is not None:
+                            loop._click_at(_em, pp[0], pp[1], times=1,
+                                           device_coord=True)
+                            time.sleep(0.12)
+            except Exception:
+                pass
+
+            loop._emit_log(
+                "INFO", "跑得快：准备出 %s"
+                % " ".join(loop._pdk_card_name(s, r) for s, r in picks))
+            loop._pdk_toggle_cards(picks, cards, raise_up=True)
+
+            # ④ 点【出牌】并验证
+            ok = loop._pdk_click_play()
+            if ok:
+                loop._emit_log("INFO", "跑得快：出牌成功，问询下家")
+                loop._acted_this_step = True
+                loop._pdk_record_play(picks)
+                # **手牌出完 → 本局结束**（用户 11-12 需求2：
+                # 「跑得快对局结束标志：1 家手牌出完」）。
+                # 原来出完牌只是继续问询下家，没人判定结束 →
+                # 三台一直在牌局里空转（实测 12:41 机器人2 出完 7♦ 后
+                # 只有它自己察觉进了结算，其他机还在问询）。
+                loop._pdk_check_finished(len(cards) - len(picks))
+                loop._notify_siblings()
+            else:
+                # **出牌未生效 → 检查当前实际提起的牌**（用户 11-13）：
+                # 可能提到非候选牌（漏点/错点/上一次残留提起）。
+                # 用控件树的 y 坐标差异精确识别哪些牌被提起了：
+                #   未提起 y=0.8385，已提起 y=0.8051（实测）
+                loop._pdk_diagnose_raised(picks, cards)
+                loop._bump_fail("pdk_play")
+            return None
+        except Exception as e:
+            logger.debug("[跑得快] 出牌流程异常：%s", e)
+            return None
