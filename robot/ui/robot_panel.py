@@ -1683,7 +1683,16 @@ class RobotPanel(QWidget):
             return
         lvl = (level or "INFO").upper()
         level_out = "error" if lvl == "ERROR" else ("warn" if lvl == "WARN" else "info")
-        self.log_message.emit(level_out, "[%s] %s" % (robot.name, text))
+        # **执行日志前缀也带位置**（用户 01-01）：[机器人1][庄家] ...
+        _pos = ""
+        try:
+            _lp = getattr(robot, "_loop", None)
+            if _lp is not None and hasattr(_lp, "_position_label"):
+                _pos = _lp._position_label() or ""
+        except Exception:
+            _pos = ""
+        _prefix = ("[%s][%s]" % (robot.name, _pos)) if _pos else ("[%s]" % robot.name)
+        self.log_message.emit(level_out, "%s %s" % (_prefix, text))
 
     def _on_robot_alert(self, robot, code: str, msg: str) -> None:
         self._log_error("[%s] %s: %s" % (robot.name, code, msg))

@@ -10195,8 +10195,70 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return str(kind)
 
+    # ------------------------------------------------------------------
+    # 位置标签（用户 01-01：日志前缀加机器人位置）
+    # ------------------------------------------------------------------
+
+    #: 位置缓存有效期（秒）——位置在一局内不变，隔几秒刷新一次即可
+    POS_CACHE_TTL = 5.0
+
+    def _position_label(self) -> str:
+        """本机相对庄家的位置标签（用于日志前缀）。
+
+        麻将（mj_banker_side）：dealer→庄家 / down→庄下 / up→庄对 / up2→庄上
+        幺地人（ydr_banker_side）：down→庄家 / left→庄下 / right→庄上
+        识图模式或未识别 → ""（不加标签）
+
+        结果缓存 POS_CACHE_TTL 秒，避免每行日志都 dump 控件树。
+        """
+        now = time.time()
+        _cached = getattr(self, "_pos_label_cache", None)
+        _ts = float(getattr(self, "_pos_label_ts", 0.0) or 0.0)
+        if _cached is not None and (now - _ts) < self.POS_CACHE_TTL:
+            return _cached
+        label = ""
+        try:
+            poco = getattr(self, "poco_game", None)
+            if poco is not None and getattr(self, "_use_poco", False):
+                # 麻将：按庄家方位
+                if hasattr(poco, "mj_banker_side"):
+                    try:
+                        side = poco.mj_banker_side()
+                    except Exception:
+                        side = ""
+                    label = {
+                        "dealer": "庄家",
+                        "down": "庄下",
+                        "up": "庄对",
+                        "up2": "庄上",
+                    }.get(side, "")
+                # 幺地人（麻将认不出时才试）
+                if not label and hasattr(poco, "ydr_banker_side"):
+                    try:
+                        side2 = poco.ydr_banker_side()
+                    except Exception:
+                        side2 = ""
+                    label = {
+                        "down": "庄家",
+                        "left": "庄下",
+                        "right": "庄上",
+                    }.get(side2, "")
+        except Exception:
+            label = ""
+        self._pos_label_cache = label
+        self._pos_label_ts = now
+        return label
+
+    def _log_prefix(self) -> str:
+        """日志前缀：`[机器人1][庄家]`（位置未识别时只有 `[机器人1]`）。"""
+        name = getattr(self.robot, "name", "?")
+        pos = self._position_label()
+        return "[%s][%s]" % (name, pos) if pos else "[%s]" % name
+
     def _emit_log(self, level: str, message: str) -> None:
         flat = message.replace(chr(10), " | ")
-        getattr(logger, level.lower(), logger.info)("[%s] %s", self.robot.name, flat)
+        # **日志前缀带位置**（用户 01-01）：[机器人1][庄家] ...
+        getattr(logger, level.lower(), logger.info)("%s %s",
+                                                    self._log_prefix(), flat)
         if _HAS_QT:
             self.log_signal.emit(level, message)
