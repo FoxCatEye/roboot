@@ -4314,13 +4314,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """把本机界面类型映射到全局状态（3 种之一）。无法判定返回空。"""
         return self._SCREEN_TO_PHASE.get(screen, "")
 
-    def _consensus_phase_from_reports(self) -> str:
+    def _consensus_phase_from_reports(self, max_age: float = 10.0) -> str:
         """**从各机器人上报里汇总全场共识**（用户 12-01）。
 
         规则同 `_consensus_phase`：多数派；平票按
         settle > prepare > playing（结算阶段更具体，错判代价更低）。
         只有**参与对局的机器人**（_exec）的上报才计入——调查员
         自己没有设备，不上报。
+
+        **时效过滤**（bug 修复 12-01）：只采信 `max_age` 秒内的上报。
+        原来不过滤时效 → 过期的"游戏中"上报被当成当前状态广播
+        → 机器人1/2 一直"采用广播状态=游戏中，继续问询"→ 死循环
+        （实测 14:23 准备了却广播游戏中）。
         """
         sch = getattr(self, "scheduler", None)
         if sch is None:
@@ -4333,10 +4338,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             _exec = set(getattr(sch, "_exec", None) or [])
         except Exception:
             _exec = set()
+        _now = time.time()
         _counts = {}
         for _rid, _rep in (_reports or {}).items():
             if _exec and _rid not in _exec:
                 continue          # 非对局者（调查员）不计入
+            # **时效过滤**：过期上报不参与汇总
+            try:
+                _ts = float(_rep.get("ts") or 0)
+                if _ts and (_now - _ts) > max_age:
+                    continue
+            except Exception:
+                pass
             _ph = self._screen_to_phase(_rep.get("screen", ""))
             if _ph:
                 _counts[_ph] = _counts.get(_ph, 0) + 1
