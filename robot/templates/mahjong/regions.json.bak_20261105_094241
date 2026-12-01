@@ -1,0 +1,248 @@
+{
+  "turn_prompt": {
+    "name": "turn_prompt",
+    "display_name": "请出牌区",
+    "desc": "判断是否轮到本机器人出牌，只在此区域内查找提示文字",
+    "rect": [
+      0.4084,
+      0.7,
+      0.6061,
+      0.7969
+    ],
+    "purpose": "turn_prompt",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\turn_prompt_127_0_0_1_16736_1793089839791.jpg"
+  },
+  "caozuoqu": {
+    "name": "caozuoqu",
+    "display_name": "操作区",
+    "desc": "操作区，用于检测玩家是否有可操作按钮",
+    "rect": [
+      0.4226,
+      0.5,
+      0.8177,
+      0.725
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\caozuoqu_127_0_0_1_16736_1793089902181.jpg"
+  },
+  "jiesuanqu": {
+    "name": "jiesuanqu",
+    "display_name": "小局结算-继续游戏",
+    "desc": "用来识别结算区内的【继续游戏】按钮",
+    "rect": [
+      0.7236,
+      0.8375,
+      0.8915,
+      0.9844
+    ],
+    "purpose": "continue",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\jiesuanqu_127_0_0_1_16736_1793089931325.jpg"
+  },
+  "yaoqingquyu": {
+    "name": "yaoqingquyu",
+    "display_name": "邀请通知区",
+    "desc": "识别【同意】按钮",
+    "rect": [
+      0.6527,
+      0.5094,
+      0.7873,
+      0.625
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\yaoqingquyu_127_0_0_1_16832_1793090072822.jpg"
+  },
+  "dajujiesuan": {
+    "name": "dajujiesuan",
+    "display_name": "大局结算",
+    "desc": "再来一局按钮位置",
+    "rect": [
+      0.521,
+      0.825,
+      0.6802,
+      0.975
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\dajujiesuan_127_0_0_1_16736_1793090026705.jpg"
+  },
+  "zhunbeiquyu": {
+    "name": "zhunbeiquyu",
+    "display_name": "准备区",
+    "desc": "检测准备按钮区域",
+    "rect": [
+      0.4298,
+      0.7,
+      0.5702,
+      0.825
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\zhunbeiquyu_127_0_0_1_16736_1793090098543.jpg"
+  },
+  "14hand": {
+    "name": "14hand",
+    "display_name": "14手牌区",
+    "desc": "0副露，14张手牌识别区",
+    "rect": [
+      0.0651,
+      0.8,
+      0.919,
+      1.0
+    ],
+    "purpose": "hand",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\14hand_127_0_0_1_16736_1793171443022.jpg"
+  },
+  "2hand": {
+    "name": "2hand",
+    "display_name": "2手牌区",
+    "desc": "4副露，2张手牌识别区",
+    "rect": [
+      0.5398,
+      0.8,
+      0.6686,
+      1.0
+    ],
+    "purpose": "hand",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\2hand_127_0_0_1_16832_1793172509998.jpg"
+  },
+  "11hand": {
+    "name": "11hand",
+    "display_name": "11手牌区",
+    "desc": "1副露，11张手牌识别区",
+    "rect": [
+      0.1867,
+      0.7969,
+      0.8625,
+      1.0
+    ],
+    "purpose": "hand",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\11hand_127_0_0_1_16736_1793178324824.jpg"
+  },
+  "5hand": {
+    "name": "5hand",
+    "display_name": "5手牌区",
+    "desc": "3副露，5张手牌识别区",
+    "rect": [
+      0.4211,
+      0.8,
+      0.7323,
+      1.0
+    ],
+    "purpose": "hand",
+    "screenshot": "E:\\Test_project\\test\\robot\\templates\\mahjong\\region_screenshots\\5hand_127_0_0_1_16736_1793179550014.jpg"
+  },
+  "8hand": {
+    "name": "8hand",
+    "display_name": "8手牌区",
+    "desc": "2副露，8张手牌识别区",
+    "rect": [
+      0.3054,
+      0.7969,
+      0.7959,
+      0.9969
+    ],
+    "purpose": "hand",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\8hand_127_0_0_1_16736_1793669996528.jpg"
+  },
+  "hand": {
+    "name": "hand",
+    "display_name": "",
+    "desc": "识别 13/14 张手牌的位置",
+    "rect": [
+      0.06,
+      0.8,
+      0.94,
+      1.0
+    ],
+    "purpose": "hand",
+    "screenshot": ""
+  },
+  "xiaojujiesuan-jiesuan": {
+    "name": "xiaojujiesuan-jiesuan",
+    "display_name": "小局结算-结算",
+    "desc": "用于识别【结算】按钮",
+    "rect": [
+      0.6266,
+      0.8438,
+      0.7786,
+      0.975
+    ],
+    "purpose": "turn_prompt",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\xiaojujiesuan-jiesuan_127_0_0_1_16736_1793240388854.jpg"
+  },
+  "dingque": {
+    "name": "dingque",
+    "display_name": "定缺区",
+    "desc": "识别条、筒、万的定缺按钮",
+    "rect": [
+      0.3372,
+      0.5656,
+      0.67,
+      0.7812
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\dingque_127_0_0_1_16736_1793256243862.jpg"
+  },
+  "dingquepanding": {
+    "name": "dingquepanding",
+    "display_name": "判断是否定缺",
+    "desc": "用来判断是否处于定缺阶段",
+    "rect": [
+      0.2142,
+      0.35,
+      0.3473,
+      0.5
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\dingquepanding_127_0_0_1_16736_1793256937226.jpg"
+  },
+  "huansanzhangquyu": {
+    "name": "huansanzhangquyu",
+    "display_name": "换三张区域",
+    "desc": "识别换三张阶段的确定按钮",
+    "rect": [
+      0.4168,
+      0.5656,
+      0.5876,
+      0.7375
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\huansanzhangquyu_127_0_0_1_16736_1793339146556.jpg"
+  },
+  "fuluqu": {
+    "name": "fuluqu",
+    "display_name": "副露区（碰牌区）",
+    "desc": "碰/杠后牌摊开的区域。用于按【下面3张是正面还是背面】判定暗杠/明杠/补杠",
+    "rect": [
+      0.24,
+      0.6,
+      0.6,
+      0.7
+    ],
+    "purpose": "other"
+  },
+  "yizhunbei": {
+    "name": "yizhunbei",
+    "display_name": "已准备",
+    "desc": "已准备状态识别区",
+    "rect": [
+      0.4177,
+      0.6219,
+      0.5668,
+      0.7656
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\yizhunbei_b6x8959pnbvsce45_1793779907763.jpg"
+  },
+  "fanjishibie": {
+    "name": "fanjishibie",
+    "display_name": "番鸡识别区",
+    "desc": "识别番鸡按钮区域",
+    "rect": [
+      0.686,
+      0.4906,
+      0.8278,
+      0.7344
+    ],
+    "purpose": "other",
+    "screenshot": "E:\\Test_project\\new-robot\\robot\\templates\\mahjong\\region_screenshots\\fanjishibie_127_0_0_1_16832_1793788575067.jpg"
+  }
+}

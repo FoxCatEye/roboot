@@ -1,0 +1,61 @@
+{
+  "name": "创建绵阳麻将2人房间到开局",
+  "description": "玩家1点击绵阳麻将桌子，玩家2点击快速加入，玩家1点击关闭按钮，玩家2点击关闭按钮，玩家1点击准备按钮，玩家2点击准备按钮",
+  "script_type": "general",
+  "steps": [
+    {
+      "action": "touch",
+      "template_name": "mymjdesk",
+      "x": null,
+      "y": null,
+      "wait_seconds": 0,
+      "note": "点击\"绵阳麻将桌子\"",
+      "emulator_index": 1
+    },
+    {
+      "action": "touch",
+      "template_name": "join",
+      "x": null,
+      "y": null,
+      "wait_seconds": 3,
+      "note": "点击\"快速加入\"",
+      "emulator_index": 2
+    },
+    {
+      "action": "touch",
+      "template_name": "close-gps",
+      "x": null,
+      "y": null,
+      "wait_seconds": 3,
+      "note": "点击\"关闭按钮\"",
+      "emulator_index": 1
+    },
+    {
+      "action": "touch",
+      "template_name": "close-gps",
+      "x": null,
+      "y": null,
+      "wait_seconds": 3,
+      "note": "点击\"关闭按钮\"",
+      "emulator_index": 2
+    },
+    {
+      "action": "touch",
+      "template_name": "zhunbei",
+      "x": null,
+      "y": null,
+      "wait_seconds": 3,
+      "note": "点击\"准备\"",
+      "emulator_index": 1
+    },
+    {
+      "action": "touch",
+      "template_name": "zhunbei",
+      "x": null,
+      "y": null,
+      "wait_seconds": 3,
+      "note": "点击\"准备\"",
+      "emulator_index": 2
+    }
+  ]
+}

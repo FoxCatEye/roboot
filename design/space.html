@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<style>
+
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:radial-gradient(1100px 700px at 70% 5%,#2c5186 0%,#1b3860 45%,#12243e 100%);color:#eaf2fc;
+ font-family:"Segoe UI","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(1px 1px at 15% 25%,rgba(190,225,255,.85),transparent 100%),
+ radial-gradient(1px 1px at 80% 15%,rgba(190,225,255,.6),transparent 100%),radial-gradient(1.5px 1.5px at 50% 60%,rgba(200,220,255,.5),transparent 100%);opacity:.7}
+.top{display:flex;justify-content:space-between;align-items:center;padding:18px 34px 14px}
+.brand{font-size:19px;font-weight:300;letter-spacing:4px;color:#bfd9ff}
+.mark{color:#4da6ff;font-size:16px;text-shadow:0 0 12px #4da6ff}
+.ver{font-size:11px;color:#7dd3fc;letter-spacing:2px;margin-left:10px}
+.hud{display:flex;gap:22px;font-size:12.5px;color:#8fb8e8;font-weight:300}
+.stat{display:flex;align-items:center;gap:7px;opacity:.9}
+.dot{width:7px;height:7px;border-radius:50%;background:#4da6ff;box-shadow:0 0 10px #4da6ff;animation:p 2.5s infinite}
+@keyframes p{0%,100%{opacity:1}50%{opacity:.3}}
+.wrap{flex:1;display:grid;grid-template-columns:400px 1fr;gap:18px;padding:4px 34px 14px;min-height:0}
+.panel{background:linear-gradient(160deg,rgba(30,50,85,.45),rgba(10,18,35,.55));border:1px solid rgba(125,211,252,.18);
+ border-radius:16px;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);padding:20px 22px;overflow:hidden;
+ box-shadow:0 25px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05)}
+.panel.left{display:flex;flex-direction:column;gap:13px}
+.panel-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.panel-head .h{font-size:13px;font-weight:300;letter-spacing:4px;color:#bfd9ff}
+.panel-head .line{flex:1;height:1px;background:linear-gradient(90deg,rgba(125,211,252,.4),transparent)}
+.panel-head.sub{margin-top:16px;margin-bottom:8px}
+.badge{font-size:11px;color:#7dd3fc;border:1px solid rgba(125,211,252,.4);border-radius:10px;padding:1px 9px}
+.muted{color:#55739a;font-size:11px;letter-spacing:0}
+.field{display:flex;align-items:center;gap:10px}
+.field label{width:76px;font-size:12px;color:#8fb8e8;letter-spacing:1px;flex-shrink:0}
+.field label em{display:block;font-style:normal;color:#4d6588;font-size:10px;letter-spacing:0}
+.input{flex:1;height:32px;background:rgba(8,14,28,.55);border:1px solid rgba(125,211,252,.15);border-radius:8px;
+ padding:0 12px;font-size:13px;display:flex;align-items:center;color:#c9defa;font-family:"Consolas",monospace}
+.input.sel{justify-content:space-between}
+.input.sel b{font-size:10px;color:#7dd3fc;opacity:.7}
+.row{display:flex;gap:10px}
+.row .field{flex:1}
+.seg{flex:1;display:flex;gap:6px}
+.seg-item{flex:1;text-align:center;font-size:12px;padding:6px 0;border-radius:7px;border:1px solid rgba(125,211,252,.12);color:#6b8db8}
+.seg-item.on{background:linear-gradient(135deg,rgba(77,166,255,.25),rgba(125,211,252,.12));border-color:rgba(125,211,252,.55);color:#e8f2ff;box-shadow:0 0 16px rgba(77,166,255,.3)}
+.textarea{flex:1;min-height:92px;background:rgba(8,14,28,.55);border:1px solid rgba(125,211,252,.15);border-radius:8px;
+ padding:10px 12px;font-size:12px;line-height:1.75;color:#8ba9d0;font-family:"Consolas",monospace}
+.textarea .c{color:#7dd3fc}
+.actions{display:flex;justify-content:flex-end;gap:10px;margin-top:auto}
+.btn{height:34px;padding:0 20px;border-radius:8px;font-size:13px;border:1px solid rgba(125,211,252,.25);background:transparent;color:#bfd9ff;cursor:pointer}
+.btn.primary{background:linear-gradient(135deg,#4da6ff,#7dd3fc);border:none;color:#04121f;font-weight:600;box-shadow:0 0 22px rgba(77,166,255,.45)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;padding:9px 10px;font-size:11px;letter-spacing:1px;color:#6d94c2;border-bottom:1px solid rgba(125,211,252,.12)}
+td{padding:9px 10px;border-bottom:1px solid rgba(125,211,252,.06);color:#b3cdea}
+td:first-child{color:#7dd3fc;font-family:"Consolas",monospace}
+.tag{font-size:10.5px;padding:2px 8px;border-radius:5px;font-family:"Consolas",monospace;letter-spacing:.5px}
+.t-deal{background:rgba(125,211,252,.12);color:#9ddcfc;border:1px solid rgba(125,211,252,.3)}
+.t-bind{background:rgba(77,166,255,.14);color:#8cc4ff;border:1px solid rgba(77,166,255,.35)}
+.t-touch{background:rgba(168,200,255,.12);color:#c4d8ff;border:1px solid rgba(168,200,255,.3)}
+.t-draw{background:rgba(125,211,252,.1);color:#a8d8fc;border:1px solid rgba(125,211,252,.28)}
+.json{background:rgba(8,14,28,.55);border:1px solid rgba(125,211,252,.12);border-radius:10px;padding:14px 16px;
+ font-family:"Consolas",monospace;font-size:12px;line-height:1.7;color:#8ba9d0;overflow:hidden}
+.json .k{color:#bfd9ff}.json .s{color:#9ddcfc}
+.foot{display:flex;align-items:center;gap:14px;padding:10px 34px 16px;font-size:11.5px;color:#5b7ca6;font-family:"Consolas",monospace;letter-spacing:1px}
+.foot b.idle{color:#4da6ff;text-shadow:0 0 8px #4da6ff;font-weight:600}
+.sep{width:1px;height:12px;background:rgba(125,211,252,.15)}
+.foot .muted{color:#3b5478}
+
+</style></head><body>
+<div class="scan"></div>
+<header class="top">
+  <div class="brand"><span class="mark">&#9670;</span> 回放脚本生成器 <span class="ver">v1.4.1</span></div>
+  <div class="hud">
+    <span class="stat"><i class="dot"></i>3 台模拟器在线</span>
+    <span class="stat">模板 43</span>
+    <span class="stat">目标 192.168.31.227</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="panel left">
+    <div class="panel-head"><span class="h">脚本参数</span><span class="line"></span></div>
+    <div class="field">
+      <label>脚本名称</label>
+      <div class="input">回放_10003208</div>
+    </div>
+    <div class="field">
+      <label>脚本类型</label>
+      <div class="seg">
+        <span class="seg-item">普通脚本</span>
+        <span class="seg-item">通用脚本</span>
+        <span class="seg-item on">回放脚本</span>
+      </div>
+    </div>
+    <div class="row">
+      <div class="field"><label>回放码</label><div class="input">10003208</div></div>
+      <div class="field"><label>服务器</label><div class="input sel">测试服 <b>&#9662;</b></div></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>游戏</label><div class="input sel">麻将 <b>&#9662;</b></div></div>
+      <div class="field"><label>提交服务器</label><div class="input sel">192.168.31.227 <b>&#9662;</b></div></div>
+    </div>
+    <div class="field">
+      <label>操作描述 <em>回放分析自动填入</em></label>
+      <div class="textarea">
+        <span class="c">#003</span> step=1 座位1 七三七 出牌 7筒<br>
+        <span class="c">#004</span> step=2 座位0 啊士大夫 摸牌 6条<br>
+        <span class="c">#005</span> step=2 座位0 啊士大夫 出牌 9条<br>
+        <span class="c">#012</span> step=5 座位0 啊士大夫 胡 炮胡 1筒
+      </div>
+    </div>
+    <div class="actions"><button class="btn ghost">另存为</button><button class="btn primary">&#9654; 生成脚本</button></div>
+  </section>
+
+  <section class="panel right">
+    <div class="panel-head"><span class="h">步骤预览</span><span class="badge">13</span><span class="line"></span></div>
+    <table>
+      <thead><tr><th>#</th><th>动作</th><th>描述</th><th>模板</th><th>等待</th><th>模拟器</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><span class="tag t-deal">deal_cards</span></td><td>按回放牌库调配本局牌局</td><td>201300</td><td>0</td><td>&mdash;</td></tr>
+        <tr><td>2</td><td><span class="tag t-bind">bind_role</span></td><td>识别庄家 / 闲家所在模拟器并绑定</td><td>庄 &rarr; 闲1</td><td>1</td><td>all</td></tr>
+        <tr><td>3</td><td><span class="tag t-touch">touch</span></td><td>「庄」出牌 7筒</td><td>7tong</td><td>1</td><td>@庄</td></tr>
+        <tr><td>4</td><td><span class="tag t-draw">draw_card</span></td><td>「闲1」摸牌 8条 · 摸牌区域识别</td><td>8tiao</td><td>1</td><td>@闲1</td></tr>
+        <tr><td>5</td><td><span class="tag t-touch">touch</span></td><td>「闲1」出牌 8条</td><td>8tiao</td><td>1</td><td>@闲1</td></tr>
+        <tr><td>6</td><td><span class="tag t-draw">draw_card</span></td><td>「庄」摸牌 3筒 · 摸牌区域识别</td><td>3tong</td><td>1</td><td>@庄</td></tr>
+        <tr><td>7</td><td><span class="tag t-touch">touch</span></td><td>「庄」出牌 3筒</td><td>3tong</td><td>1</td><td>@庄</td></tr>
+      </tbody>
+    </table>
+    <div class="panel-head sub"><span class="h">JSON</span><span class="muted">可编辑</span><span class="line"></span></div>
+    <pre class="json">{
+  <span class="k">"name"</span>: <span class="s">"回放_10003208"</span>,
+  <span class="k">"script_type"</span>: <span class="s">"replay"</span>,
+  <span class="k">"steps"</span>: [
+    { <span class="k">"action"</span>: <span class="s">"deal_cards"</span>, <span class="k">"note"</span>: <span class="s">"调配本局牌局"</span> },
+    { <span class="k">"action"</span>: <span class="s">"bind_role"</span>, <span class="k">"roles"</span>: [<span class="s">"庄"</span>, <span class="s">"闲1"</span>] },
+    { <span class="k">"action"</span>: <span class="s">"touch"</span>, <span class="k">"template"</span>: <span class="s">"7tong"</span>, <span class="k">"emulator_index"</span>: <span class="s">"@庄"</span> }
+  ]
+}</pre>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>STATE <b class="idle">IDLE</b></span><span class="sep"></span>
+  <span>REPLAY 10003208 · 四川血战2人</span><span class="sep"></span>
+  <span class="muted">v1.4.1</span>
+</footer>
+</body></html>

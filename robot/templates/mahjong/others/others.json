@@ -1,0 +1,189 @@
+{
+  "hu.png": {
+    "desc": "胡牌按钮",
+    "created": "2026-10-22 19:17:28",
+    "size": [
+      118,
+      118
+    ],
+    "std": 50.22,
+    "region": "caozuoqu",
+    "name": "胡"
+  },
+  "peng.png": {
+    "desc": "碰牌按钮",
+    "created": "2026-10-22 19:17:49",
+    "size": [
+      118,
+      117
+    ],
+    "std": 46.15,
+    "region": "caozuoqu",
+    "name": "碰"
+  },
+  "jixuyouxi.png": {
+    "name": "继续游戏",
+    "desc": "小局结算点击继续游戏",
+    "created": "2026-10-29 09:56:19",
+    "size": [
+      269,
+      89
+    ],
+    "std": 34.43,
+    "region": "jiesuanqu"
+  },
+  "jiesuan.png": {
+    "name": "结算",
+    "desc": "结算按钮",
+    "created": "2026-10-29 10:36:05",
+    "size": [
+      245,
+      88
+    ],
+    "std": 23.77,
+    "region": "xiaojujiesuan-jiesuan"
+  },
+  "zailiayiju.png": {
+    "desc": "再来一局按钮",
+    "created": "2026-10-23 20:01:16",
+    "size": [
+      227,
+      72
+    ],
+    "std": 29.89,
+    "region": "dajujiesuan",
+    "name": "再来一局"
+  },
+  "tongyi.png": {
+    "desc": "邀请再来一局的同意按钮",
+    "created": "2026-10-23 20:03:34",
+    "size": [
+      208,
+      65
+    ],
+    "std": 23.23,
+    "region": "yaoqingquyu",
+    "name": "同意"
+  },
+  "zhunbei.png": {
+    "desc": "准备按钮",
+    "created": "2026-10-23 20:13:34",
+    "size": [
+      193,
+      67
+    ],
+    "std": 32.4,
+    "region": "zhunbeiquyu",
+    "name": "准备"
+  },
+  "dingque_tiao.png": {
+    "name": "定缺-条",
+    "desc": "定缺时的条按钮",
+    "created": "2026-10-29 14:46:51",
+    "size": [
+      139,
+      139
+    ],
+    "std": 53.66,
+    "region": "dingque"
+  },
+  "dingque_tong.png": {
+    "name": "定缺-筒",
+    "desc": "定缺时的筒按钮",
+    "created": "2026-10-29 14:48:37",
+    "size": [
+      169,
+      159
+    ],
+    "std": 60.92,
+    "region": "dingque"
+  },
+  "dingque_wan.png": {
+    "name": "定缺-万",
+    "desc": "定缺时的万按钮",
+    "created": "2026-10-29 14:49:52",
+    "size": [
+      166,
+      158
+    ],
+    "std": 58.89,
+    "region": "dingque"
+  },
+  "dingquezhong.png": {
+    "name": "定缺中",
+    "desc": "根据该模版判断是否处于定缺阶段",
+    "created": "2026-10-29 14:57:46",
+    "size": [
+      137,
+      64
+    ],
+    "std": 56.7,
+    "region": "dingquepanding"
+  },
+  "baojiao.png": {
+    "name": "报叫",
+    "desc": "报叫（报听）按钮",
+    "created": "2026-10-30 10:15:17",
+    "size": [
+      148,
+      116
+    ],
+    "std": 48.62,
+    "region": "caozuoqu"
+  },
+  "qingchupai.png": {
+    "name": "请出牌",
+    "desc": "请出牌提示",
+    "created": "2026-11-05 19:50:09",
+    "size": [
+      116,
+      44
+    ],
+    "std": 65.3,
+    "region": "turn_prompt"
+  },
+  "huansanzhang_queding.png": {
+    "name": "换三张_确定",
+    "desc": "换三张的确定按钮",
+    "created": "2026-10-30 13:48:29",
+    "size": [
+      241,
+      86
+    ],
+    "std": 36.32,
+    "region": "huansanzhangquyu"
+  },
+  "gang.png": {
+    "name": "杠",
+    "desc": "杠按钮",
+    "created": "2026-10-30 14:03:27",
+    "size": [
+      164,
+      141
+    ],
+    "std": 51.23,
+    "region": "caozuoqu"
+  },
+  "yizhunbei.png": {
+    "name": "已准备",
+    "desc": "已准备文字",
+    "created": "2026-11-04 13:49:22",
+    "size": [
+      180,
+      64
+    ],
+    "std": 58.52,
+    "region": "yizhunbei"
+  },
+  "fanji.png": {
+    "name": "番鸡",
+    "desc": "綦江麻将胡牌后的番鸡按钮",
+    "created": "2026-11-04 18:38:39",
+    "size": [
+      153,
+      89
+    ],
+    "std": 52.26,
+    "region": "fanjishibie"
+  }
+}

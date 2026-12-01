@@ -1,0 +1,69 @@
+{
+  "id": "pdk_paodekuai",
+  "name": "跑得快",
+  "description": "跑得快（扑克）：除“房间满人、准备后的出牌到对局结束”外，其他流程与麻将一致（准备/邀请/结算/继续游戏/再来一局）。对局结束标志：1 家手牌出完。玩法：轮到的玩家「提起」要出的牌→点【出牌】；接牌须大于上家，否则点【要不起/不要】。",
+  "rules": {
+    "active_suits": [],
+    "missing_suit": false,
+    "flowers": false,
+    "seven_pairs": false,
+    "four_per_kind": 1,
+    "total_tiles": 54,
+    "baoting": false,
+    "blood_battle": false,
+    "continue_after_hu": false,
+    "multi_hu": false,
+    "has_dingque": false,
+    "win_pattern": "run_out",
+    "win_pattern_desc": "跑得快：某一家手牌出完即本局结束（非胡牌）",
+    "laizi": [],
+    "exchange_three": false,
+    "exchange_three_available": false,
+    "fanji_flow": false,
+    "card_game": true,
+    "card_game_desc": "扑克类玩法：出牌=提牌+点【出牌】，接牌需大于上家，否则【不要】",
+    "aaa_as_bomb": false,
+    "aaa_as_bomb_desc": "AAA 视为炸弹（规则可勾选）。开启后 AAA 是最大的炸弹：可压任意非炸弹，且炸弹之间 AAA 最大。关闭时 AAA 只是普通三张。",
+    "triple2_2sing_accept_pair": false,
+    "triple2_2sing_accept_pair_desc": "上家出「三张+2单」时，本机能否用对子接。当前游戏有 bug 只接受 2 单接 → 默认 False；等游戏修复后改成 True 即可恢复「对子也能接」。"
+  },
+  "strategy": {
+    "forbidden_tiles": [],
+    "forbidden_actions": [],
+    "prefer_suits": [],
+    "style": "balanced",
+    "score_table": {}
+  },
+  "ui_regions": {
+    "hand_area": [
+      0.02,
+      0.62,
+      0.98,
+      0.99
+    ],
+    "draw_tile": null,
+    "discard_areas": [],
+    "action_buttons": [
+      0.25,
+      0.42,
+      0.75,
+      0.6
+    ],
+    "turn_prompt_area": [
+      0.25,
+      0.42,
+      0.75,
+      0.6
+    ]
+  },
+  "rules_by_player_count": {
+    "3": {
+      "total_tiles": 48,
+      "card_game": true
+    },
+    "4": {
+      "total_tiles": 54,
+      "card_game": true
+    }
+  }
+}

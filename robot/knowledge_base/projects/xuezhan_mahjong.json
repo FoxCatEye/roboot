@@ -1,0 +1,158 @@
+{
+  "id": "xuezhan_mahjong",
+  "name": "血战麻将",
+  "description": "血战麻将（3 人，只用筒+条，72 张，可碰/杠不可吃，一炮多响，血战到底：有人胡后其余继续打到只剩一家）",
+  "rules": {
+    "active_suits": [
+      1,
+      2
+    ],
+    "missing_suit": false,
+    "flowers": false,
+    "seven_pairs": true,
+    "four_per_kind": 4,
+    "total_tiles": 72,
+    "blood_battle": true,
+    "multi_hu": true,
+    "max_winners": 3,
+    "continue_after_hu": true,
+    "exchange_three_available": true
+  },
+  "strategy": {
+    "forbidden_tiles": [],
+    "forbidden_actions": [],
+    "prefer_suits": [
+      1,
+      2
+    ],
+    "style": "balanced",
+    "score_table": {
+      "平胡": 1,
+      "大对子": 4,
+      "清一色": 6,
+      "暗七对": 6,
+      "龙七对": 10,
+      "双龙七对": 20,
+      "三龙七对": 30,
+      "金钩胡": 10,
+      "清对": 10,
+      "清七对": 12,
+      "清龙七对": 16,
+      "清双龙七对": 26,
+      "清三龙七对": 36,
+      "天胡": 10,
+      "地胡": 4,
+      "杠上花": 4,
+      "杠上炮": 4,
+      "抢杠胡": 4,
+      "海底捞月": 4
+    },
+    "exchange_three": false,
+    "exchange_three_available": true
+  },
+  "ui_regions": {
+    "hand_area": [
+      0.05,
+      0.78,
+      0.9,
+      0.16
+    ],
+    "draw_tile": [
+      0.42,
+      0.62,
+      0.16,
+      0.18
+    ],
+    "discard_areas": [
+      [
+        0.18,
+        0.22,
+        0.64,
+        0.22
+      ],
+      [
+        0.18,
+        0.5,
+        0.64,
+        0.16
+      ]
+    ],
+    "action_buttons": {
+      "hu": [
+        0.86,
+        0.4,
+        0.12,
+        0.08
+      ],
+      "guo": [
+        0.86,
+        0.5,
+        0.12,
+        0.08
+      ],
+      "peng": [
+        0.86,
+        0.6,
+        0.12,
+        0.08
+      ],
+      "gang": [
+        0.86,
+        0.7,
+        0.12,
+        0.08
+      ]
+    },
+    "turn_prompt_area": [
+      0.1,
+      0.58,
+      0.9,
+      0.9
+    ]
+  },
+  "behavior": {
+    "dry_run": true,
+    "alert_on_failure": true,
+    "max_decisions_per_second": 1,
+    "loop_interval_ms": 800
+  },
+  "docs": [],
+  "player_count": 2,
+  "rules_by_player_count": {
+    "2": {
+      "active_suits": [
+        1,
+        2
+      ],
+      "total_tiles": 72,
+      "missing_suit": false,
+      "has_dingque": false,
+      "desc": "2 人局：只用筒+条，72 张，无定缺",
+      "exchange_three_available": true
+    },
+    "3": {
+      "active_suits": [
+        0,
+        1,
+        2
+      ],
+      "total_tiles": 108,
+      "missing_suit": true,
+      "has_dingque": true,
+      "desc": "3 人局：筒+条+万，108 张，有定缺流程",
+      "exchange_three_available": true
+    },
+    "4": {
+      "active_suits": [
+        0,
+        1,
+        2
+      ],
+      "total_tiles": 108,
+      "missing_suit": true,
+      "has_dingque": true,
+      "desc": "4 人局：筒+条+万，108 张，有定缺流程",
+      "exchange_three_available": true
+    }
+  }
+}

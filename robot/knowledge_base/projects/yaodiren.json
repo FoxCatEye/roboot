@@ -1,0 +1,55 @@
+{
+  "id": "yaodiren",
+  "name": "幺地人",
+  "description": "长牌幺地人：3 人局，每人 20 张，21 种牌 × 5 张 = 105 张。起牌需同时满足卯数≥7 与坨数≥33(闲)/34(庄)。本工具提供「统计」功能：逐局记录每台机器人的手牌可打性、理论番、吐火数量，停止时生成网页表格。",
+  "rules": {
+    "changpai": true,
+    "total_cards": 105,
+    "cards_per_player": 20,
+    "caishen_count": 0,
+    "min_mao": 7,
+    "min_tuo_xian": 33,
+    "min_tuo_zhuang": 34,
+    "card_game": false,
+    "has_dingque": false,
+    "exchange_three": false,
+    "exchange_three_available": false,
+    "baoting": false,
+    "blood_battle": false,
+    "multi_hu": false,
+    "flowers": false,
+    "seven_pairs": false,
+    "laizi": [],
+    "win_pattern": "hu",
+    "win_pattern_desc": "幺地人：凑齐 7 卯且坨数达标即可胡牌"
+  },
+  "strategy": {
+    "forbidden_tiles": [],
+    "forbidden_actions": [],
+    "prefer_suits": [],
+    "style": "balanced",
+    "score_table": {}
+  },
+  "ui_regions": {
+    "hand_area": [
+      0.02,
+      0.62,
+      0.98,
+      0.99
+    ],
+    "draw_tile": null,
+    "discard_areas": [],
+    "action_buttons": [
+      0.25,
+      0.42,
+      0.75,
+      0.6
+    ],
+    "turn_prompt_area": [
+      0.25,
+      0.42,
+      0.75,
+      0.6
+    ]
+  }
+}

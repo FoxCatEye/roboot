@@ -1,0 +1,22 @@
+{
+  "pong.png": {
+    "name": "碰",
+    "key": "pong"
+  },
+  "guo.png": {
+    "name": "过",
+    "key": "guo"
+  },
+  "hu.png": {
+    "name": "胡",
+    "key": "hu"
+  },
+  "gang.png": {
+    "name": "杠",
+    "key": "gang"
+  },
+  "continue.png": {
+    "name": "继续游戏",
+    "key": "continue"
+  }
+}

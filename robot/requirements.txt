@@ -1,0 +1,12 @@
+# robot 模块依赖
+
+robot 模块主要复用主项目的核心依赖：
+
+- PySide6        (UI 面板 / 对话框 / QThread)
+- opencv-python  (图像识别，未使用但主项目已有)
+- numpy          (OpenCV 相关)
+
+以上均已由主项目 requirements.txt 声明，无需重复。
+
+robot 模块本身仅使用 Python 标准库（json / os / sys / logging / dataclasses / threading），
+外加主项目的 `advisor/`（麻将推理内核）与主项目的 PySide6（UI）。

@@ -1,0 +1,26 @@
+{
+  "rongchang_mahjong": {
+    "13,13,13,17,17,19,20,23,24,24": {
+      "hand": [
+        13,
+        13,
+        13,
+        17,
+        17,
+        19,
+        20,
+        23,
+        24,
+        24
+      ],
+      "hand_text": "条5条5条5条9条9筒2筒3筒6筒7筒7",
+      "auto_kind": 14,
+      "auto_name": "条6",
+      "auto_action": "discard",
+      "manual_kind": 19,
+      "manual_name": "筒2",
+      "note": "人工确认时补充",
+      "count": 1
+    }
+  }
+}

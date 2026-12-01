@@ -1,0 +1,58 @@
+# ===== Python 运行环境（1.7G，不上传）=====
+.python/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ===== 日志与截图（运行时生成）=====
+logs/
+screenshots/
+*.log
+scrcpy_diag.log
+
+# ===== 发布产物（379M+13M，不上传）=====
+Release/
+build_release/
+dist/
+*.spec
+
+# ===== 开发临时文件（patch 脚本、调试输出）=====
+patch_*.py
+fix_test*.py
+_alt*.txt
+_calc.txt
+_cmp.txt
+_coord*.txt
+_find.txt
+_mv*.txt
+_now.txt
+_px*.txt
+_r[23]_now.txt
+_v*.txt
+test_*.png
+a1.png
+a1now.png
+a3.png
+e2.png
+e3.png
+emu11_s.png
+
+# ===== 编辑器/系统 =====
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ===== 本地配置（含路径/密钥，不上传）=====
+config/app_config.json
+template_last_settings.json
+
+# ===== 调试截图（临时产物，不上传）=====
+advisor/shots/
+*_now.png
+r[0-9]_now.png
+d2.png
+advisor/runs/

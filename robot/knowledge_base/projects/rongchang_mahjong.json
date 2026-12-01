@@ -1,0 +1,172 @@
+{
+  "id": "rongchang_mahjong",
+  "name": "荣昌麻将",
+  "description": "荣昌麻将（2/3/4 人，只用筒+条，72 张，可碰/杠不可吃，一炮多响，带归/手归）",
+  "rules": {
+    "active_suits": [
+      1,
+      2
+    ],
+    "missing_suit": false,
+    "flowers": false,
+    "seven_pairs": true,
+    "four_per_kind": 4,
+    "total_tiles": 72,
+    "baoting": true,
+    "baoting_desc": "荣昌麻将系列专属：开局后检查操作区是否有「报听」按钮，有则点击进入报听状态；报听者本小局内只检查杠/胡，不主动出牌（游戏自动出牌），胡牌后重置",
+    "blood_battle": false,
+    "continue_after_hu": false,
+    "has_dingque": false,
+    "exchange_three_available": true
+  },
+  "strategy": {
+    "forbidden_tiles": [],
+    "forbidden_actions": [],
+    "prefer_suits": [
+      1,
+      2
+    ],
+    "style": "balanced",
+    "score_table": {
+      "平胡": 1,
+      "大对子": 4,
+      "清一色": 6,
+      "暗七对": 6,
+      "龙七对": 10,
+      "双龙七对": 20,
+      "三龙七对": 30,
+      "金钩胡": 10,
+      "清对": 10,
+      "清七对": 12,
+      "清龙七对": 16,
+      "清双龙七对": 26,
+      "清三龙七对": 36,
+      "清带归": 10,
+      "清手归": 12,
+      "清金钩胡": 16,
+      "天胡": 10,
+      "地胡": 4
+    },
+    "exchange_three": false,
+    "exchange_three_desc": "荣昌麻将 2/3/4 人均有换三张流程；当前未启用，待换三张界面模版（huansanzhang / huansanzhang_confirm）提取完成后改为 true",
+    "exchange_three_available": true
+  },
+  "ui_regions": {
+    "hand_area": [
+      0.05,
+      0.78,
+      0.9,
+      0.16
+    ],
+    "draw_tile": [
+      0.42,
+      0.62,
+      0.16,
+      0.18
+    ],
+    "discard_areas": [
+      [
+        0.18,
+        0.22,
+        0.64,
+        0.22
+      ],
+      [
+        0.18,
+        0.5,
+        0.64,
+        0.16
+      ]
+    ],
+    "action_buttons": {
+      "hu": [
+        0.86,
+        0.4,
+        0.12,
+        0.08
+      ],
+      "guo": [
+        0.86,
+        0.5,
+        0.12,
+        0.08
+      ],
+      "peng": [
+        0.86,
+        0.6,
+        0.12,
+        0.08
+      ],
+      "gang": [
+        0.86,
+        0.7,
+        0.12,
+        0.08
+      ]
+    },
+    "turn_prompt_area": [
+      0.1,
+      0.58,
+      0.9,
+      0.9
+    ]
+  },
+  "behavior": {
+    "dry_run": true,
+    "alert_on_failure": true,
+    "max_decisions_per_second": 1,
+    "loop_interval_ms": 800
+  },
+  "docs": [
+    "E:\\Test_project\\knowledge base\\麻将\\荣昌麻将\\荣昌麻将玩法规则.md",
+    "E:\\Test_project\\knowledge base\\麻将\\荣昌麻将\\荣昌麻将20251030.md",
+    "E:\\Test_project\\knowledge base\\麻将\\荣昌麻将\\服务器-荣昌麻将.md",
+    "E:\\Test_project\\knowledge base\\麻将\\荣昌麻将\\服务器-荣昌幺鸡变.md"
+  ],
+  "rules_by_player_count": {
+    "2": {
+      "active_suits": [
+        1,
+        2
+      ],
+      "total_tiles": 72,
+      "missing_suit": false,
+      "has_dingque": false,
+      "blood_battle": false,
+      "continue_after_hu": false,
+      "desc": "2 人局：只用筒+条 72 张，无定缺；胡牌后只剩 1 家，本局结束",
+      "exchange_three_available": true,
+      "exchange_three": false
+    },
+    "3": {
+      "active_suits": [
+        1,
+        2
+      ],
+      "total_tiles": 72,
+      "missing_suit": false,
+      "has_dingque": false,
+      "blood_battle": true,
+      "continue_after_hu": true,
+      "blood_battle_min_players": 2,
+      "desc": "3 人局：只用筒+条 72 张；血战到底——有人胡牌后剩余玩家 >=2 就继续对局",
+      "exchange_three_available": true,
+      "exchange_three": false
+    },
+    "4": {
+      "active_suits": [
+        1,
+        2
+      ],
+      "total_tiles": 72,
+      "missing_suit": false,
+      "has_dingque": false,
+      "blood_battle": true,
+      "continue_after_hu": true,
+      "blood_battle_min_players": 2,
+      "desc": "4 人局：只用筒+条 72 张；血战到底——有人胡牌后剩余玩家 >=2 就继续对局",
+      "exchange_three_available": true,
+      "exchange_three": false
+    }
+  }
+}

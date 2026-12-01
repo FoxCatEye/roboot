@@ -1,0 +1,155 @@
+{
+  "id": "qijiang_mahjong",
+  "name": "綦江麻将",
+  "description": "綦江麻将（倒倒胡）：有换三张；2房只用筒条，3房用条筒万；3房无定缺；胡牌需满足 4坎+1对（无七对系列）；有人胡牌即结束对局（倒倒胡）；胡牌后有「番鸡」流程：点番鸡按钮 → 播放番鸡动画 3 秒（可主动点击屏幕关闭）→ 进入小局结算界面",
+  "rules": {
+    "active_suits": [
+      1,
+      2,
+      0
+    ],
+    "missing_suit": false,
+    "flowers": false,
+    "seven_pairs": false,
+    "four_per_kind": 4,
+    "total_tiles": 108,
+    "baoting": false,
+    "baoting_desc": "",
+    "blood_battle": false,
+    "continue_after_hu": false,
+    "multi_hu": false,
+    "has_dingque": false,
+    "win_pattern": "kan4_pair1",
+    "win_pattern_desc": "胡牌型：只有「4坎+1对」（4 组顺子/刻子 + 1 对将）。**决策只考虑这一种**，不考虑七对系列 —— 七对在綦江麻将里不成立（会被当作普通牌型，向听按 1 计）。",
+    "laizi": [],
+    "laizi_desc": "",
+    "fanji_flow": true,
+    "fanji_desc": "胡牌玩家点击「番鸡」按钮 → 播放番鸡动画 3 秒（动画期间可主动点击屏幕关闭）→ 进入小局结算界面",
+    "seven_pairs_desc": "綦江麻将无七对系列，决策不考虑",
+    "exchange_three_available": true
+  },
+  "strategy": {
+    "forbidden_tiles": [],
+    "forbidden_actions": [],
+    "prefer_suits": [
+      1,
+      2,
+      0
+    ],
+    "style": "balanced",
+    "score_table": {
+      "平胡": 1,
+      "门前清": 4,
+      "一色一色": 6,
+      "六六顺": 6,
+      "六六顺大": 10,
+      "双碰双碰": 20,
+      "清碰清碰": 30,
+      "对对胡": 10,
+      "一条龙": 10,
+      "海底捞月": 12,
+      "海底捞双碰": 16,
+      "清对双碰": 26,
+      "清对清对": 36,
+      "妙": 10,
+      "番": 4,
+      "自摸": 4,
+      "杠上炮": 4,
+      "抢杠胡": 4
+    },
+    "exchange_three": true,
+    "exchange_three_available": true,
+    "exchange_three_desc": "綦江麻将有换三张：开局检查换三张界面并按规则换牌（huansanzhang / huansanzhang_confirm）"
+  },
+  "ui_regions": {
+    "hand_area": [
+      0.05,
+      0.78,
+      0.9,
+      0.16
+    ],
+    "draw_tile": [
+      0.42,
+      0.62,
+      0.16,
+      0.18
+    ],
+    "discard_areas": [
+      [
+        0.18,
+        0.22,
+        0.64,
+        0.22
+      ],
+      [
+        0.18,
+        0.5,
+        0.64,
+        0.16
+      ]
+    ],
+    "action_buttons": {
+      "hu": [
+        0.86,
+        0.4,
+        0.12,
+        0.08
+      ],
+      "guo": [
+        0.86,
+        0.5,
+        0.12,
+        0.08
+      ],
+      "peng": [
+        0.86,
+        0.6,
+        0.12,
+        0.08
+      ],
+      "gang": [
+        0.86,
+        0.7,
+        0.12,
+        0.08
+      ]
+    },
+    "turn_prompt_area": [
+      0.1,
+      0.58,
+      0.9,
+      0.9
+    ]
+  },
+  "rules_by_player_count": {
+    "2": {
+      "active_suits": [
+        2,
+        1
+      ],
+      "missing_suit": false,
+      "flowers": false,
+      "seven_pairs": false,
+      "four_per_kind": 4,
+      "total_tiles": 64,
+      "has_dingque": false,
+      "win_pattern": "kan4_pair1",
+      "exchange_three_available": true
+    },
+    "3": {
+      "active_suits": [
+        1,
+        2,
+        0
+      ],
+      "missing_suit": false,
+      "flowers": false,
+      "seven_pairs": false,
+      "four_per_kind": 4,
+      "total_tiles": 108,
+      "has_dingque": false,
+      "win_pattern": "kan4_pair1",
+      "exchange_three_available": true
+    }
+  }
+}

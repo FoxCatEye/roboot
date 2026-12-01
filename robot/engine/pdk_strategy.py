@@ -1,0 +1,289 @@
+# -*- coding: utf-8 -*-
+"""跑得快：出牌代价评估（用户 11-13 第②点「最小代价」策略）。
+
+核心思想：
+    同一手牌往往有多种出法，要选**代价最小**的那种。
+    「代价」= 出完这手后，剩余手牌变得更难走 / 损失了关键牌。
+
+评分维度（分数越低越好）：
+    1. **手数损失**：出牌后剩余手牌需要几手才能走完（越少越好）。
+       这是最核心的指标 —— 手数越少越接近走完。
+    2. **拆散惩罚**：把顺子/连对/三张拆成散牌 → 加分（惩罚）。
+    3. **大牌保留**：出掉 2/A/K 等大牌 → 加分（惩罚），
+       留着它们后续压制对手。
+    4. **炸弹保留**：拆炸弹 → 重罚。
+    5. **残局调整**（第③点）：对手剩牌少时，优先出能压死的大牌。
+
+用法：
+    choose_move(hand, last, ctx) -> Optional[Play]
+        ctx 里可带 opponent_counts / recorder / my_count 等信息。
+"""
+from __future__ import annotations
+
+from typing import Dict, List, Optional
+
+from robot.engine.pdk_cards import (
+    Play, RANK_DISPLAY, _SEQ_MAX, _STRAIGHT_MIN, _PAIR_SEQ_MIN,
+    _PLANE_MIN, _group_by_rank, parse_cards, identify,
+)
+from robot.engine.pdk_moves import enumerate_moves
+
+
+# ---------------- 手数估算 ----------------
+
+def estimate_hands(groups: Dict[int, List], counts: Dict[int, int]) -> int:
+    """估算剩余手牌需要**几手**才能走完（越少越好）。
+
+    贪心地优先抽出「一次能走最多张」的组合：
+        飞机 > 连对 > 顺子 > 三张 > 对子 > 单张
+    """
+    c = dict(counts)
+    hands = 0
+
+    # 炸弹（4 张）算 1 手
+    for r in list(c):
+        if c.get(r, 0) == 4:
+            hands += 1
+            c[r] = 0
+
+    # 飞机（连续三张）
+    while True:
+        tri = sorted(r for r in c if c.get(r, 0) >= 3 and r <= _SEQ_MAX)
+        start = _find_run(tri, _PLANE_MIN)
+        if start is None:
+            break
+        u = 0
+        while (start + u) in c and c[start + u] >= 3:
+            u += 1
+        for i in range(u):
+            c[start + i] -= 3
+        hands += 1
+
+    # 顺子（连续单张，长度最大化）
+    while True:
+        seq = sorted(r for r in c if c.get(r, 0) >= 1 and r <= _SEQ_MAX)
+        start = _find_run(seq, _STRAIGHT_MIN)
+        if start is None:
+            break
+        u = 0
+        while (start + u) in c and c[start + u] >= 1:
+            u += 1
+        for i in range(u):
+            c[start + i] -= 1
+        hands += 1
+
+    # 连对
+    while True:
+        pr = sorted(r for r in c if c.get(r, 0) >= 2 and r <= _SEQ_MAX)
+        start = _find_run(pr, _PAIR_SEQ_MIN)
+        if start is None:
+            break
+        u = 0
+        while (start + u) in c and c[start + u] >= 2:
+            u += 1
+        for i in range(u):
+            c[start + i] -= 2
+        hands += 1
+
+    # 三张 / 对子 / 单张
+    for r in sorted(c):
+        n = c.get(r, 0)
+        while n > 0:
+            take = min(n, 3)
+            hands += 1
+            n -= take
+    return hands
+
+
+def _find_run(ranks, need: int) -> Optional[int]:
+    """在有序 ranks 里找长度 >= need 的连续段起始；找不到返回 None。"""
+    rs = sorted(set(r for r in ranks if r <= _SEQ_MAX))
+    if len(rs) < need:
+        return None
+    i = 0
+    while i < len(rs):
+        j = i
+        while j + 1 < len(rs) and rs[j + 1] - rs[j] == 1:
+            j += 1
+        if (j - i + 1) >= need:
+            # 取最长段里**最小**的起始（先走小牌）
+            return rs[i]
+        i = j + 1
+    return None
+
+
+# ---------------- 代价评估 ----------------
+
+def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
+    """给一手出牌打分（**分数越低越好**）。
+
+    Args:
+        play: 候选出牌
+        hand: 出牌前的完整手牌（用于算剩余）
+        ctx:  {'opp_min_count': 对手最少剩牌, 'my_count': 我的手牌数,
+               'is_lead': 是否首出}
+
+    Returns: 代价分数
+    """
+    ctx = ctx or {}
+    cs = parse_cards(hand)
+    groups = _group_by_rank(cs)
+    counts = {r: len(v) for r, v in groups.items()}
+
+    # 出手前手数
+    before = estimate_hands(groups, counts)
+
+    # 扣除本手用掉的牌
+    rest = {}
+    for r, items in groups.items():
+        rest[r] = list(items)
+    for c in play.cards:
+        r = c["rank"]
+        if rest.get(r):
+            rest[r].pop()
+    rest = {r: v for r, v in rest.items() if v}
+    rest_groups = _group_by_rank(
+        [c for v in rest.values() for c in v]) if rest else {}
+    rest_counts = {r: len(v) for r, v in rest_groups.items()}
+    after = estimate_hands(rest_groups, rest_counts) if rest else 0
+
+    # ① 手数损失：出完后剩几手（剩 0 手＝直接走完，最优）
+    score = float(after) * 10.0
+
+    # ② 本手张数越多越好（一次走掉更多牌）
+    score -= len(play.cards) * 1.5
+
+    # ②-b **出牌点数越小越好**（接牌尤其重要）：
+    #    能压过的牌里，尽量出小的、把大牌留到后面压制。
+    #    权重需足够大，否则"手数"会把大牌推上来
+    #    （实测：接单张5 时错选了 K/9，而 6/7 更该出）。
+    score += play.rank * 1.8
+
+    # ③ 拆散惩罚：本手是散牌，但用了原本属于组合的牌
+    score += _split_penalty(play, groups, counts)
+
+    # ④ 大牌惩罚：出掉 2/A/K 扣分（希望留到后面）
+    for c in play.cards:
+        r = c["rank"]
+        if r >= 15:          # 2
+            score += 6.0
+        elif r >= 14:        # A
+            score += 4.0
+        elif r >= 13:        # K
+            score += 2.0
+
+    # ⑤ 炸弹惩罚
+    if play.kind == "bomb":
+        score += 25.0
+
+    # ⑥ **牌局阶段动态调整**（第③点）
+    opp_min = ctx.get("opp_min_count")
+    my_count = ctx.get("my_count", len(cs))
+    try:
+        from robot.engine.pdk_phase import game_phase
+        phase = game_phase(my_count, opp_min)
+    except Exception:
+        phase = "opening"
+
+    if phase == "endgame":
+        # 对手 ≤4 张：**必须压死**，别留小牌被关门
+        score -= play.rank * 3.5
+        if play.kind in ("pair", "triple"):
+            score -= 6.0
+        if play.kind == "single" and play.rank <= 10:
+            score += 12.0
+    elif phase == "sprint":
+        # 我方 ≤4 张：优先一次走完，不计代价
+        score -= len(play.cards) * 3.0
+        if after == 0:
+            score -= 80.0
+    elif phase == "midgame":
+        # 中盘：稍微抢权，但仍保留大牌
+        score -= play.rank * 0.6
+        score -= len(play.cards) * 0.5
+
+    # ⑦ 记牌推测（第④点）：对手压不过的牌可以放心出
+    rec = ctx.get("recorder")
+    if rec:
+        try:
+            from robot.engine.pdk_phase import is_my_rank_max
+            if is_my_rank_max(play.rank, rec):
+                # 这手是场上最大点 → 出了能拿回出牌权，加分
+                score -= 4.0
+        except Exception:
+            pass
+
+    # ⑧ 能一把走完，绝对优先
+    if after == 0:
+        score -= 60.0
+
+    return score
+
+
+def _split_penalty(play: Play, groups, counts) -> float:
+    """拆散组合的惩罚。
+
+    如果本手是单张/对子，但该点数原本属于顺子/连对/三张的一部分，
+    说明拆了组合 → 扣分（希望保留组合完整性）。
+    """
+    pen = 0.0
+    if play.kind in ("single", "pair", "triple"):
+        r = play.rank
+        n = counts.get(r, 0)
+        used = len(play.cards)
+        # 三张里抽 1 张当单张
+        if n >= 3 and used == 1:
+            pen += 5.0
+        elif n >= 3 and used == 2:
+            pen += 3.0
+        # 抽对子里 1 张当单张
+        elif n == 2 and used == 1:
+            pen += 2.5
+    return pen
+
+
+def choose_move(hand, last: Optional[Play],
+                ctx: Optional[dict] = None) -> Optional[Play]:
+    """选择代价最小的出牌；无合法出牌返回 None（应点「不要」/「要不起」）。
+
+    Args:
+        hand: 手牌 [(suit,rank),...] 或 [{"suit","rank"},...]
+        last: 上一手 Play；None = 首出
+        ctx:  评估上下文（对手剩牌等）
+    """
+    moves = enumerate_moves(hand, last)
+    if not moves:
+        return None
+    ctx = dict(ctx or {})
+    if "my_count" not in ctx:
+        ctx["my_count"] = len(parse_cards(hand))
+    ctx["is_lead"] = last is None
+    # 阶段标记（便于日志/调试）
+    try:
+        from robot.engine.pdk_phase import game_phase
+        ctx["phase"] = game_phase(ctx["my_count"], ctx.get("opp_min_count"))
+    except Exception:
+        ctx["phase"] = "opening"
+
+    best = None
+    best_score = None
+    for m in moves:
+        s = evaluate(m, hand, ctx)
+        if best_score is None or s < best_score:
+            best, best_score = m, s
+    return best
+
+
+def rank_moves(hand, last: Optional[Play],
+               ctx: Optional[dict] = None, top: int = 5):
+    """返回按代价排序的前 N 个候选（调试/日志用）。
+
+    Returns: [(score, Play), ...]（分数升序 = 最优在前）
+    """
+    moves = enumerate_moves(hand, last)
+    ctx = dict(ctx or {})
+    if "my_count" not in ctx:
+        ctx["my_count"] = len(parse_cards(hand))
+    scored = [(evaluate(m, hand, ctx), m) for m in moves]
+    scored.sort(key=lambda x: x[0])
+    return scored[:top]

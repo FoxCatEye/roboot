@@ -1,0 +1,25 @@
+# 情怀麻将自动化测试工具 · 依赖清单
+#
+# 版本号对应 .python/ 解释器当前实际安装版本（2026-10-12 快照）。
+# 项目开发/打包必须用 .python/python.exe；直接系统 python 装以下版本不保证一致。
+# 如需重建解释器：.\.python\python.exe -m pip install -r requirements.txt
+
+# --- GUI（PySide6 官方 wheel 已内置 Qt，Windows 下直接可用） ---
+PySide6>=6.11.0
+
+# --- 图像 / 视觉 ---
+opencv-python>=5.0.0.93
+numpy>=2.2.0
+Pillow>=12.0.0
+
+# --- 快速截图：scrcpy v3.1 后端拉流 H.264 解码 ---
+av>=17.0.0
+
+# --- 拼音反查（文件夹名 ⇄ 中文名双向桥接） ---
+pypinyin>=0.55.0
+
+# --- Windows 剪贴板（房间号走系统剪贴板方案） ---
+pywin32>=312
+
+# --- 打包（onedir 模式；package.py 依赖） ---
+PyInstaller>=6.22.0
