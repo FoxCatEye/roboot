@@ -5273,6 +5273,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             try:
                 _sch0 = self.scheduler
                 if _sch0 is not None:
+                    # **广播结算优先**（bug 修复 12-01）：调查员已广播
+                    # "结算中" → **不再等一圈**，直接走结算流程。
+                    # 否则一圈永远转不完（牌堆摸完/有人胡牌后没人
+                    # 会再检测到「请出牌」）→ 全场卡死在问询阶段
+                    # （实测 11:51 荣昌麻将牌堆摸完循环卡死）。
+                    _ph_bc = self._global_phase()
+                    if _ph_bc == getattr(_sch0, "PHASE_SETTLE", ""):
+                        self._emit_log_throttled(
+                            "INFO",
+                            "调查员已广播「结算中」→ 暂停问询，按结算流程走",
+                            key="settle_broadcast_skip", interval=8.0)
+                        _sch0.note_ask_turn(self.robot.id)
+                        return self._ask_checker_to_judge()
                     _last = _sch0.last_player()
                     _sch0.note_ask_turn(self.robot.id)
                     if not _sch0.ask_circle_complete(excluder=_last):

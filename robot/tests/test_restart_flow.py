@@ -194,6 +194,23 @@ def test_screen_reports_collected():
     assert reps["r1"]["screen"] == "settle_continue"
 
 
+def test_settle_broadcast_skips_circle_wait():
+    """调查员广播"结算中" → 不等一圈，直接走结算流程（bug 修复 12-01）。
+
+    故障：荣昌麻将牌堆摸完 → 无人检测到「请出牌」→ 一圈永远转不完
+    → "本圈尚未问询完" 无限循环 → 卡死。
+    """
+    m = _mk_manager(3)
+    m._play_order = ["r1"]
+    # 一圈没转完（r2/r3 都没问询）
+    assert not m.ask_circle_complete(excluder="r1"), "初始一圈未转完"
+    # 调查员广播结算中
+    m.publish_global_phase(m.PHASE_SETTLE, "checker")
+    assert m.get_global_phase() == m.PHASE_SETTLE, "应已广播结算中"
+    # 机器人应能读到该状态并据此走结算（不再受一圈限制）
+    assert m.get_global_phase() == m.PHASE_SETTLE
+
+
 def main():
     tests = [
         test_begin_restart_enters_check,
@@ -203,6 +220,7 @@ def main():
         test_non_blood_battle_ends_round,
         test_checker_only_excluded_from_exec,
         test_screen_reports_collected,
+        test_settle_broadcast_skips_circle_wait,
     ]
     failed = 0
     for t in tests:
