@@ -1,3 +1,48 @@
+## [1.4.131] - 2026-12-01
+
+### 项目隔离重构：步骤 3d 幺地人结算决策迁移（用户 12-01）
+
+#### 内容
+
+```
+robot/projects/base.py 新增基类可选方法：
+  · decide_settle(ctx, has_next, has_jiesuan, is_actor) → (action, why)
+
+robot/projects/yaodiren.py 实现 decide_settle：
+  ① 有【准备开始】（大局未结束）→ next（各点各的，优先）
+  ② 有【进入结算】+ 执行者      → jiesuan
+  ③ 有【进入结算】+ 非执行者    → wait（等【同意】）
+  ④ 大局结算 + 执行者           → again（点【再来一局】）
+  ⑤ 大局结算 + 其他             → wait（等房间创建）
+
+robot_main.py 接线：
+  · settle_over 分支先走 handler 决策，打节流日志"幺地人【结算决策】xx（原因）"
+  · 协同逻辑（执行者选取 begin_ydr_big_settle / ydr_big_actor /
+    mark_ydr_big_done）**保持不变**
+  · handler 未实现/异常 → 回落现有逻辑
+```
+
+#### 新增测试
+
+`robot/tests/test_ydr_settle.py`（6 项断言，全 PASS）：
+实现检查、【准备开始】优先、执行者 jiesuan、非执行者 wait、
+执行者 again、其他等房间。
+
+#### 当前测试总计 9 个（全 PASS）
+
+#### 迁移进度
+
+```
+[x] 步骤 1  骨架          [x] 步骤 2  幺地人决策
+[x] 步骤 3a 操作决策      [x] 步骤 3b 起牌/偷牌
+[x] 步骤 3c 统计          [x] 步骤 3d 结算决策
+[ ] 步骤 4  麻将专属      [ ] 步骤 5  扑克专属
+[ ] 步骤 6  robot_main 瘦身
+```
+
+注：本次改动**不重启应用**（用户要求）。
+
+---
 ## [1.4.130] - 2026-12-01
 
 ### 项目隔离重构：步骤 3c 幺地人统计迁移（用户 12-01）

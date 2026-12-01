@@ -11,7 +11,7 @@
     [x] 步骤 3a decide_action（操作决策 → ydr_strategy.pick_operation）
     [ ] 步骤 3b 起牌/偷牌判定
     [x] 步骤 3c 统计（记录器/记录手牌/生成报表）
-    [ ] 步骤 3d 结算分支
+    [x] 步骤 3d 结算决策（decide_settle）
 """
 from __future__ import annotations
 
@@ -226,3 +226,34 @@ class YaodirenHandler(ProjectHandler):
             return saved or None
         except Exception:
             return None
+
+
+    # ------------------------------------------------------------------
+    # 结算决策（步骤 3d 已迁移）
+    # ------------------------------------------------------------------
+
+    def decide_settle(self, ctx: HandlerContext, has_next: bool,
+                      has_jiesuan: bool, is_actor: bool) -> Optional[tuple]:
+        """幺地人结算决策（xmind 主基调 + 用户 11-20/1.4.80）。
+
+        规则：
+          ① 小局结算
+             · 有【准备开始】（大局未结束）→ 各机器人**各点各的**：next
+             · 有【进入结算】（大局结束）→ 执行者点 jiesuan，
+               其余机器人 wait（等【同意】在小局结算界面点）
+          ② 大局结算
+             · 执行者 → 点【再来一局】：again
+             · 其他   → 等待房间创建：wait
+
+        Returns: (action, why)
+        """
+        if has_next:
+            return ("next", "有【准备开始】（大局未结束，各点各的）")
+        if has_jiesuan:
+            if is_actor:
+                return ("jiesuan", "本机是大局结算执行者")
+            return ("wait", "非执行者，等【同意】")
+        # 无按钮：看是否大局结算阶段（由框架传 has_jiesuan=False 区分）
+        if is_actor:
+            return ("again", "大局结算执行者点【再来一局】")
+        return ("wait", "等待房间创建完成")

@@ -7165,6 +7165,39 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #     执行【进入结算】→【再来一局】，其余等通知点【同意】
                 _c_next = poco.ydr_settle_click("next", root)
                 _c_js = poco.ydr_settle_click("jiesuan", root)
+                # **项目隔离重构（步骤 3d，用户 12-01）**：结算决策走 handler。
+                # 决策 = "该点哪个按钮"；协同（执行者选取/标记完成）仍在下文。
+                _settle_act = None
+                try:
+                    _is_actor = False
+                    try:
+                        _sch_d = self.scheduler
+                        _myid = getattr(self.robot, "id", "")
+                        _is_actor = bool(_sch_d.ydr_big_actor() == _myid
+                                         or _sch_d.is_ydr_big_actor(_myid))
+                    except Exception:
+                        _is_actor = False
+                    _sd = self._ydr_handler_call(
+                        "decide_settle", None)
+                    if _sd is None:
+                        from robot.projects import (
+                            get_handler as _gh4,
+                            handler_implements as _hi4,
+                            HandlerContext as _HC4,
+                        )
+                        _h4 = _gh4(getattr(self.kb, "id", "") or "")
+                        if _hi4(_h4, "decide_settle"):
+                            _r4 = _h4.decide_settle(
+                                _HC4(self), bool(_c_next), bool(_c_js),
+                                _is_actor)
+                            if _r4:
+                                _settle_act = _r4[0]
+                                self._emit_log_throttled(
+                                    "INFO", "幺地人【结算决策】%s（%s）"
+                                    % (_settle_act, _r4[1]),
+                                    key="ydr_settle_decision", interval=8.0)
+                except Exception as _e:
+                    logger.debug("[项目隔离] decide_settle 异常（回落）：%s", _e)
                 if _c_next and self._ydr_click(_c_next, "准备开始"):
                     self._emit_log(
                         "INFO", "幺地人【小局结算】已点击【准备开始】")

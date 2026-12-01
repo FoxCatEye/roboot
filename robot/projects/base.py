@@ -131,6 +131,26 @@ class ProjectHandler(object):
         return None
 
     # ------------------------------------------------------------------
+    # 结算决策（幺地人：小局/大局结算该点哪个按钮）
+    # ------------------------------------------------------------------
+
+    def decide_settle(self, ctx: HandlerContext,
+                      has_next: bool, has_jiesuan: bool,
+                      is_actor: bool) -> Optional[tuple]:
+        """结算决策：该点哪个按钮。
+
+        Args:
+            has_next:     有【准备开始】按钮
+            has_jiesuan:  有【进入结算】按钮
+            is_actor:     本机是否大局结算执行者
+
+        Returns:
+            (action, why) —— action ∈ next/jiesuan/again/agree/wait/none；
+            None = 交给框架默认逻辑。
+        """
+        return None
+
+    # ------------------------------------------------------------------
     # 结算/重开局流程
     # ------------------------------------------------------------------
 
