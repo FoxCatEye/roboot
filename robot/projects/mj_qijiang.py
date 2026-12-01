@@ -19,11 +19,12 @@ import time
 from typing import Optional, Tuple
 
 from robot.projects.base import HandlerContext, ProjectHandler
+from robot.projects.mahjong_flow import MahjongFlowMixin
 
 logger = logging.getLogger(__name__)
 
 
-class QijiangMahjongHandler(ProjectHandler):
+class QijiangMahjongHandler(MahjongFlowMixin, ProjectHandler):
     """綦江麻将。"""
 
     id = "qijiang_mahjong"

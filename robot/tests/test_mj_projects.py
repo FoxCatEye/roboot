@@ -201,6 +201,19 @@ def test_dingque_only_xuezhan():
             get_handler(pid), "choose_dingque_suit"),             "%s 不应实现定缺决策" % pid
 
 
+def test_mahjong_flow_mixin():
+    """麻将通用流程（换三张/定缺/报听回合）4 个项目都有。"""
+    for pid in ("qijiang_mahjong", "rongchang_mahjong",
+                "rongchang_yaojibian", "xuezhan_mahjong"):
+        h = get_handler(pid)
+        for m in ("step_exchange", "step_dingque", "step_baoting"):
+            assert handler_implements(h, m),                 "%s 应实现 %s（麻将通用流程）" % (pid, m)
+    # 幺地人不该有麻将流程
+    h = get_handler("yaodiren")
+    for m in ("step_exchange", "step_dingque", "step_baoting"):
+        assert not handler_implements(h, m),             "幺地人不应实现 %s" % m
+
+
 def test_yaodiren_has_no_rule_flag():
     """幺地人没实现 rule_flag（麻将专属能力，不串味）。"""
     h = get_handler("yaodiren")
@@ -224,6 +237,7 @@ def main():
         test_blood_battle_flow_isolated,
         test_blood_min_alive,
         test_dingque_only_xuezhan,
+        test_mahjong_flow_mixin,
         test_yaodiren_has_no_rule_flag,
     ]
     failed = 0

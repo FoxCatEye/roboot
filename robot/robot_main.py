@@ -1855,6 +1855,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         模版：`huansanzhang_queding`（换三张_确定），绑定区域 `huansanzhangquyu`。
         """
+        # **项目隔离（步骤 4e，用户 01-01）**：优先走 handler
+        # （麻将通用流程已迁至 robot/projects/mahjong_flow.py）
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "step_exchange"):
+                _r = _h.step_exchange(_HCtx(self))
+                if _r is not None:
+                    return _r
+        except Exception as _e:
+            logger.debug("[项目隔离] step_exchange 回落：%s", _e)
+
         # 已点过确定：不再重复点击（等待逻辑由 _check_pre_game_phases 外层负责）
         #
         # **二次确认**（bug 修复 12-01）：标志为 True 时**再查一次 Ok**——
@@ -2272,6 +2287,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         已定缺的机器人不再重复点，只等待其他机器人完成，
         全部完成后才进入下一阶段（与「准备」同理）。
         """
+        # **项目隔离（步骤 4e，用户 01-01）**：优先走 handler
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "step_dingque"):
+                _r = _h.step_dingque(_HCtx(self))
+                if _r is not None:
+                    return _r
+        except Exception as _e:
+            logger.debug("[项目隔离] step_dingque 回落：%s", _e)
+
         # 已经定缺过：等待其他人，不重复点击
         if getattr(self, "_dingque_suit", None) is not None:
             try:
@@ -5634,6 +5663,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         注意：报听（报叫）后游戏会自动出牌，机器人绝不能双击手牌。
         """
+        # **项目隔离（步骤 4e，用户 01-01）**：优先走 handler
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "step_baoting"):
+                _r = _h.step_baoting(_HCtx(self))
+                if _r is not None:
+                    return _r
+        except Exception as _e:
+            logger.debug("[项目隔离] step_baoting 回落：%s", _e)
+
         max_round = 3          # 最多连续操作 3 轮，防止异常时死循环
         acted_any = False
         for r in range(1, max_round + 1):

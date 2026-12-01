@@ -1,3 +1,62 @@
+## [1.4.145] - 2026-12-01
+
+### 项目隔离：步骤 4e 麻将流程主体迁移（用户 01-01）
+
+#### 内容
+
+新增 `robot/projects/mahjong_flow.py` —— **麻将通用流程**共享层：
+
+```
+MahjongFlowMixin
+  · step_exchange(ctx)   换三张流程（点确定 → 等待 → 计数）
+  · step_dingque(ctx)    定缺流程（选花色 → 点击 → 等待他机）
+  · step_baoting(ctx)    报听回合处理（查杠/胡 → 执行 → 通知下家）
+```
+
+**归属原则**：只放"三个麻将项目都走同样流程"的部分。
+项目专属逻辑仍在各自文件：
+```
+· 番鸡流程      → mj_qijiang.py
+· 报听按钮点击   → baoting_flow.py（荣昌系）
+· 血战继续判定   → blood_battle_flow.py（血战类型）
+· 定缺花色选择   → mj_xuezhan.py（血战专属策略）
+```
+
+**继承关系**（4 个麻将项目都挂上 MahjongFlowMixin）：
+```
+QijiangMahjongHandler(MahjongFlowMixin, ProjectHandler)
+RongchangMahjongHandler(MahjongFlowMixin, BloodBattleMixin,
+                        RongchangBaotingMixin, ProjectHandler)
+RongchangYaojibianHandler(同上)
+XuezhanMahjongHandler(MahjongFlowMixin, BloodBattleMixin, ProjectHandler)
+```
+
+**搬运方式**：机械化提取（`self.` → `loop.`），**逻辑零改动**。
+
+**接线**：`_step_exchange` / `_step_dingque` / `_step_baoting`
+三处优先走 handler，未实现/异常回落原实现。
+
+#### 验证
+
+```
+· self. 残留：0 处
+· loop 调用方法全部存在
+· 三个方法逐一实测：均正常返回，无异常
+· 回归测试 12 个文件 / 79 项断言，全 PASS
+```
+
+#### 迁移进度
+
+```
+[x] 步骤 3a-3e 幺地人全部
+[x] 步骤 4a-4e 麻将全部（拆分/规则/番鸡/报听/血战/定缺/通用流程）
+[ ] 步骤 5  扑克专属
+[ ] 步骤 6  robot_main 瘦身（删旧实现）
+```
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.144] - 2026-12-01
 
 ### 项目隔离：步骤 3e 幺地人流程主体迁移（用户 01-01）

@@ -20,12 +20,13 @@ import logging
 from typing import Optional
 
 from robot.projects.base import HandlerContext, ProjectHandler
+from robot.projects.mahjong_flow import MahjongFlowMixin
 from robot.projects.blood_battle_flow import BloodBattleMixin
 
 logger = logging.getLogger(__name__)
 
 
-class XuezhanMahjongHandler(BloodBattleMixin, ProjectHandler):
+class XuezhanMahjongHandler(MahjongFlowMixin, BloodBattleMixin, ProjectHandler):
     """血战麻将（血战到底）。"""
 
     id = "xuezhan_mahjong"
