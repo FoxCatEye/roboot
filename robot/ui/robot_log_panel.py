@@ -272,9 +272,13 @@ class RobotLogArea(QWidget):
             _w = self.scroll.viewport().width()
             if _w > 0:
                 self.container.setMinimumWidth(_w)
+            # **容器高度 = 视口高度**（用户 12-01）：
+            # 决策日志区不做外层垂直滚动 —— 面板铺满可视高度，
+            # 日志多了只在**每个日志框内部**滚动（避免双层滚动导致
+            # "最底部日志被遮挡"的错觉）。
             _h = self.scroll.viewport().height()
             if _h > 0:
-                self.container.setMinimumHeight(_h)
+                self.container.setFixedHeight(_h)
         except Exception:
             pass
 
@@ -309,7 +313,12 @@ class RobotLogArea(QWidget):
         try:
             from PySide6.QtWidgets import QSizePolicy as _QSP
             panel.setMinimumWidth(180)
-            panel.setSizePolicy(_QSP.Expanding, _QSP.Expanding)
+            # **面板高度填满容器**（用户 12-01：底部被遮挡）：
+            # 原来 Expanding 在 QHBoxLayout 里高度由内容决定（474px），
+            # 远超可视区（136px）→ 出现**双层滚动**（外层滚到面板底，
+            # 日志框内部还要再滚一次）→ 用户以为"最底部日志被遮挡"。
+            # 改为高度跟随布局（不按内容撑高），只在日志框内部滚动。
+            panel.setSizePolicy(_QSP.Expanding, _QSP.Ignored)
         except Exception:
             pass
         self.container_layout.addWidget(panel)
