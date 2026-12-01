@@ -1845,18 +1845,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
 
     def _step_exchange(self) -> Optional[Decision]:
-        """换三张流程：点击「确定」按钮，等待换牌动画。
+        """换三张流程（麻将通用）。
 
-        用户确认的实际流程（不需要机器人自己选牌）：
-            开局 → **换三张（点确定）** → 定缺 → 操作检查 → 出牌
-
-        游戏在换三张界面已经预选好了三张牌，机器人只需点击「确定」；
-        点完会有换牌动画，动画期间不能做别的操作。
-
-        模版：`huansanzhang_queding`（换三张_确定），绑定区域 `huansanzhangquyu`。
+        **已迁移**（步骤 4e/6）：完整实现在
+        `robot/projects/mahjong_flow.py::MahjongFlowMixin.step_exchange`。
         """
-        # **项目隔离（步骤 4e，用户 01-01）**：优先走 handler
-        # （麻将通用流程已迁至 robot/projects/mahjong_flow.py）
         try:
             from robot.projects import (
                 get_handler as _gh, handler_implements as _hi,
@@ -1864,111 +1857,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             )
             _h = _gh(getattr(self.kb, "id", "") or "")
             if _hi(_h, "step_exchange"):
-                _r = _h.step_exchange(_HCtx(self))
-                if _r is not None:
-                    return _r
+                return _h.step_exchange(_HCtx(self))
         except Exception as _e:
-            logger.debug("[项目隔离] step_exchange 回落：%s", _e)
-
-        # 已点过确定：不再重复点击（等待逻辑由 _check_pre_game_phases 外层负责）
-        #
-        # **二次确认**（bug 修复 12-01）：标志为 True 时**再查一次 Ok**——
-        # 若按钮又出现，说明上一轮的"已换牌"判定有误（路径匹配失败等），
-        # 此时清掉标志、正常点确定，避免一直在换三张界面空等。
-        if getattr(self, "_exchange_done_flag", False):
-            _recheck = None
-            try:
-                if self._use_poco and self.poco_game is not None:
-                    _recheck = self.poco_game.button_center(
-                        "huansanzhang_queding")
-            except Exception:
-                _recheck = None
-            if _recheck is not None:
-                self._emit_log(
-                    "INFO",
-                    "换三张：本机标记已换牌但仍有「确定」按钮 → 重置并点击")
-                self._exchange_done_flag = False
-            else:
-                self._wait_for_check()
-                return None
-
-        # **用 `Ok` 按钮是否存在判断本机是否需要换牌**（用户 11-16 实测）：
-        #
-        # 游戏的真实设计（三台设备 dump 对比确认）：
-        #   · 本机**未换牌** → HuanSanZhang 下有 `Ok`（clickable=True）
-        #   · 本机**已换牌** → `Ok` 消失，`State/Down` 出现
-        #
-        # 实测数据：
-        #   r1: 无 Ok，State.Down 存在  → 已换，不该点
-        #   r2: 有 Ok（1170,711）      → 未换，必须点
-        #   r3: 无 Ok，State.Down 存在  → 已换，不该点
-        #
-        # 之前靠 `State/Down` 的 texture 判断是错的：
-        #   Down 节点的 texture 在"已换"和"未换"时都可能为空/中文，
-        #   读不准，导致 r1/r3 一直尝试点不存在的 Ok → 死循环刷日志
-        #   （实测 15:14 刷了几十条「检测到换三张，点确定」）。
-        try:
-            poco = getattr(self, "poco_game", None)
-            if poco is not None and getattr(self, "_use_poco", False):
-                _ok_btn = poco.button_center("huansanzhang_queding")
-                if _ok_btn is None:
-                    # 没有 Ok 按钮 → 本机已换牌，等其他人
-                    self._exchange_done_flag = True
-                    self._emit_log_throttled(
-                        "INFO", "换三张：本机已换牌（无「确定」按钮），等待其他玩家",
-                        key="exchange_done_wait", interval=5.0)
-                    self._wait_for_check()
-                    return None
-                # 有 Ok → 需要点，继续往下走
-                self._emit_log(
-                    "INFO", "换三张：检测到「确定」按钮 at %s，点击换牌"
-                    % (_ok_btn,))
-        except Exception as e:
-            logger.debug("[换三张] Ok 按钮判断异常：%s", e)
-
-        try:
-            if not self._click_other_button("huansanzhang_queding", "换三张确定"):
-                # 没找到按钮：可能界面还没出来，或已经过了这一步
-                if self._bump_fail("exchange"):
-                    return self._screen_fallback("exchange")
-                return None
-
-            self._reset_fail("exchange")
-            self._exchange_done_flag = True
-            self._mark_activity()
-
-            # 计数：所有机器人都点完确定才进入下一阶段（定缺）
-            all_done = False
-            try:
-                self._push_pre_phase("exchange")
-                all_done = self.scheduler.mark_exchange_done(self.robot.id)
-            except Exception as ex:
-                logger.debug("[换三张] 计数异常：%s", ex)
-                all_done = True
-
-            if all_done:
-                self._emit_log("INFO", "换三张：已点确定；全部机器人完成，进入下一阶段")
-                # **设置麻将默认问询顺序**（用户 12-01）：换三张后
-                self._mj_setup_play_order("换三张后")
-            else:
-                left = 0
-                try:
-                    left = self.scheduler.pre_phase_pending()
-                except Exception:
-                    pass
-                self._emit_log(
-                    "INFO", "换三张：已点确定；等待其他机器人（还差 %d 个）" % left)
-
-            # 换牌动画期间画面会变化，让出轮次稍后再看（不阻塞）
-            try:
-                self._release_turn(acted=True)
-                self.scheduler.notify_check()
-            except Exception:
-                pass
-            return None
-        except Exception as ex:
-            logger.debug("[换三张] 异常：%s", ex)
+            logger.warning("[换三张] handler 异常：%s", _e, exc_info=True)
         return None
+
     def _need_dingque(self) -> bool:
         """当前人数是否需要定缺流程（血战 3/4 人局）。
 
@@ -2222,14 +2115,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         )
 
     def _choose_dingque(self) -> str:
-        """选择要打缺的花色，返回 "wan" / "tiao" / "tong"。
+        """选择要打缺的花色（wan/tiao/tong）。
 
-        策略（用户确认）：选手牌中**张数最少**的花色作为缺门；
-        若最少的花色有多个（并列），随机选其中一个。
-
-        **项目隔离（步骤 4d，用户 01-01）**：优先走
-        `handler.choose_dingque_suit()`（血战麻将实现）；
-        其他项目未实现 → 回落下方原逻辑。
+        **已迁移**（步骤 4d/6）：血战麻将实现在
+        `robot/projects/mj_xuezhan.py::choose_dingque_suit`。
         """
         try:
             from robot.projects import (
@@ -2238,56 +2127,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             )
             _h = _gh(getattr(self.kb, "id", "") or "")
             if _hi(_h, "choose_dingque_suit"):
-                _r = _h.choose_dingque_suit(_HCtx(self))
-                if _r is not None:
-                    return _r
+                return _h.choose_dingque_suit(_HCtx(self))
         except Exception as _e:
-            logger.debug("[项目隔离] choose_dingque_suit 回落：%s", _e)
-        try:
-            import random as _random
-            snap = getattr(self, "_last_snapshot", None)
-            hand = list(getattr(snap, "hand", []) or [])
-            if not hand:
-                # 手牌没识别到就绝不瞎选：返回 None 由调用方重试
-                self._emit_log_throttled(
-                    "WARN", "定缺：本机手牌未识别到，暂不选择",
-                    key="dingque_no_hand", interval=3.0)
-                return None
-            # 只统计当前规则启用的花色（2 人局只有条/筒）
-            rules = self._effective_rules() or {}
-            suits = list(rules.get("active_suits") or [0, 1, 2])
-            cnt = {s: 0 for s in suits}
-            for k in hand:
-                if 0 <= k < 27 and (k // 9) in cnt:
-                    cnt[k // 9] += 1
-            if not cnt:
-                return None
-            # 最少张数
-            min_n = min(cnt.values())
-            # 并列最少的全部候选，随机取一个
-            cands = [s for s, n in cnt.items() if n == min_n]
-            suit = _random.choice(cands)
-            detail = " ".join("%s%d" % ({0: "万", 1: "条", 2: "筒"}[s], cnt[s])
-                              for s in sorted(cnt))
-            if len(cands) > 1:
-                self._emit_log("INFO", "定缺：候选花色 %s 张数并列最少（%d 张），随机选「%s」"
-                               % ("/".join({0: "万", 1: "条", 2: "筒"}[s] for s in cands),
-                                  min_n, {0: "万", 1: "条", 2: "筒"}[suit]))
-            else:
-                self._emit_log("INFO", "定缺：手牌分布 %s，选最少花色「%s」（%d 张）"
-                               % (detail, {0: "万", 1: "条", 2: "筒"}[suit], min_n))
-            return {0: "wan", 1: "tiao", 2: "tong"}[suit]
-        except Exception as ex:
-            logger.debug("[定缺] 选择花色异常：%s", ex)
-            return None
+            logger.warning("[定缺] handler 异常：%s", _e, exc_info=True)
+        return None
 
     def _step_dingque(self) -> Optional[Decision]:
-        """定缺流程：选择并点击要打缺的花色。
+        """定缺流程（麻将通用）。
 
-        已定缺的机器人不再重复点，只等待其他机器人完成，
-        全部完成后才进入下一阶段（与「准备」同理）。
+        **已迁移**（步骤 4e/6）：完整实现在
+        `robot/projects/mahjong_flow.py::MahjongFlowMixin.step_dingque`。
         """
-        # **项目隔离（步骤 4e，用户 01-01）**：优先走 handler
         try:
             from robot.projects import (
                 get_handler as _gh, handler_implements as _hi,
@@ -2295,92 +2145,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             )
             _h = _gh(getattr(self.kb, "id", "") or "")
             if _hi(_h, "step_dingque"):
-                _r = _h.step_dingque(_HCtx(self))
-                if _r is not None:
-                    return _r
+                return _h.step_dingque(_HCtx(self))
         except Exception as _e:
-            logger.debug("[项目隔离] step_dingque 回落：%s", _e)
-
-        # 已经定缺过：等待其他人，不重复点击
-        if getattr(self, "_dingque_suit", None) is not None:
-            try:
-                if self.scheduler.pre_phase_pending() > 0:
-                    self._emit_log_throttled(
-                        "INFO", "已定缺，等待其他机器人完成（还差 %d 个）"
-                                % self.scheduler.pre_phase_pending(),
-                        key="wait_dingque", interval=5.0)
-                    self._wait_for_check()
-                    return None
-            except Exception:
-                pass
-            return None
-
-        # 定缺必须基于【本机自己的手牌】判断：先做一次完整识别拿到手牌。
-        # （启动检测/前置检查都是 light 截图，_last_snapshot 可能为空；
-        #   没有手牌就选会退化成随机，且各家结果雷同，看起来像"抄第一个玩家"）
-        #
-        # 重要（用户确认）：定缺界面出现时**游戏可能还在发牌**，手牌不足
-        # 一整套。此时按残缺手牌判断花色不可靠，必须等发完再定缺。
-        snap = self._grab_snapshot()
-        hand = list(getattr(snap, "hand", []) or []) if snap is not None else []
-        want = self._dingque_expect_hand()
-        if len(hand) < want:
-            # 记录连续两次数数，判断是否已停发（数量不再变化）
-            prev = getattr(self, "_dingque_last_hand_n", -1)
-            self._dingque_last_hand_n = len(hand)
-            if prev >= 0 and len(hand) == prev and len(hand) >= 4:
-                # 连续两次数量一致：发牌大概率已完成（或识别稳定），
-                # 按实际数量继续判断，不再干等
-                self._emit_log("INFO",
-                               "定缺：手牌 %d 张（期望 %d），数量已稳定，按现有手牌判断"
-                               % (len(hand), want))
-            else:
-                self._emit_log_throttled(
-                    "INFO", "定缺：手牌仅 %d 张（应 %d 张），等发牌完成后重试"
-                            % (len(hand), want),
-                    key="dingque_dealing", interval=1.5)
-                return None
-        else:
-            self._dingque_last_hand_n = -1
-
-        choice = self._choose_dingque()
-        if not choice:
-            # 手牌没识别到：不选择，等下一轮重试
-            if self._bump_fail("dingque"):
-                return self._screen_fallback("dingque")
-            return None
-        label = {"wan": "万", "tiao": "条", "tong": "筒"}.get(choice, choice)
-        self._emit_log("INFO", "定缺：本机选择打缺「%s」（依据本家手牌独立判断）" % label)
-        # 先试用户模版
-        for name in ("dingque_%s" % choice, "dingque"):
-            if self._click_other_button(name, "定缺%s" % label):
-                # 记住定缺花色，后续出牌必须优先打缺牌
-                self._dingque_suit = {"wan": 0, "tiao": 1, "tong": 2}.get(choice)
-                self._reset_fail("dingque")
-                # 计数：所有机器人都定缺后才进入下一阶段
-                all_done = False
-                try:
-                    self._push_pre_phase("dingque")
-                    all_done = self.scheduler.mark_dingque_done(self.robot.id)
-                except Exception as ex:
-                    logger.debug("[定缺] 计数异常：%s", ex)
-                if all_done:
-                    self._emit_log("INFO",
-                                   "定缺已确定：%s；全部机器人定缺完成，进入下一阶段" % label)
-                    # **设置麻将默认问询顺序**（用户 12-01）：定缺后
-                    self._mj_setup_play_order("定缺后")
-                else:
-                    left = 0
-                    try:
-                        left = self.scheduler.pre_phase_pending()
-                    except Exception:
-                        pass
-                    self._emit_log("INFO",
-                                   "定缺已确定：%s；等待其他机器人定缺（还差 %d 个）"
-                                   % (label, left))
-                return None
-        if self._bump_fail("dingque"):
-            return self._screen_fallback("dingque")
+            logger.warning("[定缺] handler 异常：%s", _e, exc_info=True)
         return None
 
     def _is_blood_battle(self) -> bool:
@@ -5652,18 +5419,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         return False
 
     def _step_baoting(self) -> Optional[Decision]:
-        """报听状态下的回合处理（荣昌麻将系列专属）。
+        """报听状态下的回合处理（荣昌麻将系列）。
 
-        用户确认的流程：
-          1. 轮到自己时，**先检查操作区**有无 杠/胡
-          2. 没有操作 → 直接通知下家，本机不出牌
-          3. 有操作 → 执行操作，**操作后再次检查**是否还有操作
-             （例如杠完可能又出现胡；或杠完又冒出别的杠）
-          4. 反复检查直到没有操作为止，然后通知下家
-
-        注意：报听（报叫）后游戏会自动出牌，机器人绝不能双击手牌。
+        **已迁移**（步骤 4e/6）：完整实现在
+        `robot/projects/mahjong_flow.py::MahjongFlowMixin.step_baoting`。
+        未注册 handler → None（由调用方现有分支处理）。
         """
-        # **项目隔离（步骤 4e，用户 01-01）**：优先走 handler
         try:
             from robot.projects import (
                 get_handler as _gh, handler_implements as _hi,
@@ -5671,51 +5432,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             )
             _h = _gh(getattr(self.kb, "id", "") or "")
             if _hi(_h, "step_baoting"):
-                _r = _h.step_baoting(_HCtx(self))
-                if _r is not None:
-                    return _r
+                return _h.step_baoting(_HCtx(self))
         except Exception as _e:
-            logger.debug("[项目隔离] step_baoting 回落：%s", _e)
-
-        max_round = 3          # 最多连续操作 3 轮，防止异常时死循环
-        acted_any = False
-        for r in range(1, max_round + 1):
-            if not self._has_frame():
-                self._grab_snapshot(light=True)
-            if not self._has_frame():
-                return None
-            if self._try_action_button_with_retry():
-                acted_any = True
-                self._mark_activity()
-                if r < max_round:
-                    self._emit_log(
-                        "INFO", "报听：第 %d 轮检测到操作并已执行，再次检查是否还有操作" % r)
-                    # 等画面刷新（动画/网络往返），再查一次
-                    time.sleep(float(getattr(self, "baoting_recheck_gap", 0.8) or 0))
-                    self._grab_snapshot(light=True)
-                    continue
-                self._emit_log(
-                    "INFO", "报听：已达连续操作上限 %d 轮，先通知下家" % max_round)
-                break
-            # 本轮没有操作
-            if r == 1:
-                self._emit_log_throttled(
-                    "INFO", "报听：操作区无杠/胡，直接通知下家（不出牌）",
-                    key="baoting_noop", interval=5.0)
-            else:
-                self._emit_log(
-                    "INFO", "报听：操作后无更多操作（共执行 %d 次），通知下家" % (r - 1))
-            break
-
-        if acted_any:
-            # 操作过：重置失败计数，避免误触发多界面检查
-            self._turn_prompt_fail_count = 0
-        # 无论有没有操作，报听状态下都不出牌，直接把轮次交给下一个
-        try:
-            self._release_turn(acted=acted_any)
-            self.scheduler.notify_check()
-        except Exception:
-            pass
+            logger.warning("[报听] handler 异常：%s", _e, exc_info=True)
         return None
 
     def _reset_baoting(self, reason: str = "") -> None:
@@ -7116,9 +6835,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                           stats_on: bool) -> bool:
         """按阶段执行动作（用户 11-20 流程图）。
 
-        **项目隔离（步骤 3e，用户 01-01）**：优先走
-        `handler.handle_phase()`（幺地人流程主体已迁至
-        robot/projects/yaodiren.py）；未实现/异常则回落下方原实现。
+        **已迁移**（步骤 3e/6，用户 01-01）：完整实现在
+        `robot/projects/yaodiren.py::YaodirenHandler.handle_phase`。
+        此处只做委托 —— 未注册 handler 时返回 False（不处理本阶段）。
 
         Returns: True 表示本步已处理（调用方应结束 step）
         """
@@ -7134,452 +6853,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 if _r is not None:
                     return bool(_r)
         except Exception as _e:
-            logger.debug("[项目隔离] handle_phase 回落：%s", _e)
-        try:
-            # ---------- 起牌阶段 ----------
-            if phase == "qi":
-                st = poco.ydr_qi_state(root)
-                if not st.get("present"):
-                    return False
-                c = st.get("center")
-                # **算法判定可起**（Poco 区分不了高亮/置灰）
-                _hq = self._ydr_handler_call("can_qi", None)
-                if _hq is not None:
-                    _can, _detail = _hq
-                else:
-                    _can, _detail = self._ydr_can_qi(root, poco)
-                if _can:
-                    if c and self._ydr_click(c, "起"):
-                        self._emit_log(
-                            "INFO", "幺地人【起牌】可起（%s）→ 已点击【起】"
-                            % _detail)
-                        return True
-                else:
-                    gc = poco.ydr_guo_center(root)
-                    if gc and self._ydr_click(gc, "过"):
-                        self._emit_log(
-                            "INFO", "幺地人【起牌】不可起（%s）→ 已点击【过】"
-                            % _detail)
-                        return True
-                return True
+            logger.warning("[幺地人] handle_phase 异常：%s", _e, exc_info=True)
+        return False
 
-            # ---------- 偷牌阶段 ----------
-            if phase == "tou":
-                st = poco.ydr_tou_state(root)
-                if not st.get("present"):
-                    return False
-                c = st.get("center")
-                _ht = self._ydr_handler_call("can_tou", None)
-                if _ht is not None:
-                    _can_tou, _tou_detail = _ht
-                else:
-                    _can_tou, _tou_detail = self._ydr_can_tou(root, poco)
-                if _can_tou:
-                    if c and self._ydr_click(c, "偷"):
-                        self._emit_log(
-                            "INFO", "幺地人【偷牌】可偷（%s）→ 已点击【偷】"
-                            % _tou_detail)
-                        return True
-                else:
-                    gc = poco.ydr_guo_center(root)
-                    if gc and self._ydr_click(gc, "过"):
-                        self._emit_log(
-                            "INFO", "幺地人【偷牌】不可偷（%s）→ 已点击【过】"
-                            % _tou_detail)
-                        return True
-                return True
 
-            # ---------- 游戏中操作问询（胡/吐/杀/碰/吃/过）----------
-            if phase == "operate":
-                btns = poco.ydr_operate_buttons(root)
-                hand = poco.ydr_hand_cards(root)
-                is_z = self._ydr_is_zhuang(root)
-                meld = poco.ydr_meldzone_cards(root)
-                # **被吃/碰/杀/吐的目标牌**（用户 11-20）：
-                # 来源 = playcardviews（本家/下家/上家摸打区），
-                # 这是问询阶段就能读到的被操作牌。
-                _eaten = None
-                try:
-                    _eaten = poco.ydr_playcard_tex(root)
-                except Exception:
-                    _eaten = None
-                if _eaten is None:
-                    # 备用：chowview 已弹出时从其 card 读
-                    try:
-                        _eaten = poco.ydr_chowview_eaten(root)
-                    except Exception:
-                        _eaten = None
-                try:
-                    fan_ex = poco.ydr_fan_exhausted(root)
-                except Exception:
-                    fan_ex = None
-                # **项目隔离重构（步骤 3a，用户 12-01）**：
-                # 操作决策改走项目 handler；None/异常 → 回落现有逻辑。
-                act, why = None, ""
-                try:
-                    from robot.projects import (
-                        get_handler as _gh, handler_implements as _hi,
-                        HandlerContext as _HCtx,
-                    )
-                    _h = _gh(getattr(self.kb, "id", "") or "")
-                    if _hi(_h, "decide_action"):
-                        _res = _h.decide_action(_HCtx(self))
-                        if _res:
-                            act, why = _res
-                except Exception as _e:
-                    logger.debug("[项目隔离] decide_action 异常（回落）：%s", _e)
-                if act is None:
-                    from robot.stats.ydr_strategy import pick_operation as _po
-                    act, why = _po(btns, hand, is_z, meld, fan_ex, _eaten)
-                if act == "none":
-                    self._emit_log_throttled(
-                        "INFO", "幺地人【操作】无按钮可点（%s）" % why,
-                        key="ydr_operate_none", interval=5.0)
-                    return True
-                # **人工确认**（用户 11-20）：除只有【过】外需确认
-                _only_guo = (list(btns.get(k) for k in btns if btns[k])
-                             and all(k == "guo" for k in btns if btns[k]))
-                # **杀/吐不弹人工确认**（用户 11-20）：直接点
-                _no_confirm = act in ("sha", "tu")
-                if self.confirm_mode and not _only_guo and not _no_confirm:
-                    _prio = {"hu": 0, "tu": 1, "sha": 2, "pong": 3,
-                             "chi": 4}.get(act, 9)
-                    _ai = {"action": act, "reason": why,
-                           "eaten": _eaten or "",
-                           "hand": hand, "phase": "operate",
-                           "prio": _prio, "from_draw": False,
-                           "buttons": {k: True for k in btns if btns[k]}}
-                    _ok = self._ydr_wait_action_confirm(_ai)
-                    if not _ok:
-                        if getattr(self, "ydr_x_closed", False):
-                            # **X 关闭**（用户 11-20）：本轮不点任何按钮
-                            self._emit_log(
-                                "INFO", "幺地人【操作】X 关闭 → 本轮不点按钮")
-                            return True
-                        # 用户取消 → 改点过
-                        _g = btns.get("guo")
-                        if _g and self._ydr_click(_g, "过"):
-                            self._emit_log("INFO", "幺地人【操作】人工取消 → 已点过")
-                        return True
-                    self._emit_log("INFO", "幺地人【操作】人工确认 → 执行 %s" % act)
-                target = btns.get(act)
-                if target and self._ydr_click(target, act):
-                    if _no_confirm:
-                        self._emit_log(
-                            "INFO", "幺地人【操作】%s 直接执行（不需确认）" % act)
-                    self._emit_log(
-                        "INFO", "幺地人【操作】决策=%s（%s）→ 已点击【%s】"
-                        % (act, why, act))
-                    # **吃二级选择**（用户 11-20 终版）：
-                    #   仅一种组合 → 直接点（不需确认）
-                    #   多种组合 + 人工确认 → 弹窗列全部选项由用户选
-                    #   多种组合 + 非确认模式 → 决策组合匹配，失败回退坨最高
-                    if act == "chi":
-                        import time as _t
-                        _t.sleep(0.8)          # 等弹窗出现
-                        _root2 = poco._dump()
-                        _opts = poco.ydr_chow_options(_root2)
-                        if len(_opts) <= 1:
-                            # **重读**（用户 11-25：多组合时 0.8s 可能
-                            # 未渲染完，只读到 1 组 → 再等 0.6s 重读）
-                            _t.sleep(0.6)
-                            _root2 = poco._dump()
-                            _opts = poco.ydr_chow_options(_root2)
-                        if not _opts:
-                            self._emit_log(
-                                "INFO",
-                                "幺地人【吃选择】无弹窗（仅一种吃法或未弹出）")
-                            return True
-                        if len(_opts) <= 1:
-                            # 仅一种：直接点
-                            _c = _opts[0].get("center")
-                            if _c and self._ydr_click(_c, "吃组合"):
-                                self._emit_log(
-                                    "INFO", "幺地人【吃选择】仅一种组合，已点")
-                                return True
-                            self._emit_log(
-                                "WARN", "幺地人【吃选择】组合点击失败")
-                            return True
-                        self._emit_log(
-                            "INFO", "幺地人【吃选择】读到 %d 种组合" % len(_opts))
-                        # **多种组合**
-                        if self.confirm_mode:
-                            # 人工确认：跨线程请求 UI 弹窗，等用户选
-                            _want = getattr(
-                                __import__("robot.stats.ydr_strategy",
-                                           fromlist=["LAST_CHOW_PAIR"]),
-                                "LAST_CHOW_PAIR", None)
-                            _idx = self._ydr_wait_chow_choose(_opts, _want)
-                            if _idx == -3:
-                                # **操作权失效**（上家已碰/吃成功）
-                                # → 本轮不点任何按钮（系统自动取消按钮）
-                                self._emit_log(
-                                    "INFO",
-                                    "幺地人【吃选择】操作权失效"
-                                    "（上家已操作）→ 本轮不点")
-                                return True
-                            if _idx == -1:
-                                # X 关闭/取消 → 本轮不点按钮
-                                self._emit_log(
-                                    "INFO",
-                                    "幺地人【吃选择】用户取消/X → 本轮不点")
-                                return True
-                            if 0 <= _idx < len(_opts):
-                                _c = _opts[_idx].get("center")
-                                if _c and self._ydr_click(_c, "吃组合"):
-                                    self._emit_log(
-                                        "INFO",
-                                        "幺地人【吃选择】用户已选第%d组"
-                                        % (_idx + 1))
-                                    return True
-                            self._emit_log(
-                                "WARN", "幺地人【吃选择】组合点击失败")
-                            return True
-                        # 非确认模式：决策组合匹配 → 坨最高回退
-                        _want = getattr(
-                            __import__("robot.stats.ydr_strategy",
-                                       fromlist=["LAST_CHOW_PAIR"]),
-                            "LAST_CHOW_PAIR", None)
-                        best = poco.ydr_chow_pick_matching(_root2, _want)
-                        if best:
-                            _x, _y, _matched = best
-                            if self._ydr_click((_x, _y), "吃组合"):
-                                if _matched:
-                                    self._emit_log(
-                                        "INFO",
-                                        "幺地人【吃选择】已选决策组合（%s）"
-                                        % "+".join(
-                                            __import__(
-                                                "robot.stats.ydr_cards",
-                                                fromlist=["card_name"]
-                                            ).card_name(x)
-                                            for x in (_want or [])))
-                                else:
-                                    self._emit_log(
-                                        "WARN",
-                                        "幺地人【吃选择】决策组合未匹配到"
-                                        "界面选项，回退坨最高")
-                                return True
-                            self._emit_log(
-                                "WARN", "幺地人【吃选择】组合点击失败")
-                        else:
-                            self._emit_log(
-                                "INFO", "幺地人【吃选择】无弹窗（仅一种吃法或未弹出）")
-                    return True
-                self._emit_log_throttled(
-                    "WARN", "幺地人【操作】点击【%s】失败（%s）" % (act, why),
-                    key="ydr_operate_clickfail", interval=5.0)
-                return True
-
-            # ---------- 小局结算（幺地人：YdrOverPanel）----------
-            # **幺地人流程与麻将不同**（用户 11-20）：各机器人各自
-            # 点自己模拟器上的按钮，不走"检查员统一点"的模式。
-            #   · 有【进入结算】→ 点它（进入大局结算）
-            #   · 无【进入结算】、只有【准备开始】→ 黄局：点它（v1.4.78）
-            if phase == "settle_over":
-                # **小局结算**（1.4.80 版 + xmind 主基调）：
-                #   · 有【准备开始】（大局未结束）→ 各机器人点它
-                #   · 有【进入结算】（大局结束）→ 调查员随机选 1 个机器人
-                #     执行【进入结算】→【再来一局】，其余等通知点【同意】
-                _c_next = poco.ydr_settle_click("next", root)
-                _c_js = poco.ydr_settle_click("jiesuan", root)
-                # **项目隔离重构（步骤 3d，用户 12-01）**：结算决策走 handler。
-                # 决策 = "该点哪个按钮"；协同（执行者选取/标记完成）仍在下文。
-                _settle_act = None
-                try:
-                    _is_actor = False
-                    try:
-                        _sch_d = self.scheduler
-                        _myid = getattr(self.robot, "id", "")
-                        _is_actor = bool(_sch_d.ydr_big_actor() == _myid
-                                         or _sch_d.is_ydr_big_actor(_myid))
-                    except Exception:
-                        _is_actor = False
-                    _sd = self._ydr_handler_call(
-                        "decide_settle", None)
-                    if _sd is None:
-                        from robot.projects import (
-                            get_handler as _gh4,
-                            handler_implements as _hi4,
-                            HandlerContext as _HC4,
-                        )
-                        _h4 = _gh4(getattr(self.kb, "id", "") or "")
-                        if _hi4(_h4, "decide_settle"):
-                            _r4 = _h4.decide_settle(
-                                _HC4(self), bool(_c_next), bool(_c_js),
-                                _is_actor)
-                            if _r4:
-                                _settle_act = _r4[0]
-                                self._emit_log_throttled(
-                                    "INFO", "幺地人【结算决策】%s（%s）"
-                                    % (_settle_act, _r4[1]),
-                                    key="ydr_settle_decision", interval=8.0)
-                except Exception as _e:
-                    logger.debug("[项目隔离] decide_settle 异常（回落）：%s", _e)
-                if _c_next and self._ydr_click(_c_next, "准备开始"):
-                    self._emit_log(
-                        "INFO", "幺地人【小局结算】已点击【准备开始】")
-                    self._notify_siblings()
-                    return True
-                if _c_js:
-                    _sch = self.scheduler
-                    _actor = ""
-                    try:
-                        _actor = _sch.ydr_big_actor()
-                        if not _actor:
-                            _actor = _sch.begin_ydr_big_settle(
-                                getattr(self.robot, "id", ""))
-                    except Exception:
-                        _actor = ""
-                    if _actor and _actor != getattr(self.robot, "id", ""):
-                        # **只在收到执行者通知后点【同意】**（用户 11-20：
-                        # 不主动检查按钮）。执行者点【再来一局】、房间创建
-                        # 成功 → mark_ydr_big_done → notify → 本机才点同意。
-                        _ready = False
-                        try:
-                            _ready = bool(_sch.ydr_big_ready())
-                        except Exception:
-                            _ready = False
-                        if _ready:
-                            try:
-                                _c_ty = poco.button_center("同意",
-                                                           root=root)
-                            except Exception:
-                                _c_ty = None
-                            if _c_ty and self._ydr_click(_c_ty, "同意"):
-                                self._emit_log(
-                                    "INFO",
-                                    "幺地人【小局结算】已点击【同意】"
-                                    "（收到执行者通知）")
-                                self._notify_siblings()
-                                return True
-                            self._emit_log_throttled(
-                                "INFO",
-                                "幺地人【小局结算】已收到通知，"
-                                "等待【同意】按钮出现",
-                                key="ydr_tongyi_wait", interval=5.0)
-                            return True
-                        self._emit_log_throttled(
-                            "INFO",
-                            "幺地人【小局结算】大局结束 → 等待执行者%s"
-                            "点【进入结算】/房间创建通知" % _actor,
-                            key="ydr_big_wait", interval=6.0)
-                        return True
-                    if _c_js and self._ydr_click(_c_js, "进入结算"):
-                        self._emit_log(
-                            "INFO",
-                            "幺地人【小局结算】已点击【进入结算】（大局结束）")
-                        self._notify_siblings()
-                        return True
-                self._emit_log_throttled(
-                    "INFO", "幺地人【小局结算】未找到可点按钮",
-                    key="ydr_settle_over_wait", interval=5.0)
-                return True
-
-            # ---------- 大局结算（幺地人：YdrAllOverPanel）----------
-            if phase == "settle_all":
-                _sch = self.scheduler
-                _is_actor = False
-                try:
-                    _is_actor = _sch.is_ydr_big_actor(
-                        getattr(self.robot, "id", ""))
-                except Exception:
-                    _is_actor = False
-                if _is_actor:
-                    _c_og = poco.ydr_settle_click("onegame", root)
-                    if _c_og and self._ydr_click(_c_og, "再来一局"):
-                        self._emit_log(
-                            "INFO",
-                            "幺地人【大局结算】已点击【再来一局】（执行者）")
-                        try:
-                            _sch.mark_ydr_big_done(
-                                getattr(self.robot, "id", ""))
-                        except Exception:
-                            pass
-                        self._notify_siblings()
-                        return True
-                    self._emit_log_throttled(
-                        "INFO", "幺地人【大局结算】等待【再来一局】按钮",
-                        key="ydr_settle_all_wait", interval=5.0)
-                    return True
-                # 其他机器人：**【同意】在小局结算界面点**（xmind）
-                # 大局结算界面只等待（房间已创建）
-                self._emit_log_throttled(
-                    "INFO", "幺地人【大局结算】等待房间创建完成",
-                    key="ydr_agree_wait", interval=6.0)
-                return True
-
-            # ---------- 出牌阶段 ----------
-            if phase == "play":
-                hand = poco.ydr_hand_cards(root)
-                _mz = poco.ydr_meldzone_cards(root)
-                _iz = self._ydr_is_zhuang(root)
-                _vis = poco.ydr_all_visible_cards(root)
-                # **项目隔离重构（步骤 2，用户 12-01）**：
-                # 出牌决策改走项目 handler（robot/projects/yaodiren.py）；
-                # handler 返回 None（未注册/异常）→ 回落现有逻辑，
-                # 行为与迁移前完全一致。
-                tex, why = None, ""
-                try:
-                    from robot.projects import (
-                        get_handler as _gh, handler_implements as _hi,
-                        HandlerContext as _HCtx,
-                    )
-                    _h = _gh(getattr(self.kb, "id", "") or "")
-                    if _hi(_h, "decide_discard"):
-                        _res = _h.decide_discard(_HCtx(self))
-                        if _res:
-                            tex, why = _res
-                except Exception as _e:
-                    logger.debug("[项目隔离] decide_discard 异常（回落）：%s", _e)
-                if tex is None:
-                    from robot.stats.ydr_strategy import pick_discard as _pd
-                    tex, why = _pd(hand, _mz, _iz, _vis)
-                if tex is None:
-                    self._emit_log_throttled(
-                        "WARN", "幺地人【出牌】无法选择（%s）" % why,
-                        key="ydr_play_fail", interval=5.0)
-                    return True
-                # **人工确认**（用户 11-20）：出牌需确认
-                if self.confirm_mode:
-                    _ai = {"action": "discard", "card": tex, "reason": why,
-                           "hand": hand, "phase": "play", "prio": -1,
-                           "from_draw": True, "buttons": {}}
-                    _ok = self._ydr_wait_action_confirm(_ai)
-                    if not _ok:
-                        if getattr(self, "ydr_x_closed", False):
-                            self._emit_log(
-                                "INFO", "幺地人【出牌】X 关闭 → 本轮不点按钮")
-                            return True
-                        self._emit_log(
-                            "INFO", "幺地人【出牌】人工取消（稍后重试）")
-                        return True
-                    self._emit_log("INFO", "幺地人【出牌】人工确认 → 执行")
-                # 找到该牌在手牌区的坐标并**双击**打出
-                pos = poco.ydr_card_center(root, tex)
-                if pos is None:
-                    self._emit_log_throttled(
-                        "WARN", "幺地人【出牌】未找到 %s 的位置（%s）" % (tex, why),
-                        key="ydr_play_nopos", interval=5.0)
-                    return True
-                em_index = self._primary_emulator_index()
-                if em_index is None:
-                    return True
-                okc = bool(self._click_at(em_index, pos[0], pos[1],
-                                          times=2, device_coord=True))
-                if okc:
-                    self._emit_log(
-                        "INFO", "幺地人【出牌】已双击打出 %s（%s）" % (tex, why))
-                else:
-                    self._emit_log_throttled(
-                        "WARN", "幺地人【出牌】双击失败（%s）" % why,
-                        key="ydr_play_clickfail", interval=5.0)
-                return True
-
-            return False
-        except Exception as e:
-            logger.debug("[幺地人] 阶段处理异常：%s", e)
-            return False
     def _ydr_stats_enabled(self) -> bool:
         try:
             from config.app_config import get as _cfg_get
@@ -9722,11 +8999,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
 
     def _run_fanji_flow(self) -> bool:
-        """番鸡流程：点「番鸡」按钮 → 播动画 3 秒（可点击关闭）→ 进结算。
+        """番鸡流程（綦江麻将）。
 
-        **项目隔离（步骤 4c，用户 12-01）**：优先走
-        `handler.run_fanji_flow()`（綦江麻将的完整实现）；
-        未实现/异常时回落下方原有实现（行为不变）。
+        **已迁移**（步骤 4c/6）：完整实现在
+        `robot/projects/mj_qijiang.py::QijiangMahjongHandler.run_fanji_flow`。
+        非綦江项目 / 未注册 handler → False（跳过番鸡，走正常胡牌流程）。
         """
         try:
             from robot.projects import (
@@ -9739,78 +9016,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 if _r is not None:
                     return bool(_r)
         except Exception as _e:
-            logger.debug("[项目隔离] run_fanji_flow 回落：%s", _e)
-
-        # ---------- 以下为原有实现（回落路径）----------
-        """原有实现（识图/Poco 通用）。
-
-        用户需求：
-            "綦江麻将内，玩家胡牌，增加流程-番鸡：胡牌玩家点击番鸡按钮
-             （待我添加模版）---> 播放番鸡动画3s（该动画可以主动点击屏幕关闭）
-             ---> 进入小局结算界面"
-
-        「番鸡」模版由用户添加到 robot/templates/mahjong/others/fanji.png；
-        模版不存在时**跳过**（优雅降级，不阻塞正常胡牌流程）。
-        """
-        hit = None
-        # **Poco 模式用控件路径定位**（用户 12-01 提供）：
-        #   画布/面板区/麻将牌桌/内容区/房间面板管理/房间面板/Fanji
-        # 识图模式才用模板匹配（_find_other_button）。
-        if self._use_poco and self.poco_game is not None:
-            try:
-                _c = self.poco_game.button_center("fanji")
-                if _c is not None:
-                    hit = (_c[0], _c[1], 1.0)
-            except Exception as e:
-                logger.debug("[番鸡] Poco 定位异常：%s", e)
-        if not hit:
-            try:
-                hit = self._find_other_button("fanji", threshold=0.7)
-            except Exception as e:
-                logger.debug("[番鸡] 找按钮异常：%s", e)
-        if not hit:
-            # **重试等待**（用户 12-01）：番鸡按钮在胡牌后**才弹出**
-            # （渲染有延迟）→ 立即找很可能找不到 → 等几秒再找。
-            _try_n = 0
-            while not hit and _try_n < 6:
-                _try_n += 1
-                time.sleep(0.5)
-                if self._use_poco and self.poco_game is not None:
-                    try:
-                        _c = self.poco_game.button_center("fanji")
-                        if _c is not None:
-                            hit = (_c[0], _c[1], 1.0)
-                            break
-                    except Exception:
-                        pass
-                if not hit:
-                    try:
-                        hit = self._find_other_button("fanji", threshold=0.7)
-                    except Exception:
-                        pass
-        if not hit:
-            self._emit_log("INFO", "番鸡：未找到「番鸡」按钮，跳过番鸡流程")
-            return False
-        x, y, conf = hit
-        self._emit_log("INFO", "番鸡：检测到「番鸡」按钮 at (%d,%d)（conf=%.2f）"
-                       % (x, y, conf))
-        ok = False
-        try:
-            em_index = self._action_emulator_index()
-            if em_index is not None:
-                ok = self._click_at(em_index, x, y, times=1,
-                                    device_coord=bool(self._use_poco
-                                                      and self.poco_game is not None))
-        except Exception as e:
-            logger.debug("[番鸡] 点击失败：%s", e)
-        if not ok:
-            self._emit_log("WARN", "番鸡：点击「番鸡」按钮失败，继续正常流程")
-            return False
-
-        self._emit_log("INFO", "番鸡：播放番鸡动画，最多 3 秒（可点击屏幕关闭）")
-        self._wait_fanji_animation(3.0)
-        self._emit_log("INFO", "番鸡：动画结束，进入小局结算界面")
-        return True
+            logger.warning("[番鸡] handler 异常：%s", _e, exc_info=True)
+        return False
 
     def _wait_fanji_animation(self, max_seconds: float = 3.0) -> bool:
         """等待番鸡动画播完；用户主动点击屏幕可提前结束。

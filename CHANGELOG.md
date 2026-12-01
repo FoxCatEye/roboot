@@ -1,3 +1,63 @@
+## [1.4.146] - 2026-12-01
+
+### 项目隔离：步骤 6 robot_main 瘦身（用户 01-01）
+
+#### 内容
+
+handler 已完整接管的方法，**删掉 robot_main 里的旧实现**，
+只保留精简委托：
+
+| 方法 | 原行数 | 现行数 |
+|---|---|---|
+| `_ydr_handle_phase` | 468 | 26 |
+| `_step_exchange` | 125 | 18 |
+| `_step_dingque` | 102 | 17 |
+| `_step_baoting` | 67 | 18 |
+| `_run_fanji_flow` | 91 | 20 |
+| `_choose_dingque` | 60 | 17 |
+
+**robot_main.py：10935 → 10202 行（净减 733 行）**
+
+#### 保留不动的部分（仍被 handler 依赖的底层能力）
+
+```
+_ydr_can_qi / _ydr_can_tou   ← handle_phase（handler 版）仍调用
+_ydr_click / _ydr_is_zhuang / _emit_log / _click_other_button 等
+```
+
+#### 最终隔离矩阵（实测）
+
+```
+方法                          覆盖项目
+handle_phase                  yaodiren
+decide_discard/action         yaodiren
+can_qi / can_tou              yaodiren
+get_recorder/record_hand      yaodiren
+finish_report / decide_settle yaodiren
+rule_flag                     4 个麻将项目
+step_exchange/dingque/baoting 4 个麻将项目
+run_fanji_flow                仅 qijiang_mahjong
+try_baoting                   仅荣昌系
+choose_dingque_suit           仅 xuezhan_mahjong
+should_continue_blood_battle  血战系（3 个）
+```
+
+#### 事故与纠正（记录）
+
+第一次瘦身脚本选错 `_step_baoting` 的结束锚点（误用
+`_has_pre_game_phase`，实际应为 `_reset_baoting`），
+一次性删掉 4831 行 → **立即从备份回滚**，修正锚点后重做
+（删 320 行）。语法检查 + 12 个测试全程验证。
+
+#### 测试
+
+```
+回归测试 12 个文件 / 79 项断言，全 PASS
+```
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.145] - 2026-12-01
 
 ### 项目隔离：步骤 4e 麻将流程主体迁移（用户 01-01）
