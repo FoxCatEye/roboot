@@ -1067,7 +1067,27 @@ class PocoGameProvider:
                 nodes = self._find_by_path(
                     root, self.PATHS["huan_sanzhang"] + ["Ok"])
                 if not nodes:
-                    # 兜底：HuanSanZhang 下任意可点击节点
+                    # **兜底 1**：HuanSanZhang 自身或**子树**里名字含
+                    # Ok/确定 的可点击节点（用户 12-01 实测：
+                    # 同一界面不同设备层级可能多一层，导致取不到 Ok）
+                    _hs_nodes = self._find_by_path(
+                        root, self.PATHS["huan_sanzhang"])
+                    for _hs in _hs_nodes:
+                        for _sub in self._iter_nodes(_hs):
+                            _nm = str((_sub or {}).get("name") or "")
+                            _clickable = bool(
+                                ((_sub or {}).get("payload") or {})
+                                .get("clickable"))
+                            if _clickable and (
+                                    "ok" in _nm.lower()
+                                    or "确定" in _nm
+                                    or "確定" in _nm):
+                                nodes = [_sub]
+                                break
+                        if nodes:
+                            break
+                if not nodes:
+                    # **兜底 2**：HuanSanZhang 下任意可点击节点
                     nodes = [n for n in self._find_by_path(
                         root, self.PATHS["huan_sanzhang"])
                         if bool((n.get("payload") or {}).get("clickable"))]

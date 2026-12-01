@@ -1856,9 +1856,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         模版：`huansanzhang_queding`（换三张_确定），绑定区域 `huansanzhangquyu`。
         """
         # 已点过确定：不再重复点击（等待逻辑由 _check_pre_game_phases 外层负责）
+        #
+        # **二次确认**（bug 修复 12-01）：标志为 True 时**再查一次 Ok**——
+        # 若按钮又出现，说明上一轮的"已换牌"判定有误（路径匹配失败等），
+        # 此时清掉标志、正常点确定，避免一直在换三张界面空等。
         if getattr(self, "_exchange_done_flag", False):
-            self._wait_for_check()
-            return None
+            _recheck = None
+            try:
+                if self._use_poco and self.poco_game is not None:
+                    _recheck = self.poco_game.button_center(
+                        "huansanzhang_queding")
+            except Exception:
+                _recheck = None
+            if _recheck is not None:
+                self._emit_log(
+                    "INFO",
+                    "换三张：本机标记已换牌但仍有「确定」按钮 → 重置并点击")
+                self._exchange_done_flag = False
+            else:
+                self._wait_for_check()
+                return None
 
         # **用 `Ok` 按钮是否存在判断本机是否需要换牌**（用户 11-16 实测）：
         #
