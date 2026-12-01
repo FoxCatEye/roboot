@@ -1,3 +1,52 @@
+## [1.4.144] - 2026-12-01
+
+### 项目隔离：步骤 3e 幺地人流程主体迁移（用户 01-01）
+
+#### 内容
+
+`_ydr_handle_phase`（452 行，6 个阶段）**整体搬运**到
+`robot/projects/yaodiren.py`：
+
+```
+YaodirenHandler.handle_phase(ctx, phase, root, poco, rec, stats_on)
+  · qi           起牌（算法判定可起 → 点起/过）
+  · tou          偷牌（≥4 张相同 → 点偷/过）
+  · operate      操作问询（胡/吐/杀/碰/吃/过 + 人工确认 + 吃多组合）
+  · settle_over  小局结算（准备开始/进入结算/同意）
+  · settle_all   大局结算（再来一局/等待房间）
+  · play         出牌阶段（决策 + 双击打出）
+```
+
+**搬运方式**：机械化提取（`self.` → `loop.`），逻辑零改动，
+保证行为与迁移前完全一致。
+
+**接线**：`robot_main._ydr_handle_phase` 优先走 handler，
+未实现/异常回落原实现。
+
+#### 验证
+
+```
+· self. 残留检查：0 处
+· loop 调用的方法全部存在（_ydr_click/_ydr_is_zhuang/
+  _ydr_can_qi/_ydr_can_tou/_ydr_handler_call/_emit_log/
+  _notify_siblings/_primary_emulator_index/confirm_mode/robot/scheduler）
+· 六个阶段分支逐一实测：全部正常返回，无异常
+· 回归测试 12 个文件 / 78 项断言，全 PASS
+```
+
+#### 迁移进度
+
+```
+[x] 步骤 3a-3d 幺地人决策/统计/结算
+[x] 步骤 3e 幺地人流程主体  ← 本次
+[x] 步骤 4a-4d 麻将拆分/规则/番鸡/报听/血战/定缺
+[ ] 麻将流程主体（换三张/定缺/报听回合/番鸡旧代码清理）
+[ ] 步骤 5  扑克专属        [ ] 步骤 6  robot_main 瘦身
+```
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.143] - 2026-12-01
 
 ### 项目隔离：步骤 4d 血战/定缺流程迁移（用户 01-01）

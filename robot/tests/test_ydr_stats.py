@@ -99,6 +99,78 @@ def test_record_hand_forwards():
         _mgr._LAST_MANAGER = old
 
 
+def test_handle_phase_migrated():
+    """幺地人流程主体（handle_phase）已迁到 projects/（步骤 3e）。"""
+    h = get_handler("yaodiren")
+    assert handler_implements(h, "handle_phase"),         "幺地人应实现 handle_phase（流程主体）"
+
+
+def test_handle_phase_all_branches_safe():
+    """handle_phase 六个阶段分支都能进入且不抛异常。"""
+    h = get_handler("yaodiren")
+
+    class _Poco(object):
+        def ydr_qi_state(self, r):
+            return {"present": False}
+
+        def ydr_tou_state(self, r):
+            return {"present": False}
+
+        def ydr_operate_buttons(self, r):
+            return {}
+
+        def ydr_hand_cards(self, r):
+            return []
+
+        def ydr_meldzone_cards(self, r):
+            return []
+
+        def ydr_playcard_tex(self, r):
+            return None
+
+        def ydr_chowview_eaten(self, r):
+            return None
+
+        def ydr_fan_exhausted(self, r):
+            return None
+
+        def ydr_settle_click(self, k, r):
+            return None
+
+        def ydr_guo_center(self, r):
+            return None
+
+    class _Loop(object):
+        robot = None
+        scheduler = None
+        poco_game = _Poco()
+        kb = None
+        _use_poco = True
+        confirm_mode = False
+
+        def _emit_log(self, *a, **k):
+            pass
+
+        def _emit_log_throttled(self, *a, **k):
+            pass
+
+        def _ydr_is_zhuang(self, r=None):
+            return False
+
+        def _ydr_can_qi(self, r, p):
+            return (False, "x")
+
+        def _ydr_can_tou(self, r, p):
+            return (False, "x")
+
+        def _ydr_click(self, c, l):
+            return False
+
+    ctx = HandlerContext(_Loop())
+    for ph in ("qi", "tou", "operate", "settle_over", "settle_all", "play"):
+        h.handle_phase(ctx, ph, {}, ctx.poco_game, None, False)
+
+
 def main():
     tests = [
         test_handler_implements_stats,
@@ -106,6 +178,8 @@ def main():
         test_record_hand_without_recorder,
         test_finish_report_without_recorder,
         test_record_hand_forwards,
+        test_handle_phase_migrated,
+        test_handle_phase_all_branches_safe,
     ]
     failed = 0
     for t in tests:

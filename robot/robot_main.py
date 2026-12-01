@@ -7073,8 +7073,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                           stats_on: bool) -> bool:
         """按阶段执行动作（用户 11-20 流程图）。
 
+        **项目隔离（步骤 3e，用户 01-01）**：优先走
+        `handler.handle_phase()`（幺地人流程主体已迁至
+        robot/projects/yaodiren.py）；未实现/异常则回落下方原实现。
+
         Returns: True 表示本步已处理（调用方应结束 step）
         """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "handle_phase"):
+                _r = _h.handle_phase(_HCtx(self), phase, root, poco, rec,
+                                     stats_on)
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] handle_phase 回落：%s", _e)
         try:
             # ---------- 起牌阶段 ----------
             if phase == "qi":
