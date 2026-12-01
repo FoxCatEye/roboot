@@ -359,9 +359,12 @@ class FunctionalPanel(QWidget):
         top_row.addWidget(self.refresh_btn)
         # **通用设置移到右上角，用锯齿图标**（用户 01-01）
         # 原来"启动APP"按钮取消（用户要求）
-        self.general_settings_btn = _make_btn("⚙", "normal")
-        self.general_settings_btn.setFixedWidth(30)
-        self.general_settings_btn.setToolTip("通用设置（通用等待秒数 / 出牌重试次数）")
+        # **通用设置**（用户 01-01）：右上角按钮
+        #   注：用 "⚙" 锯齿图标在某些字体下会被裁剪/显示异常，
+        #   改用短文字 "设置" 更稳妥（宽度自适应，不会被压）。
+        self.general_settings_btn = _make_btn("设置", "normal")
+        self.general_settings_btn.setToolTip(
+            "通用设置（通用等待秒数 / 出牌重试次数）")
         self.general_settings_btn.clicked.connect(self._open_general_settings)
         top_row.addWidget(self.general_settings_btn)
         layout.addLayout(top_row)

@@ -822,43 +822,10 @@ class RobotPanel(QWidget):
             except Exception as e:
                 logger.debug("[幺地人统计] 停止钩子异常：%s", e)
             self._log_info("已停止 %d 个机器人" % len(_running))
-            # **等线程真正退出后再刷新按钮**（用户 01-01）：
-            # 后台 _stop(wait=True) 已 wait，但线程退出与 isRunning()
-            # 状态刷新之间可能有极短延迟 → 立即刷新时按钮仍显示"停止"。
-            # 这里轮询几次，确认全部退出后刷新。
-            self._refresh_after_stop(_running, 0)
+            # 线程已确认退出（_poll_stop_done 保证）→ 刷新按钮/状态列
+            self.refresh()
 
         self._stop_async(_running, on_done=_done)
-
-    def _refresh_after_stop(self, robots, attempt: int = 0) -> None:
-        """停止后轮询线程状态，全部退出后刷新 UI（用户 01-01）。"""
-        _still = []
-        for r in robots:
-            lp = getattr(r, "_loop", None)
-            if lp is not None and hasattr(lp, "isRunning") and lp.isRunning():
-                _still.append(r)
-        if _still and attempt < 20:
-            # 还有线程在退出中 → 100ms 后再看（最多 2 秒）
-            QTimer.singleShot(
-                100, lambda: self._refresh_after_stop(robots, attempt + 1))
-            return
-        # 全部退出（或超时）→ 强制刷新按钮/状态列
-        for r in robots:
-            lp = getattr(r, "_loop", None)
-            if lp is not None and hasattr(lp, "isRunning") and lp.isRunning():
-                # 超时仍没退 → 强制 terminate（避免按钮永远卡在"停止"）
-                try:
-                    logger.warning("[%s] 停止超时，强制 terminate",
-                                   getattr(r, "name", "?"))
-                    lp.terminate()
-                    lp.wait(1000)
-                except Exception:
-                    pass
-            try:
-                r._loop = None
-            except Exception:
-                pass
-        self.refresh()
 
     def _should_graceful_stop(self) -> bool:
         """是否应走优雅停止（幺地人 + 统计开启 + 有机器人运行）。"""
@@ -1610,35 +1577,68 @@ class RobotPanel(QWidget):
         self._wait_loop_stopped(robot, loop)
 
     def _stop_async(self, robots, on_done=None) -> None:
-        """**后台线程**逐个停止机器人，UI 不阻塞（用户 01-01）。
+        """**非阻塞停止**：先发停止信号，再用 QTimer 轮询线程退出（用户 01-01）。
 
-        为什么：_wait_loop_stopped 会 `loop.wait(8000)` 阻塞，
-        4 台机器人最坏 32 秒 —— 在主线程里做会让整个窗口无响应。
+        为什么不用后台 Python 线程 + loop.wait()：
+          RobotLoop 是 **QThread**，QThread.wait() 在多线程环境下
+          （非创建它的线程）行为不可靠 —— 实测停止后按钮一直不变
+          【启动】，因为 wait() 没真正等到线程结束（用户 01-01）。
 
-        做法：起一个 Python 线程做同步停止（依次 wait），
-        完成后再用 QTimer 回主线程刷新 UI。
+        做法（全部在 UI 主线程，但**不阻塞**）：
+          ① 立即对所有机器人 `loop.stop()`（只置标记，微秒级返回）
+          ② QTimer 每 100ms 检查一次 isRunning()，全部退出后回调 on_done
+          ③ 超时（默认 10 秒）则 terminate 兜底
         """
-        import threading as _th
-
         _list = list(robots or [])
         if not _list:
             if on_done is not None:
                 QTimer.singleShot(0, on_done)
             return
 
-        def _worker():
-            for _r in _list:
-                try:
-                    self._stop(_r, wait=True)
-                except Exception as _e:
-                    logger.error("停止 %s 失败：%s",
-                                 getattr(_r, "name", "?"), _e)
-            # 回主线程
-            if on_done is not None:
-                QTimer.singleShot(0, on_done)
+        # ① 立即发停止信号（不阻塞）
+        for _r in _list:
+            try:
+                lp = getattr(_r, "_loop", None)
+                if lp is not None:
+                    lp.stop()
+            except Exception as _e:
+                logger.error("发送停止信号失败 %s：%s",
+                             getattr(_r, "name", "?"), _e)
 
-        _t = _th.Thread(target=_worker, name="stop-robots", daemon=True)
-        _t.start()
+        # ② 轮询等待线程退出
+        self._poll_stop_done(_list, on_done, 0)
+
+    def _poll_stop_done(self, robots, on_done, tick: int) -> None:
+        """轮询停止状态（UI 主线程，不阻塞）。每 100ms 一次，最多 10 秒。"""
+        _still = []
+        for _r in robots:
+            lp = getattr(_r, "_loop", None)
+            if lp is not None and hasattr(lp, "isRunning") and lp.isRunning():
+                _still.append(_r)
+        if _still:
+            if tick < 100:                       # 100 × 100ms = 10 秒
+                QTimer.singleShot(
+                    100,
+                    lambda: self._poll_stop_done(robots, on_done, tick + 1))
+                return
+            # 超时 → 强制结束（避免按钮永远卡在"停止"）
+            for _r in _still:
+                lp = getattr(_r, "_loop", None)
+                try:
+                    logger.warning("[%s] 停止超时，强制 terminate",
+                                   getattr(_r, "name", "?"))
+                    if lp is not None:
+                        lp.terminate()
+                except Exception:
+                    pass
+        # ③ 全部退出（或已强制）→ 清引用 + 回调
+        for _r in robots:
+            try:
+                _r._loop = None
+            except Exception:
+                pass
+        if on_done is not None:
+            on_done()
 
     def _wait_loop_stopped(self, robot, loop, timeout_ms: int = 8000) -> None:
         """等待 RobotLoop 线程真正结束（同步阻塞，最长 timeout_ms）。
@@ -2703,8 +2703,7 @@ class RobotPanel(QWidget):
 
             def _done():
                 self._log_info("停止 %s" % robot.name)
-                # 等线程真正退出后刷新（否则按钮仍显示"停止"）
-                self._refresh_after_stop([robot], 0)
+                self.refresh()
 
             self._stop_async([robot], on_done=_done)
         else:

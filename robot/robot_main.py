@@ -5552,6 +5552,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         if getattr(self, "_baoting", False):
             return True                 # 已报听，无需重复
+        # **项目隔离（步骤 4c，用户 01-01）**：优先走 handler.try_baoting
+        # （荣昌系两个项目共用 baoting_flow 实现）
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, "try_baoting"):
+                _r = _h.try_baoting(_HCtx(self))
+                if _r is not None:
+                    return bool(_r)
+        except Exception as _e:
+            logger.debug("[项目隔离] try_baoting 回落：%s", _e)
         try:
             # 阈值收紧到 0.80：报听按钮与「胡」位置极近（实测报听命中 (1303,553)、
             # 胡命中 (1305,547)，几乎同一点），0.7 阈值下容易把「胡」误判成报听，

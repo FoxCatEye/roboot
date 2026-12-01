@@ -18,10 +18,11 @@ from __future__ import annotations
 from typing import Optional
 
 from robot.projects.base import HandlerContext, ProjectHandler
+from robot.projects.baoting_flow import RongchangBaotingMixin
 
 
-class RongchangMahjongHandler(ProjectHandler):
-    """荣昌麻将。"""
+class RongchangMahjongHandler(RongchangBaotingMixin, ProjectHandler):
+    """荣昌麻将（含报听流程）。"""
 
     id = "rongchang_mahjong"
 

@@ -1,3 +1,56 @@
+## [1.4.142] - 2026-12-01
+
+### 停止按钮二次修复 + 设置按钮 + 步骤 4c 报听流程迁移（用户 01-01）
+
+#### ① 停止后按钮仍未变【启动】—— 改用 QTimer 轮询
+
+**上版（v1.4.141）失败原因**：
+`RobotLoop` 是 **QThread**，在后台 Python 线程里调 `loop.wait()`
+**行为不可靠**（非创建线程调用 QThread.wait 是未定义行为）→
+wait 没真正等到线程结束 → `isRunning()` 仍 True → 按钮不变。
+
+**本版做法**（全部在主线程，但**不阻塞**）：
+```
+① 立即对所有机器人 loop.stop()（只置标记，微秒级）
+② QTimer 每 100ms 检查 isRunning()，全部退出后回调 on_done
+③ 超时（10 秒）→ terminate 兜底，保证按钮一定能变回【启动】
+④ 确认退出后清 robot._loop 再 refresh()
+```
+
+#### ② 设置按钮图标显示异常（被压缩裁剪）
+
+`"⚙"` 字形在部分字体下渲染不全，固定 30px 宽度更会挤压。
+**改为短文字「设置」**（宽度自适应，不会被裁剪），位置仍在
+模拟器区右上角（刷新按钮右侧）。
+
+#### ③ 步骤 4c：荣昌报听流程迁移
+
+```
+新增 robot/projects/baoting_flow.py
+  · RongchangBaotingMixin —— 报听流程共用实现
+    参数：BAOTING_THRESHOLD=0.80 / CONFLICT_RADIUS=40
+    try_baoting(ctx)：找按钮 → 位置互斥校验 → 点击 → 置状态
+                      → 触发麻将默认问询顺序（报叫后）
+
+robot/projects/mj_rongchang.py          ← 继承 Mixin
+robot/projects/mj_rongchang_yaojibian.py ← 继承 Mixin
+
+robot_main._try_baoting 优先走 handler（回落原实现）
+```
+
+**隔离验证**：只有荣昌系两个项目实现 `try_baoting`；
+綦江、血战均不实现 → 报听流程不会串到别的项目。
+
+#### 测试
+
+```
+test_mj_projects.py 新增 2 项（报听流程隔离 + 阈值）
+测试总计 12 个文件 / 73 项断言，全 PASS
+```
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.141] - 2026-12-01
 
 ### 停止按钮回归修复 + UI 三处调整 + 步骤 4c 番鸡流程迁移（用户 01-01）

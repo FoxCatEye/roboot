@@ -155,6 +155,24 @@ def test_fanji_animation_config():
     assert qj.FANJI_FIND_INTERVAL == 0.5
 
 
+def test_baoting_flow_isolated():
+    """报听流程只在荣昌系实现（baoting_flow 隔离）。"""
+    for pid in ("rongchang_mahjong", "rongchang_yaojibian"):
+        h = get_handler(pid)
+        assert handler_implements(h, "try_baoting"),             "%s 应实现 try_baoting（报听流程）" % pid
+    for pid in ("qijiang_mahjong", "xuezhan_mahjong"):
+        h = get_handler(pid)
+        assert not handler_implements(h, "try_baoting"),             "%s 不应实现报听流程" % pid
+
+
+def test_baoting_threshold():
+    """报听阈值 0.80 + 互斥半径 40（防误判「胡」）。"""
+    for pid in ("rongchang_mahjong", "rongchang_yaojibian"):
+        h = get_handler(pid)
+        assert h.BAOTING_THRESHOLD == 0.80, "阈值应为 0.80"
+        assert h.BAOTING_CONFLICT_RADIUS == 40, "互斥半径应为 40"
+
+
 def test_yaodiren_has_no_rule_flag():
     """幺地人没实现 rule_flag（麻将专属能力，不串味）。"""
     h = get_handler("yaodiren")
@@ -173,6 +191,8 @@ def main():
         test_projects_isolated,
         test_only_qijiang_has_fanji_flow,
         test_fanji_animation_config,
+        test_baoting_flow_isolated,
+        test_baoting_threshold,
         test_yaodiren_has_no_rule_flag,
     ]
     failed = 0
