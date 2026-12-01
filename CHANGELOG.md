@@ -1,3 +1,48 @@
+## [1.4.140] - 2026-12-01
+
+### 修复：点击停止时 UI 界面无响应（用户 01-01）
+
+#### 根因
+
+```
+_on_stop_all → 逐台 _stop(robot) → _wait_loop_stopped
+             → loop.wait(8000)   ← **在 UI 主线程同步阻塞**
+4 台机器人最坏 8s × 4 = 32 秒 → 整个窗口假死（点不动、不刷新）
+```
+
+`loop.wait()` 本身是必需的（不等旧线程退出就重启会造出两个
+RobotLoop 共用 Qt 对象 → qFatal 崩溃），所以**不能简单去掉**。
+
+#### 修正
+
+```
+① _stop(robot, wait=True)  新增 wait 参数
+   · wait=False → 只发停止信号，立即返回（UI 线程用）
+   · wait=True  → 同步等线程退出（后台线程用）
+
+② 新增 _stop_async(robots, on_done)
+   · 起一个后台 Python 线程逐个 _stop(wait=True)
+   · 完成后用 QTimer.singleShot(0, on_done) 回主线程刷新
+
+③ _on_stop_all 改用 _stop_async
+   日志："正在停止 N 个机器人…" → 后台停 → "已停止 N 个机器人"
+
+④ _on_toggle（单台停止）同样改异步
+```
+
+**效果**：点停止后界面立即响应（可继续操作），机器人后台依次退出。
+
+#### 新增测试
+
+`robot/tests/test_stop_async.py`（4 项断言，全 PASS）：
+wait=False 立即返回、wait=True 会等待、未运行时不等待、
+后台线程执行。
+
+#### 测试总计 12 个文件 / 69 项断言，全 PASS
+
+注：本次为 bug 修复，**已重启应用**。
+
+---
 ## [1.4.139] - 2026-12-01
 
 ### 修复：换三张界面机器人1 卡在待点确定（用户 12-01）

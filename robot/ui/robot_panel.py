@@ -810,25 +810,28 @@ class RobotPanel(QWidget):
             self._start_graceful_stop()
             return
 
-        stopped = 0
-        for robot in self.manager.list_robots():
-            if self._is_running(robot):
-                try:
-                    self._stop(robot)
-                    stopped += 1
-                except Exception as e:
-                    logger.error("停止 %s 失败：%s", robot.name, e)
-        if stopped:
-            self._log_info("停止 %d 个机器人" % stopped)
+        _running = [r for r in self.manager.list_robots()
+                    if self._is_running(r)]
+        if not _running:
+            QTimer.singleShot(300, self.refresh)
+            return
 
-        # **幺地人统计：停止时生成报表**（用户 11-17）
-        try:
-            fn = getattr(self.manager, "_ydr_stats_end", None)
-            if callable(fn):
-                fn()
-        except Exception as e:
-            logger.debug("[幺地人统计] 停止钩子异常：%s", e)
-        QTimer.singleShot(300, self.refresh)
+        # **后台线程停止，UI 不阻塞**（用户 01-01 修复：
+        # 原来在主线程 `loop.wait(8000)` × N 台 → 窗口假死几十秒）
+        self._log_info("正在停止 %d 个机器人…" % len(_running))
+
+        def _done():
+            # 幺地人统计：停止时生成报表（用户 11-17）
+            try:
+                fn = getattr(self.manager, "_ydr_stats_end", None)
+                if callable(fn):
+                    fn()
+            except Exception as e:
+                logger.debug("[幺地人统计] 停止钩子异常：%s", e)
+            self._log_info("已停止 %d 个机器人" % len(_running))
+            self.refresh()
+
+        self._stop_async(_running, on_done=_done)
 
     def _should_graceful_stop(self) -> bool:
         """是否应走优雅停止（幺地人 + 统计开启 + 有机器人运行）。"""
@@ -1561,13 +1564,54 @@ class RobotPanel(QWidget):
                 logger.warning("信号连接失败：%s", e)
         loop.start()
 
-    def _stop(self, robot) -> None:
+    def _stop(self, robot, wait: bool = True) -> None:
+        """停止机器人（用户 01-01：停止时 UI 不响应）。
+
+        Args:
+            wait: True  = 同步等线程真正退出（**会阻塞调用线程**，
+                          只应在后台线程里用）；
+                  False = 只发停止信号，立即返回（UI 线程用）。
+        """
         loop = getattr(robot, "_loop", None)
-        if loop is not None:
-            loop.stop()
-            # 同步等线程真正退出，否则「停止 → 立刻启动」会造出两个
-            # 并行 RobotLoop，共用同一份 Qt 对象 → qFatal 崩溃。
-            self._wait_loop_stopped(robot, loop)
+        if loop is None:
+            return
+        loop.stop()
+        if not wait:
+            return
+        # 同步等线程真正退出，否则「停止 → 立刻启动」会造出两个
+        # 并行 RobotLoop，共用同一份 Qt 对象 → qFatal 崩溃。
+        self._wait_loop_stopped(robot, loop)
+
+    def _stop_async(self, robots, on_done=None) -> None:
+        """**后台线程**逐个停止机器人，UI 不阻塞（用户 01-01）。
+
+        为什么：_wait_loop_stopped 会 `loop.wait(8000)` 阻塞，
+        4 台机器人最坏 32 秒 —— 在主线程里做会让整个窗口无响应。
+
+        做法：起一个 Python 线程做同步停止（依次 wait），
+        完成后再用 QTimer 回主线程刷新 UI。
+        """
+        import threading as _th
+
+        _list = list(robots or [])
+        if not _list:
+            if on_done is not None:
+                QTimer.singleShot(0, on_done)
+            return
+
+        def _worker():
+            for _r in _list:
+                try:
+                    self._stop(_r, wait=True)
+                except Exception as _e:
+                    logger.error("停止 %s 失败：%s",
+                                 getattr(_r, "name", "?"), _e)
+            # 回主线程
+            if on_done is not None:
+                QTimer.singleShot(0, on_done)
+
+        _t = _th.Thread(target=_worker, name="stop-robots", daemon=True)
+        _t.start()
 
     def _wait_loop_stopped(self, robot, loop, timeout_ms: int = 8000) -> None:
         """等待 RobotLoop 线程真正结束（同步阻塞，最长 timeout_ms）。
@@ -2627,8 +2671,14 @@ class RobotPanel(QWidget):
 
     def _on_toggle(self, robot) -> None:
         if self._is_running(robot):
-            self._stop(robot)
-            self._log_info("停止 %s" % robot.name)
+            # **后台停止，UI 不阻塞**（用户 01-01）
+            self._log_info("正在停止 %s…" % robot.name)
+
+            def _done():
+                self._log_info("停止 %s" % robot.name)
+                self.refresh()
+
+            self._stop_async([robot], on_done=_done)
         else:
             self._start(robot)
             self._log_info("启动 %s" % robot.name)
