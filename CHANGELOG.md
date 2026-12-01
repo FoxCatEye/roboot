@@ -1,3 +1,50 @@
+## [1.4.138] - 2026-12-01
+
+### 修复：调查员切回模拟器后不参与对局（用户 12-01）
+
+**用户报告**：将某个机器人切换为调查员后，再切换至模拟器，
+启动后**未参与对局**。
+
+#### 根因
+
+```
+set_checker(robot_id) 指定调查员时：
+  · 从 _exec 移除
+  · 加入 _standby（待命区）
+
+取消调查员身份时（_on_emulator_changed）：
+  · 只清了 robot.is_checker_only = False
+  · 调了 manager.set_checker("")
+  · **没有移回 _exec** ← 关键缺失
+
+→ 机器人仍在待命区 → 启动时"不参与对局"
+```
+
+#### 修正（robot/ui/robot_panel.py）
+
+```
+① 取消调查员身份后，**绑定成功时自动移回执行区**：
+   if ok and _was_checker:
+       manager.move_to_exec(robot.id)   # 成功 → 移回 _exec
+       日志："已恢复为对战机器人（移回执行区）"
+② 修正提前返回：new_idx == old_idx **且不是调查员** 才返回
+   （调查员时 emulator_indexes 为空、new_idx 也是 None，会误判为
+    "没变化"直接 return → 永远恢复不了）
+③ 顺序保证：先 set_robot_emulators 绑定设备，再 move_to_exec
+   （move_to_exec 要求已绑定设备）
+```
+
+#### 新增测试
+
+`robot/tests/test_checker_switch.py`（5 项断言，全 PASS）：
+指定调查员移出执行区、取消+重绑恢复执行区、未绑定拒绝、
+设备不存在拒绝、调查员生效期间不误入。
+
+#### 测试总计 11 个文件 / 65 项断言，全 PASS
+
+注：本次为 bug 修复，**已重启应用**。
+
+---
 ## [1.4.137] - 2026-12-01
 
 ### 改进：调查员汇总加上报时效过滤（用户 12-01）

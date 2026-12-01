@@ -2497,17 +2497,32 @@ class RobotPanel(QWidget):
             return
         if _was_checker:
             # 原是调查员 → 现在取消调查员身份
+            # **注意**：先不急着移回执行区 —— move_to_exec 要求已绑定
+            # 设备，而绑定在下文才设置。这里只清身份标志，
+            # 绑定成功后再移回执行区（用户 12-01 实测：
+            # 调查员切回模拟器后未参与对局）。
             try:
                 robot.is_checker_only = False
                 self.manager.set_checker("")
             except Exception:
                 pass
-        if new_idx == old_idx:
+        if new_idx == old_idx and not _was_checker:
             return
         if new_idx is None:
             ok = self.manager.set_robot_emulators(robot.id, [])
         else:
             ok = self.manager.set_robot_emulators(robot.id, [int(new_idx)])
+        # **原调查员 + 现在绑定了模拟器 → 移回执行区参与对局**
+        if ok and _was_checker:
+            try:
+                if self.manager.move_to_exec(robot.id):
+                    self._log_info("%s 已恢复为对战机器人（移回执行区）"
+                                   % robot.name)
+                else:
+                    self._log_error("%s 移回执行区失败（设备不可用？）"
+                                    % robot.name)
+            except Exception as e:
+                self._log_error("%s 移回执行区异常：%s" % (robot.name, e))
         if not ok:
             self._log_error("模拟器 [%s] 已被其他机器人占用" % new_idx)
         else:
