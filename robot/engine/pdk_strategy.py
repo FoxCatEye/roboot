@@ -250,6 +250,21 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
             score += 2.5
 
     if phase == "endgame":
+        # **残局保留牌型**（P3，用户 12-02）：
+        # 对手快出完时，出牌要"既压住又不拆光自己的牌型"。
+        # 优先出**完整组合**（对子/三张/顺子），少出拆散的单张——
+        # 因为残局每一手都很关键，拆散后剩一堆散牌会被对手关门。
+        # 权重需压过 endgame 的 "出大牌" 倾向（rank*3.5）：
+        # 残局宁可出对子（对手可能接不了）也不拆成散单。
+        if play.kind in ("pair", "triple", "straight", "pair_seq",
+                         "plane", "three_one", "three_two"):
+            score -= 12.0
+        # 拆组合出的单张 → 额外惩罚（残局更容易被关门）
+        _pen = _split_penalty(play, groups, counts)
+        if _pen > 0:
+            score += _pen * 1.5
+
+    if phase == "endgame":
         # 对手 ≤4 张：**必须压死**，别留小牌被关门
         score -= play.rank * 3.5
         if play.kind in ("pair", "triple"):
@@ -269,14 +284,57 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
         score -= play.rank * 0.6
         score -= len(play.cards) * 0.5
 
-    # ⑦ 记牌推测（第④点）：对手压不过的牌可以放心出
+    # ⑦ 记牌推测（第④点 / P3 增强，用户 12-02）
     rec = ctx.get("recorder")
     if rec:
         try:
-            from robot.engine.pdk_phase import is_my_rank_max
+            from robot.engine.pdk_phase import (
+                is_my_rank_max, opponent_may_have_pair, biggest_opp_rank,
+            )
+            # ⑦-a 这手是场上最大点 → 出了能稳拿出牌权
             if is_my_rank_max(play.rank, rec):
-                # 这手是场上最大点 → 出了能拿回出牌权，加分
                 score -= 4.0
+                # ⑦-a2 **必过牌**：若该点数在记牌器里为 0
+                #     （对手一张都没有）→ 出了绝对没人压得住 → 更值得出
+                try:
+                    _cnts = {}
+                    for _k, _v in (rec or {}).items():
+                        _r = _RANK_MAP.get(str(_k).lower())
+                        if _r:
+                            _cnts[_r] = int(_v)
+                    if _cnts.get(play.rank, 0) == 0:
+                        score -= 3.0
+                except Exception:
+                    pass
+
+            # ⑦-b **对手没有对子 → 出对子/三张更安全**
+            #     记牌器里该点数只剩 1 张 → 对手凑不出对子
+            if play.kind in ("pair", "triple"):
+                try:
+                    if not opponent_may_have_pair(play.rank, rec):
+                        score -= 3.5
+                except Exception:
+                    pass
+
+            # ⑦-c **对手最大牌很小 → 我方中牌也能稳拿权**
+            #     对手最大点 <= 10 时，我出 J 以上必然拿权
+            try:
+                _big = biggest_opp_rank(rec)
+                if _big is not None and play.rank > _big:
+                    score -= 2.0
+            except Exception:
+                pass
+
+            # ⑦-d **拆掉对手可能要的对子要小心**
+            #     出单张时，若该点数记牌器剩 >=2（对手可能有对子）
+            #     → 我出单张等于帮他拆？不，是给他机会接。
+            #     真正要防的是：我出的单张正好被他小牌接住 → 略罚
+            if play.kind == "single":
+                try:
+                    if opponent_may_have_pair(play.rank, rec):
+                        score += 1.0
+                except Exception:
+                    pass
         except Exception:
             pass
 

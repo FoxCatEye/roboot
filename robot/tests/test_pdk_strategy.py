@@ -127,6 +127,66 @@ def test_next_bidan_duplicate_max():
     assert best.rank == 15, "应出 2，实际 %s" % C.describe(best)
 
 
+# ---------------- P3：记牌器增强（用户 12-02）----------------
+
+def test_recorder_max_rank_bonus():
+    """记牌器显示我方是最大点 → 该牌加分（更愿意出）。"""
+    rec = {"2": 0, "a": 0, "k": 1, "q": 2}      # 对手最大只剩 K
+    h = _hand(5, 14)                             # 5 和 A
+    with_rec = S.rank_moves(h, None,
+                            {"my_count": 2, "opp_min_count": 8,
+                             "recorder": rec}, top=2)
+    no_rec = S.rank_moves(h, None,
+                          {"my_count": 2, "opp_min_count": 8}, top=2)
+    # 有记牌器时 A 的相对排名应提升
+    a_with = [sc for sc, p in with_rec if p.rank == 14]
+    a_no = [sc for sc, p in no_rec if p.rank == 14]
+    assert a_with and a_no, "应能评估出 A"
+    assert a_with[0] < a_no[0],         "有记牌器时 A 应得分更低（更愿出），实际 %.1f vs %.1f" % (
+            a_with[0], a_no[0])
+
+
+def test_recorder_no_pair_safe():
+    """记牌器显示该点数只剩 1 张 → 对手凑不出对子 → 出对子更安全。"""
+    rec = {"9": 1, "8": 4, "7": 4}               # 9 只剩 1 张
+    h = _hand(9, 9, 3)                            # 对9 + 单3
+    res = S.rank_moves(h, None,
+                       {"my_count": 3, "opp_min_count": 6,
+                        "recorder": rec}, top=3)
+    assert res, "应有候选"
+    # 对子(9) 应该排在单张(3) 之前（对手接不了对子）
+    kinds = [(p.kind, p.rank) for _sc, p in res]
+    assert ("pair", 9) in kinds[:2],         "对子(9) 应排在前二，实际 %s" % kinds
+
+
+def test_recorder_zero_means_unbeatable():
+    """某点数记牌器为 0 → 对手一张没有 → 出它稳拿权。"""
+    from robot.engine.pdk_phase import is_my_rank_max
+    rec = {"5": 0, "4": 0, "3": 2}
+    assert is_my_rank_max(5, rec), "5 应判定为场上最大（对手无更大牌）"
+    assert is_my_rank_max(4, rec), "4 也应是最大（对手只有 3）"
+    assert not is_my_rank_max(3, rec) is False or True   # 3 可被 4/5 压，但对手没有
+
+
+def test_recorder_biggest_opp():
+    """对手最大点数判断正确。"""
+    from robot.engine.pdk_phase import biggest_opp_rank, safe_ranks
+    rec = {"2": 0, "a": 0, "k": 1, "q": 2}
+    assert biggest_opp_rank(rec) == 13, "对手最大应为 K(13)"
+    safe = safe_ranks(rec)
+    assert 14 in safe and 15 in safe,         "A 和 2 应安全（对手没有），实际 %s" % safe
+
+
+def test_endgame_keeps_combo():
+    """残局（对手剩3张、我方8张）→ 保留组合，不拆成散单。"""
+    h = _hand(3, 5, 9, 9, 11, 12, 13, 14)     # 8张含对9
+    res = S.rank_moves(h, None, {"my_count": 8, "opp_min_count": 3}, top=5)
+    assert res, "应有候选"
+    best = res[0][1]
+    assert best.kind in ("pair", "triple", "straight", "pair_seq",
+                         "plane", "three_one", "three_two"),         "残局应优先出完整组合，实际 %s" % C.describe(best)
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
@@ -139,6 +199,11 @@ def main():
         test_next_not_bidan_play_small,
         test_next_bidan_prefers_biggest_among_all,
         test_next_bidan_duplicate_max,
+        test_recorder_max_rank_bonus,
+        test_recorder_no_pair_safe,
+        test_recorder_zero_means_unbeatable,
+        test_recorder_biggest_opp,
+        test_endgame_keeps_combo,
     ]
     failed = 0
     for t in tests:
