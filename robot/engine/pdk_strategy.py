@@ -213,7 +213,13 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     my_count = ctx.get("my_count", len(cs))
     try:
         from robot.engine.pdk_phase import game_phase
-        phase = game_phase(my_count, opp_min)
+        # **阶段判定用下家数据**（用户 12-02）：
+        # 上家剩几张不影响我出牌，所以不能用 min(left,right)。
+        # next_count（下家）已知时优先用它，否则退回 opp_min。
+        _phase_opp = ctx.get("next_count")
+        if _phase_opp is None:
+            _phase_opp = opp_min
+        phase = game_phase(my_count, _phase_opp)
     except Exception:
         phase = "opening"
 
@@ -292,13 +298,17 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
         if play.kind == "single":
             score -= play.rank * 1.5    # 出大牌顶人不再有心理负担
 
+    # **系统硬规则**（用户 12-02）：下家剩1张 → 单牌必出最大。
+    #   这条不受 _hopeless（止损）、阶段、其他任何考量影响 ——
+    #   用户明确「必须遵守」。所以放在最后、权重最大。
     _next_n = ctx.get("next_count")
-    if _next_n is not None and int(_next_n) <= 1:
+    _next_bidan = (_next_n is not None and int(_next_n) <= 1)
+    if _next_bidan:
         if play.kind == "single":
-            # 硬性奖励：出最大的那张
-            score -= play.rank * 8.0
+            # 硬性奖励：出最大的那张（权重压过一切）
+            score -= 1000.0 + play.rank * 10.0
         elif play.kind in ("pair", "triple"):
-            # 下家报单时，出对子/三张他接不了 → 安全，适度加分（不能白送）
+            # 下家报单时出对子/三张他接不了 → 安全，但不如单张顶
             score -= 4.0
 
     # ⑥-b **顶牌**（P0，用户 12-02）：
@@ -307,27 +317,21 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     #     与"保留大牌"的目标冲突时的取舍：
     #       对手剩 >=3 张 → 保留大牌更重要（顶牌只小幅加分）
     #       对手剩 <=2 张（报单/报双）→ 顶牌压倒一切
-    if opp_min is not None and not _hopeless:
-        if opp_min <= 2:
-            # **报单/报双**：必须顶死。
-            # 注意要与 ②-b 的 `score += rank*1.8`（保留大牌）对抗 ——
-            # 对手快出完时"保留大牌"的目标失效，改用**顶牌分**主导：
-            #   顶牌分 = -rank*3.5（越大越好）+ 单张形态加成
-            if play.kind == "single":
-                score -= 10.0
-                score -= play.rank * 3.5     # 抵消 rank*1.8 并反超
-            elif play.kind in ("pair", "triple"):
-                score -= 8.0
-                score -= play.rank * 1.5
-            else:
-                # 出顺子/连对/飞机 → 等于把出牌权白送，重罚
-                score += 20.0
-        elif opp_min <= 4:
-            # 对手 3~4 张：适度顶
-            if play.kind == "single":
-                score -= 2.5
-            elif play.kind in ("pair", "triple"):
-                score -= 1.5
+    # ⑥-b **顶牌：只按下家（next_count）判定**（用户 12-02 修正）
+    #   **不能用 opp_min_count**（= min(left,right)）——
+    #   那会把"上家剩1张"误判成"下家剩1张"，导致首出时错误地
+    #   出最大单张（实测 15:34：left=1/right=10，却出了 A）。
+    #
+    #   用户明确的规则：
+    #     · 下家剩1张 + 我出单张 → 必须出最大（硬规则，见 ⑥-a）
+    #     · 下家剩1张 + 我出非单张 → 按打分
+    #     · 上家剩几张 → **完全不影响**我出什么
+    if _next_n is not None and 2 <= int(_next_n) <= 4:
+        # 下家 2~4 张：适度顶（还没到报单，但快了）
+        if play.kind == "single":
+            score -= 2.5
+        elif play.kind in ("pair", "triple"):
+            score -= 1.5
 
     # **P5-2 止损**（用户 12-02）：赢不了 → 优先清自己的牌（少扣分）
     # 注意：单张之间**扣分相同**（都只减 1 张），选哪张不影响结算，
@@ -378,7 +382,8 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
             score += _pen * 1.5
 
     if phase == "endgame":
-        # 对手 ≤4 张：**必须压死**，别留小牌被关门
+        # **下家** ≤4 张：必须压死，别留小牌被关门
+        # （用户 12-02：判定依据是下家，不是 min(left,right)）
         # **P5-2 修正**：若已判定赢不了（对手马上走完 + 我还很多牌），
         # 压死没意义（他迟早走完），此时不该为了"压"而出大牌 ——
         # 应该优先清自己的牌少扣分。这里把权重按 _hopeless 大幅降低。
@@ -503,7 +508,11 @@ def choose_move(hand, last: Optional[Play],
     # 阶段标记（便于日志/调试）
     try:
         from robot.engine.pdk_phase import game_phase
-        ctx["phase"] = game_phase(ctx["my_count"], ctx.get("opp_min_count"))
+        # 阶段判定用下家（用户 12-02），无则退回 opp_min
+        _po = ctx.get("next_count")
+        if _po is None:
+            _po = ctx.get("opp_min_count")
+        ctx["phase"] = game_phase(ctx["my_count"], _po)
     except Exception:
         ctx["phase"] = "opening"
 

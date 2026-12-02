@@ -35,12 +35,12 @@ def _best(hand, last=None, **ctx):
 
 
 def test_dingpai_when_opp_bidan():
-    """对手报单（剩1张）→ 出大牌顶，不出最小的 3。"""
+    """下家报单（剩1张）→ 出最大单张顶死。"""
     h = _hand(3, 8, 13, 15)          # 3/8/K/2
-    best = _best(h, my_count=4, opp_min_count=1)
+    best = _best(h, my_count=4, opp_min_count=1, next_count=1)
     assert best is not None, "应有出牌建议"
-    assert best.rank >= 13, \
-        "对手报单时应出 K/A/2 顶死，实际出 %s" % C.describe(best)
+    assert best.rank == 15, \
+        "下家报单时应出最大单张 2，实际出 %s" % C.describe(best)
 
 
 def test_keep_big_when_safe():
@@ -241,9 +241,23 @@ def test_p5_stop_loss_without_next_bidan():
     assert best is not None, "应有建议"
 
 
+def test_shangjia_bidan_no_effect():
+    """**上家**剩1张不影响出牌（用户 12-02 修正）。
+
+    旧 bug：用 opp_min_count=min(left,right)，上家剩1张时误判成
+    "下家报单" → 首出错误地出最大单张（实测 15:34 left=1/right=10 出了 A）。
+    """
+    h = _hand(14, 13, 8, 5, 4)       # A K 8 5 4
+    # 上家剩1张（opp_min=1），但下家还有10张（next=10）
+    best = _best(h, my_count=5, opp_min_count=1, next_count=10)
+    assert best is not None
+    assert best.rank < 13,         "上家剩1张不应触发顶牌，应出小牌，实际 %s" % C.describe(best)
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
+        test_shangjia_bidan_no_effect,
         test_keep_big_when_safe,
         test_opening_single_probe,
         test_hinge_7_not_broken,
