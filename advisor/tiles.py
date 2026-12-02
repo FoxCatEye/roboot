@@ -9,8 +9,26 @@ import time
 from collections import Counter
 
 # 赖子枚举的预算上限（见 _fill_laizi）。超限时返回当前最优解。
-_LAIZI_MAX_EVALS = 3000        # 最多枚举多少个替换组合
-_LAIZI_TIME_BUDGET = 0.25      # 秒；超过就不再继续枚举
+# **预算收紧**（性能修复 12-02）：原来 3000 次 / 0.25 秒，
+# 但 improving_draws 会对 17 种牌各算一次 → 17 × 0.25 = 4 秒/候选。
+# 实测荣昌幺鸡变 3~4 张癞子时整个决策 38~44 秒。
+# 收紧到 800 次 / 0.06 秒：准确率略降（仍能找到很优解），
+# 但 17 种牌累加 ≈ 1 秒，配合缓存后通常 < 0.3 秒。
+_LAIZI_MAX_EVALS = 800         # 最多枚举多少个替换组合
+_LAIZI_TIME_BUDGET = 0.06      # 秒；超过就不再继续枚举
+
+# **rank_discards 总时限**（性能修复 12-02）
+# 背景：荣昌幺鸡变有赖子（1条），每个候选出牌都要跑 _fill_laizi +
+# improving_draws（17 种牌各一次 shanten）→ 14 个候选累加 38 秒，
+# 期间机器人不响应问询 → 整局卡住（实测 11:02）。
+# 这里给整个 rank_discards 设总预算，超出就**放弃剩余候选**，
+# 用已评估的候选排序返回（足够好即可）。
+_RANK_TIME_BUDGET = 1.0        # 秒；rank_discards 整体上限
+
+# **癞子填充结果缓存**（性能修复 12-02）
+# key = (手牌tuple, 赖子tuple, four_per_kind, n_melds) → (best_shanten, filled)
+_LAIZI_CACHE = {}
+_LAIZI_CACHE_MAX = 512
 
 SUIT_NAME = {0: "万", 1: "条", 2: "筒"}
 _CN = "一二三四五六七八九"
@@ -366,7 +384,28 @@ def shanten(hands, rules, n_melds=0):
     if not hands:
         return max(0, 4 - int(n_melds)) * 2
     if getattr(rules, "has_laizi", False):
+        # **结果缓存**（性能修复 12-02）：
+        # 癞子枚举很贵（单次可达 0.25 秒），而 rank_discards 会对
+        # 同一手牌组合反复调用 → 缓存 key 用排序后的手牌 + 赖子集合。
+        # 命中率很高（improving_draws 只是往手里加一张牌，组合高度重复）。
+        try:
+            _key = (tuple(sorted(hands)),
+                    tuple(sorted(getattr(rules, "laizi", ()) or ())),
+                    int(getattr(rules, "four_per_kind", 4) or 4),
+                    int(n_melds))
+        except Exception:
+            _key = None
+        if _key is not None:
+            _hit = _LAIZI_CACHE.get(_key)
+            if _hit is not None:
+                return _hit
         v, _filled = _fill_laizi(hands, rules, n_melds=n_melds)
+        if _key is not None:
+            if len(_LAIZI_CACHE) >= _LAIZI_CACHE_MAX:
+                # 简单容量控制：清一半（LRU 太重，够用即可）
+                for _k in list(_LAIZI_CACHE)[: _LAIZI_CACHE_MAX // 2]:
+                    _LAIZI_CACHE.pop(_k, None)
+            _LAIZI_CACHE[_key] = v
         return v
     if _is_kan4_pair1(rules):
         # 「4坎+1对」：4 组顺子/刻子 + 1 对把 —— 结构上就是标准型的
@@ -489,14 +528,23 @@ def winning_tiles(hands, rules, seen=None, n_melds=0):
     return out
 
 
-def improving_draws(hands, rules, seen=None, n_melds=0):
-    """有效进张：摸到就能降低向听数的牌 {kind: 剩余张数}"""
+def improving_draws(hands, rules, seen=None, n_melds=0, deadline=None):
+    """有效进张：摸到就能降低向听数的牌 {kind: 剩余张数}
+
+    deadline: 绝对时间戳（time.time()）；超过就提前返回已统计的部分。
+              **性能修复 12-02**：有赖子时每种牌都要一次癞子枚举，
+              17 种 × 每次几十毫秒 → 单个候选就能占满整个预算。
+    """
     seen = seen or {}
     base = shanten(hands, rules, n_melds=n_melds)
     if base <= -1:
         return {}
     out = {}
     for k in rules.kinds:
+        if deadline is not None and time.time() > deadline:
+            logger.debug("[进张] 超时，跳过剩余牌种（已统计 %d 种）",
+                         len(out))
+            break
         remain = rules.four_per_kind - (seen or {}).get(k, 0)
         if remain <= 0:
             continue
@@ -530,9 +578,19 @@ def rank_discards(hands, rules, seen, top_n=6, n_melds=0):
     #     → 有效进张 = 8 - 4 = 4
     _hand_cnt = Counter(hands)
     cands = []
+    # **总时限**（性能修复 12-02）：有赖子时单个候选可能要 1~3 秒，
+    # 14 个候选累加 38 秒 → 机器人卡死。这里设总预算，
+    # 超出就停止评估剩余候选（用已评估的排序返回，足够好）。
+    _t_start = time.time()
+    _deadline = _t_start + _RANK_TIME_BUDGET
     for k, v in sorted(cnt.items()):
         if k >= 27:
             continue
+        if cands and (time.time() - _t_start) > _RANK_TIME_BUDGET:
+            logger.warning(
+                "[出牌建议] 超出总时限 %.1fs，放弃剩余候选（已评估 %d 个）",
+                _RANK_TIME_BUDGET, len(cands))
+            break
         # **逐候选的 seen**：场上已见 + **自己手牌全部**
         # （用户 11-20：打出的那张也要算"已见"——它即将进弃牌区，
         #   谁也摸不到；例：手中 9筒×2 打一张 → 9筒 已见 2 → 剩 2 张）
@@ -543,7 +601,9 @@ def rank_discards(hands, rules, seen, top_n=6, n_melds=0):
                                    n_melds=n_melds)
         dd = [kk for kk, c in Counter(hands).items() for _ in range(c)]
         dd.remove(k)                                   # 打出 k 后的13-1=12张
-        u = improving_draws(dd, rules, _seen_eff, n_melds=n_melds)  # 有效进张
+        # 传 deadline（性能修复 12-02）：整个 rank_discards 共享预算
+        u = improving_draws(dd, rules, _seen_eff, n_melds=n_melds,
+                            deadline=_deadline)  # 有效进张
         _win_total = sum(w.values())
         # **"有效进张"的含义**（用户 11-20）：
         #   · 已听牌（向听 0）→ **胡牌牌张数**（Σ剩余张数）

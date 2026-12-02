@@ -490,10 +490,28 @@ class PocoGameProvider:
         return False
 
     def _node_center(self, node: dict) -> Optional[Tuple[int, int]]:
+        """节点中心坐标（归一化 pos × 屏幕尺寸）。
+
+        **越界钳制**（bug 修复 12-02）：Poco 的 pos 理论上是 0~1，
+        但实测有超出（如 pos[0]=1.1 → x=2114 > 屏宽 1920），
+        点击会落到屏幕外 → 出牌无效 → 手牌不变 → 反复出牌卡死
+        （荣昌幺鸡变 机器人3 频繁卡住）。
+        这里把结果钳制到 [0, 屏宽-1] × [0, 屏高-1]，并打日志便于排查。
+        """
         payload = node.get("payload") or {}
         pos = payload.get("pos") or []
         if len(pos) >= 2 and self._screen_w > 0 and self._screen_h > 0:
-            return (int(pos[0] * self._screen_w), int(pos[1] * self._screen_h))
+            x = int(pos[0] * self._screen_w)
+            y = int(pos[1] * self._screen_h)
+            _x0, _y0 = x, y
+            # 钳制到屏幕内（右下角留 1px 余量，避免边界外）
+            x = max(0, min(x, self._screen_w - 1))
+            y = max(0, min(y, self._screen_h - 1))
+            if (x, y) != (_x0, _y0):
+                logger.warning(
+                    "[Poco] 坐标越界已钳制：pos=%s → (%d,%d) 屏幕=%dx%d",
+                    pos, x, y, self._screen_w, self._screen_h)
+            return (x, y)
         return None
 
     def _find_button(self, root: dict, keywords: List[str]) -> Optional[dict]:
