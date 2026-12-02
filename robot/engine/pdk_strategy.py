@@ -185,6 +185,56 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     except Exception:
         phase = "opening"
 
+    # ⑥-b **顶牌**（P0，用户 12-02）：
+    #     资料要点「顶住上家、放活下家」——
+    #     对手快走完时，用**中等偏大的单张**顶住，别出小牌放他走。
+    #     与"保留大牌"的目标冲突时的取舍：
+    #       对手剩 >=3 张 → 保留大牌更重要（顶牌只小幅加分）
+    #       对手剩 <=2 张（报单/报双）→ 顶牌压倒一切
+    if opp_min is not None:
+        if opp_min <= 2:
+            # **报单/报双**：必须顶死。
+            # 注意要与 ②-b 的 `score += rank*1.8`（保留大牌）对抗 ——
+            # 对手快出完时"保留大牌"的目标失效，改用**顶牌分**主导：
+            #   顶牌分 = -rank*3.5（越大越好）+ 单张形态加成
+            if play.kind == "single":
+                score -= 10.0
+                score -= play.rank * 3.5     # 抵消 rank*1.8 并反超
+            elif play.kind in ("pair", "triple"):
+                score -= 8.0
+                score -= play.rank * 1.5
+            else:
+                # 出顺子/连对/飞机 → 等于把出牌权白送，重罚
+                score += 20.0
+        elif opp_min <= 4:
+            # 对手 3~4 张：适度顶
+            if play.kind == "single":
+                score -= 2.5
+            elif play.kind in ("pair", "triple"):
+                score -= 1.5
+
+    # ⑥-c **开局探路**（P1，用户 12-02）：
+    #     资料要点「先出单张探路，再出连对/顺子」——
+    #     开局把散单先走掉、留住完整组合到中后段控制。
+    #     这里给开局单张加分，用来抵消 _split_penalty 的拆组合惩罚。
+    if phase == "opening" and play.kind == "single":
+        score -= 3.0
+        # 探路优先出**小单张**（大牌留着压）
+        if play.rank <= 10:
+            score -= 1.5
+        else:
+            score += 2.0
+
+    # ⑥-d **7 / J 是顺子枢纽牌**（P2，用户 12-02）：
+    #     7 连接下顺（5-6-7-8），J 连接上顺（10-J-Q-K）。
+    #     拆掉它们会让相邻的两张都变成孤张 → 额外惩罚。
+    if play.kind in ("single", "pair", "triple") and play.rank in (7, 11):
+        # 只有"拆掉了连续组合"才罚（本身不参与顺子就不罚）
+        _has_lower = counts.get(play.rank - 1, 0) > 0
+        _has_upper = counts.get(play.rank + 1, 0) > 0
+        if _has_lower or _has_upper:
+            score += 2.5
+
     if phase == "endgame":
         # 对手 ≤4 张：**必须压死**，别留小牌被关门
         score -= play.rank * 3.5
@@ -194,7 +244,10 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
             score += 12.0
     elif phase == "sprint":
         # 我方 ≤4 张：优先一次走完，不计代价
-        score -= len(play.cards) * 3.0
+        # **但对手也在冲刺（opp_min<=2）时，顶牌优先于少手数**
+        _opp_danger = (opp_min is not None and opp_min <= 2)
+        if not _opp_danger:
+            score -= len(play.cards) * 3.0
         if after == 0:
             score -= 80.0
     elif phase == "midgame":
