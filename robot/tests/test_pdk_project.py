@@ -111,6 +111,65 @@ def test_only_pdk_implements_step():
         assert not handler_implements(h, "step"),             "%s 不应实现跑得快的 step" % pid
 
 
+def test_step_uses_loop_not_self():
+    """step 必须从 loop 取 poco_game/_use_poco（bug 修复 12-02）。
+
+    故障：机械搬运时写成 getattr(self, "poco_game") —— self 是 handler，
+    恒为 None → 即使配置是 Poco 模式也误报"仅支持 Poco 模式"，
+    导致跑得快完全不工作。
+    """
+    h = get_handler("pdk_paodekuai")
+
+    class _Poco(object):
+        def _dump(self):
+            return {}
+
+    class _Loop(object):
+        robot = None
+        scheduler = None
+        poco_game = _Poco()
+        kb = None
+        _use_poco = True          # Poco 模式
+
+        def __init__(self):
+            self.logs = []
+
+        def _emit_log(self, lvl, msg):
+            self.logs.append(msg)
+
+        def _emit_log_throttled(self, lvl, msg, key="", interval=10.0):
+            self.logs.append(msg)
+
+    lp = _Loop()
+    h.step(HandlerContext(lp))
+    assert not any("仅支持 Poco" in x for x in lp.logs),         "Poco 模式下不应误报'仅支持 Poco'，实际日志 %s" % lp.logs
+
+
+def test_step_no_poco_still_warns():
+    """非 Poco 模式仍应提示（不能把检查丢掉）。"""
+    h = get_handler("pdk_paodekuai")
+
+    class _Loop(object):
+        robot = None
+        scheduler = None
+        poco_game = None
+        kb = None
+        _use_poco = False
+
+        def __init__(self):
+            self.logs = []
+
+        def _emit_log(self, lvl, msg):
+            self.logs.append(msg)
+
+        def _emit_log_throttled(self, lvl, msg, key="", interval=10.0):
+            self.logs.append(msg)
+
+    lp = _Loop()
+    h.step(HandlerContext(lp))
+    assert any("仅支持 Poco" in x for x in lp.logs),         "非 Poco 模式应提示，实际日志 %s" % lp.logs
+
+
 def test_other_projects_do_not_implement():
     """幺地人/麻将不实现 choose_play（不串味）。"""
     for pid in ("yaodiren", "qijiang_mahjong", "rongchang_mahjong",
@@ -129,6 +188,8 @@ def main():
         test_step_migrated,
         test_step_safe_with_empty_poco,
         test_only_pdk_implements_step,
+        test_step_uses_loop_not_self,
+        test_step_no_poco_still_warns,
         test_other_projects_do_not_implement,
     ]
     failed = 0

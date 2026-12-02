@@ -1,3 +1,57 @@
+## [1.4.152] - 2026-12-02
+
+### 修复：跑得快误报"仅支持 Poco 模式"（项目隔离搬运 bug）
+
+**用户报告**（11:35，跑得快项目、识别方式**已是 Poco**）：
+```
+[机器人1] 跑得快目前仅支持 Poco 模式，请切换识别方式并连接
+[机器人2] 同上
+[机器人3] 同上
+```
+
+#### 根因
+
+步骤 5b 机械搬运 `_pdk_step` 到 `robot/projects/pdk.py` 时，
+`self.` → `loop.` 的替换**漏掉了这一处**：
+
+```python
+# 错误（handler 里没有 poco_game 属性 → 恒为 None）
+poco = getattr(self, "poco_game", None)
+if poco is None or not getattr(self, "_use_poco", False):
+```
+
+`self` 是 **PdkHandler 实例**，不是 RobotLoop → 两个 `getattr` 都返回 None
+→ 即使配置是 Poco 模式也走"不支持"分支 → 跑得快完全不工作。
+
+#### 修正
+
+```python
+poco = getattr(loop, "poco_game", None)
+if poco is None or not getattr(loop, "_use_poco", False):
+```
+
+#### 同类隐患排查（已全量检查）
+
+扫描所有 handler 中对 loop 成员的 `self.` 引用：
+```
+yaodiren.py / pdk.py / mahjong_flow.py / mj_*.py
+baoting_flow.py / blood_battle_flow.py
+→ 仅 mj_qijiang.py 1 处 self._find_fanji_button(ctx)（调用自身方法，正确）
+```
+
+#### 新增测试（防回归）
+
+`test_pdk_project.py` 新增 2 项：
+```
+① Poco 模式下**不应**误报"仅支持 Poco"（回归防护）
+② 非 Poco 模式仍应提示（确保检查没被误删）
+```
+
+#### 测试总计 15 个文件 / 101 项断言，全 PASS
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.151] - 2026-12-02
 
 ### 日志优化：重启时只保留最近 100 条（用户 12-02）

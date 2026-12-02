@@ -125,8 +125,11 @@ class PdkHandler(ProjectHandler):
         loop = ctx.loop
         if loop is None:
             return None
-        poco = getattr(self, "poco_game", None)
-        if poco is None or not getattr(self, "_use_poco", False):
+        # **注意**：这里是 handler（不是 loop），必须从 loop 取 poco_game /
+        # _use_poco。机械搬运时若写成 getattr(self, ...) 会恒为 None
+        # → 误报"仅支持 Poco 模式"（bug 修复 12-02）。
+        poco = getattr(loop, "poco_game", None)
+        if poco is None or not getattr(loop, "_use_poco", False):
             # 跑得快目前只支持 Poco 模式
             loop._emit_log_throttled(
                 "WARN", "跑得快目前仅支持 Poco 模式，请切换识别方式并连接",
