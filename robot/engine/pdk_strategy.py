@@ -304,12 +304,21 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     _next_n = ctx.get("next_count")
     _next_bidan = (_next_n is not None and int(_next_n) <= 1)
     if _next_bidan:
-        if play.kind == "single":
-            # 硬性奖励：出最大的那张（权重压过一切）
-            score -= 1000.0 + play.rank * 10.0
-        elif play.kind in ("pair", "triple"):
-            # 下家报单时出对子/三张他接不了 → 安全，但不如单张顶
-            score -= 4.0
+        # **多张牌型优先**（用户 12-02 修正）：
+        # 下家报单时，若手里有多张牌型（对子/三张/顺子/连对/三带），
+        # 优先出多张 —— 一次走更多牌，结束时剩牌少 = 少扣分。
+        # 只有**只能出单张**（手里没有多张牌型可选）时，
+        # 才必须出最大单张。
+        #
+        # 实现：给多张牌型一个大额奖励，给单张一个小额奖励；
+        # 这样当多张牌型存在时它必然胜出，而当只有单张候选时，
+        # 单张之间的排序仍由 rank 决定（出最大）。
+        if len(play.cards) >= 2:
+            # 多张牌型：奖励随张数增加（走得越多越好）
+            score -= 500.0 + len(play.cards) * 20.0
+        elif play.kind == "single":
+            # 单张：奖励随点数增加（出最大），但幅度远小于多张牌型
+            score -= 100.0 + play.rank * 10.0
 
     # ⑥-b **顶牌**（P0，用户 12-02）：
     #     资料要点「顶住上家、放活下家」——

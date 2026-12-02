@@ -111,12 +111,18 @@ def test_next_not_bidan_play_small():
     assert best.rank <= 8,         "下家不危险时应保留大牌，实际 %s" % C.describe(best)
 
 
-def test_next_bidan_prefers_biggest_among_all():
-    """下家报单时，即使有对子也优先出最大单张。"""
+def test_next_bidan_prefers_multi_over_single():
+    """下家报单时，**多张牌型优先**（用户 12-02）。
+
+    旧规则"单牌必出最大"会让机器人放弃一次走 5 张的三带二，
+    反而出单张 —— 结束时剩牌更多、扣分更多。
+    新规则：有多张牌型时优先出多张；只有只能出单张才出最大。
+    """
     h = _hand(3, 9, 9, 14)           # 对9 + 单A + 单3
     best = _best(h, my_count=4, next_count=1)
     assert best is not None
-    assert best.kind == "single" and best.rank == 14,         "应出最大单张 A，实际 %s" % C.describe(best)
+    assert len(best.cards) >= 2, \
+        "下家报单时应优先出多张牌型（对子），实际 %s" % C.describe(best)
 
 
 def test_next_bidan_duplicate_max():
@@ -225,12 +231,18 @@ def test_no_dingpai_when_safe():
 # ---------------- P5：零和计分（用户 12-02）----------------
 
 def test_system_rule_next_bidan_always_max():
-    """系统硬规则：下家剩1张→单牌必出最大，即使我赢不了也必须遵守。"""
-    h = _hand(3, 5, 9, 9, 11, 12, 13, 14)   # 我8张，基本赢不了
-    best = _best(h, my_count=8, opp_min_count=1, next_count=1)
+    """下家报单且**只能出单张**时，必须出最大（系统硬规则）。
+
+    用户 12-02：硬规则仍然有效，但多张牌型优先 ——
+    所以这里只给单张手牌，验证单张之间出最大。
+    """
+    h = _hand(3, 5, 9, 14)          # 全是单张
+    best = _best(h, my_count=4, opp_min_count=1, next_count=1)
     assert best is not None
-    assert best.kind == "single",         "下家报单时应出单牌（系统规则），实际 %s" % C.describe(best)
-    assert best.rank == 14,         "下家报单时单牌必须最大（A），实际 %s" % C.describe(best)
+    assert best.kind == "single", \
+        "只有单张时应出单张，实际 %s" % C.describe(best)
+    assert best.rank == 14, \
+        "单张之间必须出最大（A），实际 %s" % C.describe(best)
 
 
 def test_p5_stop_loss_without_next_bidan():
@@ -265,7 +277,7 @@ def main():
         test_must_follow_when_responding,
         test_next_bidan_play_max_single,
         test_next_not_bidan_play_small,
-        test_next_bidan_prefers_biggest_among_all,
+        test_next_bidan_prefers_multi_over_single,
         test_next_bidan_duplicate_max,
         test_recorder_max_rank_bonus,
         test_recorder_no_pair_safe,
