@@ -266,6 +266,39 @@ def test_shangjia_bidan_no_effect():
     assert best.rank < 13,         "上家剩1张不应触发顶牌，应出小牌，实际 %s" % C.describe(best)
 
 
+# ---------------- 决策明细（用户 12-02 弹窗显示）----------------
+
+def test_explain_move_fields():
+    """explain_move 返回完整明细字段。"""
+    h = _hand(14, 13, 13, 12, 12, 11, 10, 6, 6, 4)
+    last = C.identify([("S", 4)])
+    play = S.choose_move(h, last, {"my_count": 10})
+    assert play is not None
+    d = S.explain_move(play, h, {"my_count": 10})
+    for k in ("kind", "cards_n", "rest_n", "hands", "score"):
+        assert k in d, "明细缺少字段 %s，实际 %s" % (k, list(d))
+    assert d["rest_n"] == 9, "出 1 张后应剩 9 张，实际 %d" % d["rest_n"]
+
+
+def test_explain_best_has_why():
+    """explain_best 给出 best/second/why，why 非空。"""
+    h = _hand(14, 13, 13, 12, 12, 11, 10, 6, 6, 4)
+    last = C.identify([("S", 4)])
+    r = S.explain_best(h, last, {"my_count": 10, "opp_min_count": 9})
+    assert r.get("best"), "应有 best"
+    assert r.get("why"), "应有 why 说明"
+    assert "手" in r["why"] or "张" in r["why"] or "评分" in r["why"],         "why 应说明原因，实际 %s" % r["why"]
+
+
+def test_explain_q_decision():
+    """复现 15:49 场景：出 Q 因少 1 手胜出（用户确认这是对的）。"""
+    h = _hand(14, 13, 13, 12, 12, 11, 10, 6, 6, 4)
+    last = C.identify([("S", 4)])
+    r = S.explain_best(h, last, {"my_count": 10, "opp_min_count": 9})
+    assert r["best"]["kind"] == "单张(Q)",         "应选 Q，实际 %s" % r["best"]["kind"]
+    assert "少 1 手" in r["why"], "应说明少 1 手，实际 %s" % r["why"]
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
@@ -290,6 +323,9 @@ def main():
         test_no_dingpai_when_safe,
         test_system_rule_next_bidan_always_max,
         test_p5_stop_loss_without_next_bidan,
+        test_explain_move_fields,
+        test_explain_best_has_why,
+        test_explain_q_decision,
     ]
     failed = 0
     for t in tests:

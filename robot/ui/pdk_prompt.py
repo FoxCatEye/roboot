@@ -47,6 +47,7 @@ class PdkPlayDialog(QDialog):
     def __init__(self, robot_name: str, hand: List[tuple],
                  moves: List, best_index: int = 0,
                  reason: str = "", last_desc: str = "",
+                 explain: Optional[dict] = None,
                  parent=None):
         """
         Args:
@@ -65,6 +66,8 @@ class PdkPlayDialog(QDialog):
         self.best_index = max(0, min(best_index, len(self.moves) - 1))
         self.reason = reason
         self.last_desc = last_desc
+        # **决策明细**（用户 12-02）：{"best":{...},"second":{...},"why":"..."}
+        self.explain = explain or {}
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -99,6 +102,27 @@ class PdkPlayDialog(QDialog):
             _r.setWordWrap(True)
             _r.setStyleSheet("color:#444;")
             v.addWidget(_r)
+
+        # ③-b **决策依据明细**（用户 12-02：显示在弹窗内）
+        _ex = self.explain or {}
+        _b = _ex.get("best")
+        if _b:
+            _txt = ("推荐：%s    出后剩 %d 张（扣 %d 分）    "
+                    "还需 %d 手走完    评分 %.1f"
+                    % (_b.get("kind", ""), _b.get("rest_n", 0),
+                       max(0, _b.get("rest_n", 0) - 1)
+                       if _b.get("rest_n", 0) > 1
+                       else 0,
+                       _b.get("hands", 0), _b.get("score", 0.0)))
+            _why = _ex.get("why") or ""
+            if _why:
+                _txt += "\n依据：%s" % _why
+            _lb = QLabel(_txt)
+            _lb.setWordWrap(True)
+            _lb.setStyleSheet(
+                "background:#eef6ff;color:#123;padding:6px;"
+                "border-radius:4px;border:1px solid #cde;")
+            v.addWidget(_lb)
 
         # ④ 候选列表（★ = 推荐）
         v.addWidget(QLabel("可选牌型（★ = 机器人推荐，选中后点「出选中的牌」）："))
@@ -171,7 +195,8 @@ class PdkPlayDialog(QDialog):
 
 
 def ask_pdk_play(robot_name: str, hand, moves, best_index: int = 0,
-                 reason: str = "", last_desc: str = "", parent=None):
+                 reason: str = "", last_desc: str = "",
+                 explain=None, parent=None):
     """弹出跑得快出牌确认框。
 
     Returns:
@@ -180,7 +205,7 @@ def ask_pdk_play(robot_name: str, hand, moves, best_index: int = 0,
         "x"         → X 关闭
     """
     dlg = PdkPlayDialog(robot_name, hand, moves, best_index,
-                        reason, last_desc, parent)
+                        reason, last_desc, explain, parent)
     dlg.exec()
     if dlg.closed_by_x:
         return "x"

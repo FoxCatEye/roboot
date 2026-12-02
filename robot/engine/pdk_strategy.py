@@ -547,3 +547,91 @@ def rank_moves(hand, last: Optional[Play],
     scored = [(evaluate(m, hand, ctx), m) for m in moves]
     scored.sort(key=lambda x: x[0])
     return scored[:top]
+
+
+def explain_move(play: Play, hand, ctx: Optional[dict] = None) -> dict:
+    """一手的评估明细（用户 12-02：供人工确认弹窗显示决策依据）。
+
+    Returns:
+        {
+          "kind": "单张"/"对子"/...,
+          "cards_n": 本手张数,
+          "rest_n":  出完后剩余张数（= 结算扣分，剩1张为0）,
+          "hands":   出完后还需几手走完（越少越好）,
+          "score":   综合评分（越低越好）,
+        }
+    """
+    ctx = dict(ctx or {})
+    if "my_count" not in ctx:
+        ctx["my_count"] = len(parse_cards(hand))
+    cs = parse_cards(hand)
+    groups = _group_by_rank(cs)
+    counts = {r: len(v) for r, v in groups.items()}
+
+    rest = {r: list(items) for r, items in groups.items()}
+    for c in play.cards:
+        r = c["rank"]
+        if rest.get(r):
+            rest[r].pop()
+    rest = {r: v for r, v in rest.items() if v}
+    rest_n = len([c for v in rest.values() for c in v]) if rest else 0
+    if rest:
+        rg = _group_by_rank([c for v in rest.values() for c in v])
+        rc = {r: len(v) for r, v in rg.items()}
+        hands = estimate_hands(rg, rc)
+    else:
+        hands = 0
+
+    try:
+        from robot.engine import pdk_cards as _C
+        kind_desc = _C.describe(play)
+    except Exception:
+        kind_desc = str(getattr(play, "kind", ""))
+
+    return {
+        "kind": kind_desc,
+        "cards_n": len(play.cards),
+        "rest_n": rest_n,
+        "hands": hands,
+        "score": round(evaluate(play, hand, ctx), 1),
+    }
+
+
+def explain_best(hand, last: Optional[Play],
+                 ctx: Optional[dict] = None) -> dict:
+    """最优手的明细 + 与次优的对比说明（弹窗用）。
+
+    Returns:
+        {
+          "best":  explain_move 结果,
+          "second": explain_move 结果或 None,
+          "why":  一句话说明（为什么选它）
+        }
+    """
+    ctx = dict(ctx or {})
+    if "my_count" not in ctx:
+        ctx["my_count"] = len(parse_cards(hand))
+    scored = rank_moves(hand, last, ctx, top=2)
+    if not scored:
+        return {"best": None, "second": None, "why": "无合法出牌"}
+    best = explain_move(scored[0][1], hand, ctx)
+    second = explain_move(scored[1][1], hand, ctx) if len(scored) > 1 else None
+
+    why = []
+    if second is not None:
+        _dh = second["hands"] - best["hands"]
+        if _dh > 0:
+            why.append("比次优少 %d 手（%d→%d）"
+                       % (_dh, second["hands"], best["hands"]))
+        elif _dh < 0:
+            why.append("手数多 %d 但其余更优" % (-_dh))
+        _dr = second["rest_n"] - best["rest_n"]
+        if _dr > 0:
+            why.append("少剩 %d 张" % _dr)
+        elif _dr < 0:
+            why.append("多剩 %d 张但更快走完" % (-_dr))
+    if best["rest_n"] <= 1:
+        why.append("出后剩 %d 张（不扣分）" % best["rest_n"])
+    if not why:
+        why.append("综合评分最低")
+    return {"best": best, "second": second, "why": "；".join(why)}

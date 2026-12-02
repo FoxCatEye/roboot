@@ -408,6 +408,7 @@ class MainWindow(QMainWindow):
                     int(action_info.get("pdk_best_index") or 0),
                     action_info.get("reason", ""),
                     action_info.get("last_desc", ""),
+                    action_info.get("pdk_explain"),
                     self,
                 )
                 if _res == "x":

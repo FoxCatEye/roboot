@@ -289,10 +289,20 @@ class PdkHandler(ProjectHandler):
                 except Exception as _e:
                     logger.warning("[跑得快] 枚举候选失败：%s", _e)
                     _mv_list = []
+                # **决策依据明细**（用户 12-02：显示在弹窗内，不加日志）
+                _explain = None
+                try:
+                    from robot.engine import pdk_strategy as _strat2
+                    _explain = _strat2.explain_best(
+                        [(_s, _r) for _s, _r, _t, _c in cards],
+                        last, dict(ectx))
+                except Exception as _e:
+                    logger.warning("[跑得快] 决策明细计算失败：%s", _e)
                 _ai = {
                     "action": "discard",
                     "card_text": _ctext,
                     "pdk_moves": _mv_list,
+                    "pdk_explain": _explain,
                     "pdk_hand": [(_s, _r) for _s, _r, _t, _c in cards],
                     "pdk_best_index": _best_i,
                     "last_desc": (loop._pdk_play_desc(last)
