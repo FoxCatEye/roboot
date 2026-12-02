@@ -147,8 +147,40 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     rest_counts = {r: len(v) for r, v in rest_groups.items()}
     after = estimate_hands(rest_groups, rest_counts) if rest else 0
 
-    # ① 手数损失：出完后剩几手（剩 0 手＝直接走完，最优）
-    score = float(after) * 10.0
+    # ① **剩余张数 = 扣分数**（用户 12-02 明确规则）
+    #   跑得快结算：剩 N 张扣 N 分，但 **剩 1 张不扣分**（特殊规则）。
+    #   所以真正的损失函数是：
+    #       剩 0 张 → 0 分（还赢了）
+    #       剩 1 张 → 0 分（安全）
+    #       剩 N≥2  → N 分
+    #   关键跃变：2 张 → 1 张 直接少扣 2 分（断崖式收益）。
+    #
+    #   评估时"出完这手后还剩几张"= len(rest)，
+    #   用 _loss_after 量化，并给 **剩 2 张** 额外危险提示。
+    _rest_n = len(rest and [c for v in rest.values() for c in v] or [])
+    score = float(after) * 10.0          # 手数（组织效率，保留）
+    # 张数损失（真正的结算扣分）
+    # **权重按牌局阶段缩放**（用户 12-02）：
+    #   开局/中盘手牌多，"剩几张"还远，权重压低（让组织效率主导）；
+    #   残局/冲刺临近结算，权重要高（此时每张都直接影响扣分）。
+    _loss_w = 1.0
+    try:
+        _ph_now = ctx.get("phase") or ""
+    except Exception:
+        _ph_now = ""
+    if _ph_now in ("opening", "midgame", ""):
+        _loss_w = 0.25                    # 开局/中盘：轻微考虑
+    elif _ph_now == "endgame":
+        _loss_w = 1.0
+    elif _ph_now == "sprint":
+        _loss_w = 1.2
+    if _rest_n <= 1:
+        score -= 6.0 * _loss_w            # 安全（不扣分）→ 加分
+    else:
+        score += _rest_n * 2.0 * _loss_w  # 剩越多扣越多
+        if _rest_n == 2:
+            # **断崖**：2 张扣 2 分，但出掉 1 张就变 0 分
+            score += 6.0 * _loss_w
 
     # ② 本手张数越多越好（一次走掉更多牌）
     score -= len(play.cards) * 1.5
@@ -185,11 +217,42 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     except Exception:
         phase = "opening"
 
+    # ⑥-0 **P4-2：按"我自己是否安全"调整攻防**（用户 12-02 扣分规则）
+    #   跑得快结算：剩 N 张扣 N 分，但**剩 1 张不扣分**。
+    #   所以：
+    #     · 我剩 1 张 → 已安全（不扣分）→ 尽力阻止别人走完
+    #                   （即使顶牌耗光手牌也无所谓）
+    #     · 我剩 2 张 → 断崖危险（扣 2 分）→ 拼命自己走完 > 顶别人
+    #     · 我剩 ≥3 张 → 正常权衡
+    # 注意：这里看的是**出牌后**剩几张（_rest_n），不是当前张数。
+    #   "我当前 3 张、出对子后剩 1 张" 同样是跳出了扣分区。
+    _safe_me = (_rest_n <= 1)
+    _cliff_me = (_rest_n == 2)
+
     # ⑥-a **下家报单：单牌必出最大**（用户 12-02 明确要求）
     #   跑得快里下家 = right。下家只剩 1 张时，若我出小单张，
     #   他直接用那张走掉；所以**单牌必须出我手里最大的**。
     #   注意：这是"硬规则"，权重必须足够大，压过所有其他考量
     #   （包括"保留大牌"的 rank*1.8 和手数最优）。
+    # ⑥-0b **P4-3：我剩 2 张 → 优先"能一次出完 2 张"的牌型**
+    #   剩 2 张扣 2 分，出掉任何一张就变"剩 1 张 → 不扣分"，
+    #   能一次走完（对子/连对）则直接赢 → 收益最大。
+    if _cliff_me:
+        # 出完这手后剩 2 张（还没跳出扣分区）→ 鼓励出能多带牌的牌型
+        if play.kind in ("pair", "pair_seq", "three_two"):
+            score -= 6.0          # 能多带牌走更好
+
+    # ⑥-0b2 **出完这手就剩 ≤1 张（安全）→ 加分**
+    # 同样按阶段缩放：开局手牌多，"剩1张"是远期目标，不该压过组织效率。
+    if _rest_n <= 1:
+        score -= 10.0 * _loss_w
+
+    # ⑥-0c **P4-2b：我已安全（剩1张）→ 允许激进顶人**
+    if _safe_me:
+        # 反正不扣分，尽力阻止对手走完（对手没走完对他也是损失）
+        if play.kind == "single":
+            score -= play.rank * 1.5    # 出大牌顶人不再有心理负担
+
     _next_n = ctx.get("next_count")
     if _next_n is not None and int(_next_n) <= 1:
         if play.kind == "single":
@@ -232,12 +295,14 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     #     开局把散单先走掉、留住完整组合到中后段控制。
     #     这里给开局单张加分，用来抵消 _split_penalty 的拆组合惩罚。
     if phase == "opening" and play.kind == "single":
-        score -= 3.0
+        # 权重加强（用户 12-02：P4 的张数损失会推高"一次多出"，
+        # 需要更强的探路奖励才能压过顺子）
+        score -= 8.0
         # 探路优先出**小单张**（大牌留着压）
         if play.rank <= 10:
-            score -= 1.5
+            score -= 3.0
         else:
-            score += 2.0
+            score += 3.0
 
     # ⑥-d **7 / J 是顺子枢纽牌**（P2，用户 12-02）：
     #     7 连接下顺（5-6-7-8），J 连接上顺（10-J-Q-K）。

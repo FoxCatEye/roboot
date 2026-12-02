@@ -187,6 +187,41 @@ def test_endgame_keeps_combo():
                          "plane", "three_one", "three_two"),         "残局应优先出完整组合，实际 %s" % C.describe(best)
 
 
+# ---------------- P4：剩余张数=扣分数（用户 12-02）----------------
+
+def test_cliff_2cards_prefers_pair():
+    """我剩2张（扣2分）→ 优先能一次出完的牌型（对子）。"""
+    h = _hand(3, 9, 9)                # 对9 + 散3
+    best = _best(h, my_count=3, opp_min_count=5)
+    assert best is not None
+    assert best.kind == "pair",         "剩2张时应优先出对子（一次走完），实际 %s" % C.describe(best)
+
+
+def test_safe_1card_can_be_aggressive():
+    """我剩1张（安全，不扣分）→ 可以出大牌顶人。"""
+    # 只剩 K 一张 → 必出
+    h = _hand(13)
+    best = _best(h, my_count=1, opp_min_count=5)
+    assert best is not None
+    assert best.rank == 13
+
+
+def test_cliff_vs_next_bidan():
+    """我剩2张 + 下家报单 → 必须顶死（出最大）。"""
+    h = _hand(3, 13)                  # 3 和 K
+    best = _best(h, my_count=2, opp_min_count=1, next_count=1)
+    assert best is not None
+    assert best.rank == 13,         "下家报单时必须出最大顶死，实际 %s" % C.describe(best)
+
+
+def test_no_dingpai_when_safe():
+    """我剩2张 + 对手不危险 → 正常出小牌保留大牌。"""
+    h = _hand(3, 13)
+    best = _best(h, my_count=2, opp_min_count=5)
+    assert best is not None
+    assert best.rank == 3,         "对手不危险时应保留大牌，实际 %s" % C.describe(best)
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
@@ -204,6 +239,10 @@ def main():
         test_recorder_zero_means_unbeatable,
         test_recorder_biggest_opp,
         test_endgame_keeps_combo,
+        test_cliff_2cards_prefers_pair,
+        test_safe_1card_can_be_aggressive,
+        test_cliff_vs_next_bidan,
+        test_no_dingpai_when_safe,
     ]
     failed = 0
     for t in tests:
