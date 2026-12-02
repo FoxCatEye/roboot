@@ -633,5 +633,14 @@ def explain_best(hand, last: Optional[Play],
     if best["rest_n"] <= 1:
         why.append("出后剩 %d 张（不扣分）" % best["rest_n"])
     if not why:
-        why.append("综合评分最低")
+        # 手数/剩牌都相同 → 说明评分差来自其他因子
+        # （出牌点数、记牌器、拆组合等），给出评分差更直观
+        if second is not None:
+            _ds = second["score"] - best["score"]
+            if _ds > 0.05:
+                why.append("综合评分最优（比次选低 %.1f 分）" % _ds)
+            else:
+                why.append("综合评分最优")
+        else:
+            why.append("唯一合法出牌")
     return {"best": best, "second": second, "why": "；".join(why)}

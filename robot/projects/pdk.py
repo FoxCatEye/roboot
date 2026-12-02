@@ -290,12 +290,31 @@ class PdkHandler(ProjectHandler):
                     logger.warning("[跑得快] 枚举候选失败：%s", _e)
                     _mv_list = []
                 # **决策依据明细**（用户 12-02：显示在弹窗内，不加日志）
+                # **注意**：step 作用域里没有 ectx（它只在 choose_play 内），
+                # 必须在这里自行重建，否则 NameError → 明细永远为空
+                # （实测 16:03 "name 'ectx' is not defined"）。
                 _explain = None
                 try:
                     from robot.engine import pdk_strategy as _strat2
+                    _ectx2 = {"my_count": len(cards)}
+                    try:
+                        _cnt2 = poco.pdk_opponent_counts(root) or {}
+                        _opp2 = [v for k, v in _cnt2.items() if k != "down"]
+                        if _opp2:
+                            _ectx2["opp_min_count"] = min(_opp2)
+                        if "right" in _cnt2:
+                            _ectx2["next_count"] = int(_cnt2["right"])
+                    except Exception:
+                        pass
+                    try:
+                        _rec2 = poco.pdk_recorder(root) or {}
+                        if _rec2:
+                            _ectx2["recorder"] = _rec2
+                    except Exception:
+                        pass
                     _explain = _strat2.explain_best(
                         [(_s, _r) for _s, _r, _t, _c in cards],
-                        last, dict(ectx))
+                        last, _ectx2)
                 except Exception as _e:
                     logger.warning("[跑得快] 决策明细计算失败：%s", _e)
                 _ai = {

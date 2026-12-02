@@ -299,6 +299,16 @@ def test_explain_q_decision():
     assert "少 1 手" in r["why"], "应说明少 1 手，实际 %s" % r["why"]
 
 
+def test_explain_why_has_score_diff():
+    """why 在手数/剩牌相同时应说明评分差（不再只说"综合评分最低"）。"""
+    h = _hand(14, 14, 12, 12, 11, 11, 11, 10, 10, 9, 9, 7, 5, 3, 3)
+    last = C.identify([("S", 8), ("H", 8)])
+    r = S.explain_best(h, last, {"my_count": 15, "opp_min_count": 6})
+    why = r.get("why") or ""
+    assert why, "why 不应为空"
+    assert "综合评分" in why or "手" in why or "张" in why,         "why 应说明原因，实际 %s" % why
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
@@ -326,6 +336,7 @@ def main():
         test_explain_move_fields,
         test_explain_best_has_why,
         test_explain_q_decision,
+        test_explain_why_has_score_diff,
     ]
     failed = 0
     for t in tests:

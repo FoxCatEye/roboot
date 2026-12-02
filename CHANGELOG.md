@@ -1,3 +1,64 @@
+## [1.4.165] - 2026-12-02
+
+### 修复：跑得快确认弹窗没有明细（`ectx` 未定义）
+
+**用户报告**：v1.4.164 加了明细，但弹窗里看不到。
+
+#### 根因
+
+日志：
+```
+[WARNING] robot.projects.pdk: [跑得快] 决策明细计算失败：
+          name 'ectx' is not defined
+```
+
+`ectx` 只在 `choose_play()` 方法内定义（第 55 行），
+而明细计算写在 `step()` 里 → 必然 NameError → `_explain` 恒为 None。
+
+**这是我的疏漏**：v1.4.164 写完后只验证了
+`explain_best()` 单独调用，没有验证 `step()` 里的实际调用链。
+
+#### 修正
+
+`step()` 内自行重建评估上下文：
+```python
+_ectx2 = {"my_count": len(cards)}
+_cnt2 = poco.pdk_opponent_counts(root)
+_opp2 = [v for k, v in _cnt2.items() if k != "down"]
+if _opp2:    _ectx2["opp_min_count"] = min(_opp2)
+if "right" in _cnt2: _ectx2["next_count"] = int(_cnt2["right"])
+_rec2 = poco.pdk_recorder(root)
+if _rec2:    _ectx2["recorder"] = _rec2
+_explain = _strat2.explain_best(..., last, _ectx2)
+```
+
+#### 附带改进：why 说明更具体
+
+原来手数/剩牌相同时只说「综合评分最低」，现在给出评分差：
+```
+综合评分最优（比次选低 3.6 分）
+```
+
+#### 完整链路验证（这次先验证再交付）
+
+```
+明细生成: True
+  best: 顺子(9张/8张) 剩 7 张 手数 5
+  why : 少剩 6 张
+弹窗显示:
+  推荐：顺子(9张/8张)  出后剩 7 张（扣 6 分）  还需 5 手走完  评分 48.3
+  依据：少剩 6 张
+```
+
+#### 测试
+
+`test_pdk_strategy.py` 新增 1 项（共 26 项，全 PASS）。
+
+#### 测试总计 19 个文件 / 139 项断言，全 PASS
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.164] - 2026-12-02
 
 ### 跑得快确认弹窗显示决策依据（用户 12-02）
