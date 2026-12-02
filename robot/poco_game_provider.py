@@ -2750,6 +2750,16 @@ class PocoGameProvider:
         rank = self._PDK_RANK.get(body.upper())
         if rank is None and body.upper() == "10":
             rank = 10
+        # **桌面牌 num 用「数字」表示点数**（bug 修复 12-02）：
+        #   实测 texture：hei4 → 4 / hei12 → Q / hong12 → Q / hei13 → K
+        # 而 _PDK_RANK 的键是 "3".."9"/T/J/Q/K/A/2 —— 11/12/13/14 对不上
+        # → 三带二的 QQQ 全被解析成 None → 只读到 44 → 牌型误判成"对子(4)"
+        # → 机器人按对子接牌 → 出牌无效（实测 11:41 机器人3 卡住）。
+        # 这里补上 11..15 的数字映射。
+        if rank is None and body.isdigit():
+            _num_map = {"11": 11, "12": 12, "13": 13, "14": 14, "15": 15,
+                        "1": 14}      # 1 也可能是 A 的写法
+            rank = _num_map.get(body)
         if rank is None:
             return None
         # 花色：优先 color2，缺失时退回颜色前缀（hei→黑，hong→红）
@@ -2785,6 +2795,15 @@ class PocoGameProvider:
                 for bar in (n.get("children") or []):
                     if not isinstance(bar, dict):
                         continue
+                    # **每张牌一个 DeskBar**（实测结构，bug 修复 12-02）：
+                    #   single
+                    #     ├─ DeskBar         → icon3 → num/color2（第 1 张）
+                    #     ├─ DeskBar(Clone)  → icon3 → num/color2（第 2 张）
+                    #     └─ …              （三带二共 5 张）
+                    # 原实现把 num_tex/color_tex 提到 bar 循环外，
+                    # 只保留第一个非空值 → 三带二只读到 2 张（4♠4♣），
+                    # QQQ 丢失 → 牌型被识别成"对子(4)" → 接错牌。
+                    # 现在**每个 bar 独立解析**，各自产出一张牌。
                     num_tex = ""
                     color_tex = ""
                     for sub in self._iter_nodes(bar):
