@@ -61,6 +61,13 @@ class PdkHandler(ProjectHandler):
                     opp = [v for k, v in cnt.items() if k != "down"]
                     if opp:
                         ectx["opp_min_count"] = min(opp)
+                    # **下家剩牌数**（用户 12-02）：跑得快里下家 = right
+                    # 下家只剩 1 张时，单牌必须出最大（否则他直接走掉）
+                    try:
+                        if "right" in cnt:
+                            ectx["next_count"] = int(cnt["right"])
+                    except Exception:
+                        pass
                     # 记牌器 = 另外两家的手牌分布（各自视角）
                     rec = poco.pdk_recorder(root) or {}
                     if rec:

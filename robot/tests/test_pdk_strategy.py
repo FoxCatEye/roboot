@@ -94,6 +94,39 @@ def test_must_follow_when_responding():
             "接牌必须大于 8，实际 %s" % C.describe(best)
 
 
+def test_next_bidan_play_max_single():
+    """下家报单（剩1张）→ 单牌必出最大（用户 12-02 明确要求）。"""
+    h = _hand(3, 8, 13, 15)          # 3/8/K/2
+    best = _best(h, my_count=4, next_count=1, opp_min_count=1)
+    assert best is not None
+    assert best.kind == "single", "应出单张，实际 %s" % C.describe(best)
+    assert best.rank == 15,         "下家报单时必须出最大单张（2），实际 %s" % C.describe(best)
+
+
+def test_next_not_bidan_play_small():
+    """下家不报单（剩5张）→ 仍出小牌保留大牌。"""
+    h = _hand(3, 8, 13, 15)
+    best = _best(h, my_count=4, next_count=5, opp_min_count=5)
+    assert best is not None
+    assert best.rank <= 8,         "下家不危险时应保留大牌，实际 %s" % C.describe(best)
+
+
+def test_next_bidan_prefers_biggest_among_all():
+    """下家报单时，即使有对子也优先出最大单张。"""
+    h = _hand(3, 9, 9, 14)           # 对9 + 单A + 单3
+    best = _best(h, my_count=4, next_count=1)
+    assert best is not None
+    assert best.kind == "single" and best.rank == 14,         "应出最大单张 A，实际 %s" % C.describe(best)
+
+
+def test_next_bidan_duplicate_max():
+    """有两个最大同点牌时，出其中一张（不能不出）。"""
+    h = _hand(3, 8, 15, 15)          # 两个2
+    best = _best(h, my_count=4, next_count=1)
+    assert best is not None
+    assert best.rank == 15, "应出 2，实际 %s" % C.describe(best)
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
@@ -102,6 +135,10 @@ def main():
         test_hinge_7_not_broken,
         test_finish_first,
         test_must_follow_when_responding,
+        test_next_bidan_play_max_single,
+        test_next_not_bidan_play_small,
+        test_next_bidan_prefers_biggest_among_all,
+        test_next_bidan_duplicate_max,
     ]
     failed = 0
     for t in tests:

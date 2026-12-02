@@ -185,6 +185,20 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     except Exception:
         phase = "opening"
 
+    # ⑥-a **下家报单：单牌必出最大**（用户 12-02 明确要求）
+    #   跑得快里下家 = right。下家只剩 1 张时，若我出小单张，
+    #   他直接用那张走掉；所以**单牌必须出我手里最大的**。
+    #   注意：这是"硬规则"，权重必须足够大，压过所有其他考量
+    #   （包括"保留大牌"的 rank*1.8 和手数最优）。
+    _next_n = ctx.get("next_count")
+    if _next_n is not None and int(_next_n) <= 1:
+        if play.kind == "single":
+            # 硬性奖励：出最大的那张
+            score -= play.rank * 8.0
+        elif play.kind in ("pair", "triple"):
+            # 下家报单时，出对子/三张他接不了 → 安全，适度加分（不能白送）
+            score -= 4.0
+
     # ⑥-b **顶牌**（P0，用户 12-02）：
     #     资料要点「顶住上家、放活下家」——
     #     对手快走完时，用**中等偏大的单张**顶住，别出小牌放他走。

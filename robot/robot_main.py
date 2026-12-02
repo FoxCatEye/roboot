@@ -7361,6 +7361,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     opp = [v for k, v in cnt.items() if k != "down"]
                     if opp:
                         ctx["opp_min_count"] = min(opp)
+                    # 下家剩牌数（用户 12-02）：下家 = right
+                    try:
+                        if "right" in cnt:
+                            ctx["next_count"] = int(cnt["right"])
+                    except Exception:
+                        pass
                     # 记牌器 = 另外两家的手牌分布（各自视角）
                     rec = poco.pdk_recorder(root) or {}
                     if rec:
