@@ -1,3 +1,134 @@
+## [1.4.161] - 2026-12-02
+
+### 项目完全隔离：各项目流程代码不再共用（用户 12-02 方案A）
+
+#### 用户要求
+
+> 各项目代码、函数之类的不要共用，单独避免影响
+
+#### 拆分前（有共用）
+
+| 共用文件 | 被谁共用 | 提供 |
+|---|---|---|
+| `mahjong_flow.py`（308行） | **4 个麻将项目** | step_exchange / step_dingque / step_baoting |
+| `baoting_flow.py`（94行） | 荣昌麻将 + 荣昌幺鸡变 | try_baoting |
+| `blood_battle_flow.py`（39行） | 荣昌×2 + 血战 | should_continue_blood_battle |
+
+#### 拆分后（完全独立）
+
+```
+mj_qijiang.py            437 行  ← 内联 3 个方法
+mj_rongchang.py          423 行  ← 内联 5 个方法 + 3 个常量
+mj_rongchang_yaojibian.py 423 行 ← 内联 5 个方法 + 3 个常量
+mj_xuezhan.py            424 行  ← 内联 4 个方法 + 1 个常量
+pdk.py / yaodiren.py             本来就是独立的
+
+删除：mahjong_flow.py / baoting_flow.py / blood_battle_flow.py
+保留：base.py（ProjectHandler 基类 + 注册表，用户确认共用）
+```
+
+各项目继承现在都只有 `ProjectHandler`：
+```
+class QijiangMahjongHandler(ProjectHandler)
+class RongchangMahjongHandler(ProjectHandler)
+class RongchangYaojibianHandler(ProjectHandler)
+class XuezhanMahjongHandler(ProjectHandler)
+```
+
+#### 内联时一并迁移的常量
+
+```
+BAOTING_THRESHOLD = 0.80         （荣昌系 2 个项目）
+BAOTING_CONFLICT_RADIUS = 40     （荣昌系 2 个项目）
+BLOOD_MIN_ALIVE = 2              （荣昌系 2 个 + 血战）
+```
+
+#### 拆分过程中修正的两个脚本 bug
+
+```
+① 全局 str.replace 删 Mixin 名 → 误伤 import 行，
+   变成 `from robot.projects.mahjong_flow import `（语法错误）
+   → 改为只删整行 import、只精确替换 class 定义行
+② SRC[mname] 取到的是方法名列表而非源码
+   → 改为 SRC[mname][mname]
+```
+
+#### 新增隔离护栏测试
+
+`robot/tests/test_project_isolation.py`（6 项断言，全 PASS）：
+
+```
+① 三个共用模块已删除（文件不存在、不可导入）
+② 各 handler 不继承任何 Mixin
+③ 流程方法**定义在自己文件里**
+④ 不同项目的同名方法**不是同一个函数对象**
+⑤ base.py 保留（基类 + 注册表允许共用）
+⑥ 猴子补丁验证：改綦江的方法不影响荣昌
+```
+
+第 ⑥ 项是关键护栏 —— 以后若有人再把流程抽成共用 Mixin，测试会立刻失败。
+
+#### 测试总计 19 个文件 / 134 项断言，全 PASS
+
+注：本次**需重启应用**。
+
+---
+## [1.4.158] - 2026-12-02
+
+### P5 零和计分策略 + 跑得快人工确认弹窗（用户 12-02）
+
+#### ① 计分规则澄清（用户确认）
+
+```
+只有赢家和输家；赢家得分 = 所有输家扣分总和
+剩1张不扣分（特例）；剩 N≥2 张扣 N 分
+=> 我的收益 = 【赢时】Σ(对手剩牌) − 【输时】我的剩牌
+```
+
+#### ② P5 实现
+
+```
+P5-1 赢面评估：我剩≤3张且能1手走完 → 全力抢权（不再为顶人浪费大牌）
+P5-2 止损：对手≤2张 + 我≥6张 + 手数≥3 → 赢不了，优先清牌少扣分
+     · endgame 的"出大牌压死"权重按 _hopeless 归零
+     · 多张牌型额外加分
+```
+
+**系统硬规则优先**（用户明确：「下家剩1张→单牌必出最大」是系统规则，
+必须遵守）：`next_count<=1` 时**不启动止损**，硬规则压制一切。
+
+实测：
+```
+下家剩1张（硬规则）→ 出单张(A) ✓（即使我8张赢不了）
+上家报单、下家未报单 → 走止损逻辑
+```
+
+#### ③ 修复：人工确认模式下跑得快不弹确认窗（用户报告）
+
+**根因**：步骤 5b 搬运 `_pdk_step` 时，完全没有搬入 `confirm_mode`
+判断——跑得快从不调确认通道。
+
+**修复**：
+```
+· pdk.py：出牌前若 confirm_mode → 复用 ydr_action_signal，
+  传 card_text（如 "Q♠ Q♥ Q♣ 4♠ 4♣"）弹窗
+  · 用户取消 / X 关闭 → 本轮不出牌
+  · 确认异常 → 不阻塞出牌
+· main_window._ydr_act_show_dialog：
+  出牌确认弹窗优先显示 card_text（原只支持幺地人牌名）
+```
+
+#### 测试
+
+```
+test_pdk_strategy.py 新增 2 项（共 21 项）：
+  系统硬规则（下家报单始终出最大）、止损逻辑不冲突
+全量测试 17 个文件 / 128 项断言，全 PASS
+```
+
+注：本次**需重启应用**。
+
+---
 ## [1.4.157] - 2026-12-02
 
 ### 跑得快 P4：按「剩余张数=扣分数」规则重构评估（用户 12-02）

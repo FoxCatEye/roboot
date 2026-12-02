@@ -8,7 +8,7 @@
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "exec"
   },
   {
@@ -20,7 +20,7 @@
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "exec"
   },
   {
@@ -32,7 +32,7 @@
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "exec"
   },
   {
@@ -42,7 +42,7 @@
     "emulator_indexes": [],
     "dry_run": false,
     "is_checker_only": true,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "standby"
   }
 ]

@@ -256,6 +256,100 @@ class PdkHandler(ProjectHandler):
             except Exception:
                 pass
 
+            # ③-b **人工确认**（用户 12-02：跑得快也要弹确认窗）
+            #   复用幺地人的确认通道（ydr_action_signal /
+            #   _ydr_wait_action_confirm），传 card_text 让弹窗显示
+            #   跑得快的牌名（Q♠ 而非麻将 kind）。
+            try:
+                _cf = bool(getattr(loop, "confirm_mode", False))
+            except Exception:
+                _cf = False
+            loop._emit_log_throttled(
+                "INFO", "跑得快：确认模式=%s" % _cf,
+                key="pdk_cf_dbg", interval=10.0)
+            if _cf:
+                _ctext = " ".join(loop._pdk_card_name(s, r)
+                                  for s, r in picks)
+                # **列出所有合法牌型供人工改选**（用户 12-02）
+                _mv_list = []
+                _best_i = 0
+                try:
+                    from robot.engine import pdk_moves as _mvmod
+                    from robot.engine import pdk_cards as _pdkc
+                    _plain = [(_s, _r) for _s, _r, _t, _c in cards]
+                    _mv_list = _mvmod.enumerate_moves(_plain, last)
+                    # 找到与 picks 相同的那个作为推荐下标
+                    _pick_set = sorted(picks)
+                    for _i, _m in enumerate(_mv_list):
+                        _ms = sorted([(c["suit"], c["rank"])
+                                      for c in _m.cards])
+                        if _ms == _pick_set:
+                            _best_i = _i
+                            break
+                except Exception as _e:
+                    logger.warning("[跑得快] 枚举候选失败：%s", _e)
+                    _mv_list = []
+                _ai = {
+                    "action": "discard",
+                    "card_text": _ctext,
+                    "pdk_moves": _mv_list,
+                    "pdk_hand": [(_s, _r) for _s, _r, _t, _c in cards],
+                    "pdk_best_index": _best_i,
+                    "last_desc": (loop._pdk_play_desc(last)
+                                  if last is not None else ""),
+                    # **注意**：step 作用域里没有 play 对象（只有 picks），
+                    # 之前写 loop._pdk_play_desc(play) 会 NameError
+                    # （实测 14:47 报 "name 'play' is not defined"）。
+                    "reason": ("首出" if last is None
+                               else "压过 " + loop._pdk_play_desc(last)),
+                    "hand": [(_s, _r) for _s, _r, _t, _c in cards],
+                    "phase": "pdk",
+                }
+                _ok = False
+                try:
+                    _ok = bool(loop._ydr_wait_action_confirm(_ai))
+                except Exception as _e:
+                    logger.warning("[跑得快] 确认通道异常：%s", _e)
+                    _ok = True      # 确认通道异常时不阻塞出牌
+                if not _ok:
+                    loop._emit_log(
+                        "INFO", "跑得快【出牌确认】已取消 → 本轮不出")
+                    if getattr(loop, "ydr_x_closed", False):
+                        loop._emit_log(
+                            "INFO", "跑得快【出牌】X 关闭 → 本轮不点按钮")
+                    return None
+                # **用户手动改选**（用户 12-02）：覆盖 picks
+                _chosen = getattr(loop, "_ydr_confirm_choice", None)
+                if _chosen:
+                    try:
+                        _plain = [(_s, _r) for _s, _r, _t, _c in cards]
+                        from robot.engine import pdk_moves as _mvmod
+                        _ok_move = False
+                        for _m in _mvmod.enumerate_moves(_plain, last):
+                            _ms = sorted([(c["suit"], c["rank"])
+                                          for c in _m.cards])
+                            if _ms == sorted(_chosen):
+                                _ok_move = True
+                                break
+                        if _ok_move:
+                            picks = [(su, ra) for su, ra in _chosen]
+                            loop._emit_log(
+                                "INFO",
+                                "跑得快【出牌确认】用户改选 %s → 按此出牌"
+                                % " ".join(loop._pdk_card_name(su, ra)
+                                           for su, ra in picks))
+                        else:
+                            loop._emit_log(
+                                "WARN",
+                                "跑得快【出牌确认】用户所选不是合法牌型，"
+                                "已回退推荐 %s"
+                                % " ".join(loop._pdk_card_name(su, ra)
+                                           for su, ra in picks))
+                    except Exception as _e:
+                        logger.warning("[跑得快] 应用用户选择失败：%s", _e)
+                loop._emit_log(
+                    "INFO", "跑得快【出牌确认】用户已确认 → 执行")
+
             loop._emit_log(
                 "INFO", "跑得快：准备出 %s"
                 % " ".join(loop._pdk_card_name(s, r) for s, r in picks))
@@ -283,5 +377,10 @@ class PdkHandler(ProjectHandler):
                 loop._bump_fail("pdk_play")
             return None
         except Exception as e:
-            logger.debug("[跑得快] 出牌流程异常：%s", e)
+            # 改为 WARNING + 堆栈（用户 12-02 排查"不弹确认窗"）：
+            # 原为 logger.debug，INFO 级别下完全看不到 —— 出牌流程
+            # 里的异常被静默吞掉，表现为"每秒重复决策但从不真正出牌"。
+            import traceback as _tb
+            logger.warning("[跑得快] 出牌流程异常：%s\n%s",
+                           e, _tb.format_exc())
             return None

@@ -222,6 +222,25 @@ def test_no_dingpai_when_safe():
     assert best.rank == 3,         "对手不危险时应保留大牌，实际 %s" % C.describe(best)
 
 
+# ---------------- P5：零和计分（用户 12-02）----------------
+
+def test_system_rule_next_bidan_always_max():
+    """系统硬规则：下家剩1张→单牌必出最大，即使我赢不了也必须遵守。"""
+    h = _hand(3, 5, 9, 9, 11, 12, 13, 14)   # 我8张，基本赢不了
+    best = _best(h, my_count=8, opp_min_count=1, next_count=1)
+    assert best is not None
+    assert best.kind == "single",         "下家报单时应出单牌（系统规则），实际 %s" % C.describe(best)
+    assert best.rank == 14,         "下家报单时单牌必须最大（A），实际 %s" % C.describe(best)
+
+
+def test_p5_stop_loss_without_next_bidan():
+    """赢不了但下家没报单 → 优先清牌少扣分。"""
+    h = _hand(3, 5, 9, 9, 11, 12, 13, 14)
+    # 对手报单是 left（上家），下家 right 还有很多 → 不触发硬规则
+    best = _best(h, my_count=8, opp_min_count=1, next_count=8)
+    assert best is not None, "应有建议"
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
@@ -243,6 +262,8 @@ def main():
         test_safe_1card_can_be_aggressive,
         test_cliff_vs_next_bidan,
         test_no_dingpai_when_safe,
+        test_system_rule_next_bidan_always_max,
+        test_p5_stop_loss_without_next_bidan,
     ]
     failed = 0
     for t in tests:

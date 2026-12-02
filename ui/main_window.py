@@ -388,6 +388,59 @@ class MainWindow(QMainWindow):
         """显示单个操作确认弹窗，返回是否确认执行。"""
         loop = getattr(robot, "_loop", None)
         ok = False
+        # **跑得快：列出所有合法牌型供人工改选**（用户 12-02）
+        #   与幺地人/麻将不同，跑得快需要"选牌型"而非"确认单张"，
+        #   所以单独走 PdkPlayDialog，并把选中的牌回传给工作线程。
+        _pdk_moves = action_info.get("pdk_moves")
+        if _pdk_moves:
+            _choice = None
+            try:
+                try:
+                    self.activateWindow()
+                    self.raise_()
+                except Exception:
+                    pass
+                from robot.ui.pdk_prompt import ask_pdk_play
+                _res = ask_pdk_play(
+                    getattr(robot, "name", ""),
+                    action_info.get("pdk_hand") or [],
+                    _pdk_moves,
+                    int(action_info.get("pdk_best_index") or 0),
+                    action_info.get("reason", ""),
+                    action_info.get("last_desc", ""),
+                    self,
+                )
+                if _res == "x":
+                    # X 关闭 → 本轮不出牌 + 触发停止（与麻将一致）
+                    ok = False
+                    _choice = None
+                    try:
+                        _panel = getattr(self, "_robot_panel", None)
+                        if _panel is not None:
+                            _panel._on_stop_all()
+                        else:
+                            self._robot_manager.stop_all()
+                    except Exception:
+                        pass
+                elif _res is None:
+                    # 用户点「确认推荐」→ 按推荐出牌
+                    ok = True
+                    _choice = None
+                else:
+                    # 用户手动选了牌型
+                    ok = True
+                    _choice = list(_res)
+            except Exception as e:
+                logger.warning("[跑得快] 牌型选择弹窗异常：%s", e)
+                ok = True
+                _choice = None
+            finally:
+                if loop is not None:
+                    try:
+                        loop.apply_ydr_confirm(bool(ok), _choice)
+                    except Exception as e:
+                        logger.warning("[跑得快] 选择回传失败：%s", e)
+            return bool(ok)
         try:
             try:
                 self.activateWindow()
@@ -404,9 +457,16 @@ class MainWindow(QMainWindow):
             hand = action_info.get("hand") or []
             if action == "discard":
                 title = "出牌确认 - %s" % getattr(robot, "name", "")
-                txt = "建议打出：%s\n理由：%s\n\n手牌 %d 张" % (
-                    _YC.card_name(int(card)) if str(card).isdigit()
-                    else card, reason, len(hand))
+                # card_text 优先（用户 12-02：跑得快等非幺地人项目
+                # 传入已格式化牌名，如 "Q♠ Q♥ Q♣ 4♠ 4♣"）
+                _ct = action_info.get("card_text")
+                if _ct:
+                    _disp = str(_ct)
+                elif str(card).isdigit():
+                    _disp = _YC.card_name(int(card))
+                else:
+                    _disp = str(card)
+                txt = ("建议打出：%s\n理由：%s\n\n手牌 %d 张") % (_disp, reason, len(hand))
             else:
                 title = "操作确认 - %s" % getattr(robot, "name", "")
                 _e = ("\n被操作牌：%s" % _YC.card_name(int(eaten))
@@ -456,7 +516,7 @@ class MainWindow(QMainWindow):
         finally:
             if loop is not None:
                 try:
-                    loop.apply_ydr_confirm(bool(ok))
+                    loop.apply_ydr_confirm(bool(ok), None)
                 except Exception as e:
                     logger.warning("[幺地人] 操作确认回传失败：%s", e)
 

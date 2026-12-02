@@ -416,6 +416,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 幺地人统计确认的等待事件与结果（用户 11-18）
         self._ydr_confirm_event = threading.Event()
         self._ydr_confirm_ok = False
+        # **人工改选的牌**（用户 12-02 跑得快）：
+        # None = 按推荐；list = [(suit, rank), ...] 用户手动选的牌
+        self._ydr_confirm_choice = None
         self._confirm_kind = None
         self._awaiting_confirm = False
 
@@ -1848,7 +1851,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """换三张流程（麻将通用）。
 
         **已迁移**（步骤 4e/6）：完整实现在
-        `robot/projects/mahjong_flow.py::MahjongFlowMixin.step_exchange`。
+        各项目文件内的 `step_exchange`（用户 12-02 方案A：已内联）。
         """
         try:
             from robot.projects import (
@@ -2136,7 +2139,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """定缺流程（麻将通用）。
 
         **已迁移**（步骤 4e/6）：完整实现在
-        `robot/projects/mahjong_flow.py::MahjongFlowMixin.step_dingque`。
+        各项目文件内的 `step_dingque`（用户 12-02 方案A：已内联）。
         """
         try:
             from robot.projects import (
@@ -5365,7 +5368,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if getattr(self, "_baoting", False):
             return True                 # 已报听，无需重复
         # **项目隔离（步骤 4c，用户 01-01）**：优先走 handler.try_baoting
-        # （荣昌系两个项目共用 baoting_flow 实现）
+        # （荣昌系两个项目各自实现，用户 12-02 方案A 已内联）
         try:
             from robot.projects import (
                 get_handler as _gh, handler_implements as _hi,
@@ -5422,7 +5425,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """报听状态下的回合处理（荣昌麻将系列）。
 
         **已迁移**（步骤 4e/6）：完整实现在
-        `robot/projects/mahjong_flow.py::MahjongFlowMixin.step_baoting`。
+        各项目文件内的 `step_baoting`（用户 12-02 方案A：已内联）。
         未注册 handler → None（由调用方现有分支处理）。
         """
         try:
@@ -8318,9 +8321,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 每秒检查一次停止请求，避免停止时卡死
         return False
 
-    def apply_ydr_confirm(self, ok: bool = True) -> None:
-        """主线程弹窗结束后调用，唤醒工作线程。"""
+    def apply_ydr_confirm(self, ok: bool = True, choice=None) -> None:
+        """主线程弹窗结束后调用，唤醒工作线程。
+
+        Args:
+            ok:     是否确认执行
+            choice: **用户手动选的牌** [(suit, rank), ...]
+                    （None = 按机器人推荐；用户 12-02 跑得快自定义出牌）
+        """
         self._ydr_confirm_ok = bool(ok)
+        self._ydr_confirm_choice = choice
         self._ydr_confirm_event.set()
 
     def invalidate_ydr_actions(self) -> None:
@@ -8374,10 +8384,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                           "card": tex, "reason": str,
                           "hand": [...], "phase": str}
         Returns: True=确认执行 / False=取消（改点过/不出）
+                 用户手动选牌时，结果同时写入 self._ydr_confirm_choice
         """
         if not _HAS_QT:
             return True
         self._ydr_confirm_ok = False
+        self._ydr_confirm_choice = None
         self._ydr_confirm_event.clear()
         try:
             self.ydr_action_signal.emit(dict(action_info))

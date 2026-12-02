@@ -217,6 +217,45 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     except Exception:
         phase = "opening"
 
+    # ⑥-00 **P5 零和计分策略**（用户 12-02 确认）
+    #   计分规则：赢家得分 = 所有输家扣分总和
+    #   我的收益 = 【赢时】Σ(对手剩牌) − 【输时】我的剩牌
+    #
+    #   → 双重目标：自己少剩牌 + 让对手多剩牌
+    #
+    #   P5-1 **赢面评估**：我剩牌少且牌型完整（能 2 手内走完）
+    #        → 全力抢出牌权，不浪费大牌去顶人（先保证自己赢）
+    #   P5-2 **止损**：对手马上走完（≤2 张）而我剩很多（≥6 张）
+    #        且明显来不及 → 降低顶牌权重，优先清自己的牌
+    #        （输定了就少扣分，比徒劳顶人划算）
+    _my_safe = (my_count <= 3)              # 我很快能走完
+    _i_can_win = False
+    if _my_safe:
+        try:
+            # 出完这手后剩几手 —— 1 手内能走完就算"赢面大"
+            _i_can_win = (after <= 1)
+        except Exception:
+            _i_can_win = False
+    _opp_danger = (opp_min is not None and opp_min <= 2)
+    # **P5-2 止损判定**（用户 12-02 零和计分）：
+    #   对手马上走完 + 我还有很多牌 → 基本赢不了。
+    #   此时"顶人"是徒劳的（他迟早会走完），不如优先清自己的牌少扣分。
+    #   阈值：对手 ≤2 张 且 我 ≥6 张 且 我手数 ≥3（组织不出快速走完）
+    _hopeless = (_opp_danger and my_count >= 6 and after >= 3)
+
+    if _i_can_win:
+        # **赢面大**：抢权优先，出能让自己尽快走完的牌
+        # （不再为了顶人而出偏离"少手数"的牌）
+        score -= 5.0
+        if _rest_n <= 2:
+            score -= 4.0
+    if _hopeless:
+        # **赢不了**（对手马上走完 + 我还很多）→ 优先清牌少扣分
+        #   抵消下面的顶牌奖励（顶了也来不及，不如多条牌走掉）
+        _hopeless_adj = True
+    else:
+        _hopeless_adj = False
+
     # ⑥-0 **P4-2：按"我自己是否安全"调整攻防**（用户 12-02 扣分规则）
     #   跑得快结算：剩 N 张扣 N 分，但**剩 1 张不扣分**。
     #   所以：
@@ -268,7 +307,7 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     #     与"保留大牌"的目标冲突时的取舍：
     #       对手剩 >=3 张 → 保留大牌更重要（顶牌只小幅加分）
     #       对手剩 <=2 张（报单/报双）→ 顶牌压倒一切
-    if opp_min is not None:
+    if opp_min is not None and not _hopeless:
         if opp_min <= 2:
             # **报单/报双**：必须顶死。
             # 注意要与 ②-b 的 `score += rank*1.8`（保留大牌）对抗 ——
@@ -289,6 +328,15 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
                 score -= 2.5
             elif play.kind in ("pair", "triple"):
                 score -= 1.5
+
+    # **P5-2 止损**（用户 12-02）：赢不了 → 优先清自己的牌（少扣分）
+    # 注意：单张之间**扣分相同**（都只减 1 张），选哪张不影响结算，
+    # 所以这里只奖励"一次走更多张"的牌型，单张之间不做区分
+    # （否则会为了"出小牌"而偏离其他合理考量）。
+    if _hopeless:
+        if len(play.cards) >= 2:
+            score -= 10.0         # 一次走掉 2+ 张 → 少扣分
+            score -= len(play.cards) * 1.5   # 走得越多越好
 
     # ⑥-c **开局探路**（P1，用户 12-02）：
     #     资料要点「先出单张探路，再出连对/顺子」——
@@ -331,11 +379,15 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
 
     if phase == "endgame":
         # 对手 ≤4 张：**必须压死**，别留小牌被关门
-        score -= play.rank * 3.5
+        # **P5-2 修正**：若已判定赢不了（对手马上走完 + 我还很多牌），
+        # 压死没意义（他迟早走完），此时不该为了"压"而出大牌 ——
+        # 应该优先清自己的牌少扣分。这里把权重按 _hopeless 大幅降低。
+        _ew = 0.0 if _hopeless else 1.0
+        score -= play.rank * 3.5 * _ew
         if play.kind in ("pair", "triple"):
-            score -= 6.0
+            score -= 6.0 * _ew
         if play.kind == "single" and play.rank <= 10:
-            score += 12.0
+            score += 12.0 * _ew
     elif phase == "sprint":
         # 我方 ≤4 张：优先一次走完，不计代价
         # **但对手也在冲刺（opp_min<=2）时，顶牌优先于少手数**
