@@ -19,6 +19,55 @@ from services.script_engine import ScriptEngine, TaskEngine
 from ui.main_window import MainWindow
 
 
+#: 重启时保留的历史日志条数（用户 12-02）
+_LOG_KEEP_LINES = 100
+
+
+def _trim_log_file(log_file, keep=_LOG_KEEP_LINES):
+    """启动时截断日志：只保留最近 keep 条（用户 12-02）。
+
+    背景：日志文件长期累积（实测 427MB），重启后仍能看到几个月前的
+    记录，既占空间也难排查当前问题。
+
+    做法：倒着读收集最后 keep 行，再整体重写（不把大文件读进内存）。
+
+    Returns: (旧字节数, 新字节数, 保留条数) 或 None（失败）
+    """
+    NL = b"\n"
+    try:
+        if not os.path.exists(log_file):
+            return None
+        # ① 倒着读，收集最后 keep 行
+        _tail = []
+        with open(log_file, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            chunk = 64 * 1024          # 每次回读 64KB
+            buf = b""
+            while pos > 0 and len(_tail) <= keep:
+                step = min(chunk, pos)
+                pos -= step
+                f.seek(pos)
+                buf = f.read(step) + buf
+                parts = buf.split(NL)
+                # 第一段可能是半行 → 留在 buf 里继续往前拼
+                buf = parts[0]
+                _tail = parts[1:] + _tail
+        if buf:
+            _tail = [buf] + _tail
+        _tail = [ln for ln in _tail if ln.strip()]
+        _keep = _tail[-keep:] if len(_tail) > keep else _tail
+        # ② 重写文件
+        _old_size = os.path.getsize(log_file)
+        with open(log_file, "wb") as f:
+            if _keep:
+                f.write(NL.join(_keep) + NL)
+        _new_size = os.path.getsize(log_file)
+        return (_old_size, _new_size, len(_keep))
+    except Exception:
+        return None       # 截断失败不影响正常启动
+
+
 def setup_logging():
     level = getattr(logging, get("log.level", "INFO"), logging.INFO)
     fmt = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
@@ -36,6 +85,14 @@ def setup_logging():
         log_dir = full_path(get("log.dir", "logs"))
         os.makedirs(log_dir, exist_ok=True)
         log_file = os.path.join(log_dir, "app.log")
+        # 启动时只保留最近 100 条（用户 12-02）
+        _r = _trim_log_file(log_file)
+        if isinstance(_r, tuple) and len(_r) == 3:
+            try:
+                print("[日志] 已截断 %.1fMB -> %.1fKB（保留最近 %d 条）"
+                      % (_r[0] / 1048576.0, _r[1] / 1024.0, _r[2]))
+            except Exception:
+                pass
         handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
     except PermissionError:
         pass
