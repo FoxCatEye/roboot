@@ -52,16 +52,21 @@ def test_keep_big_when_safe():
         "对手不危险时应先出小牌保留大牌，实际出 %s" % C.describe(best)
 
 
-def test_opening_single_probe():
-    """开局有散单 → 先出单张探路。"""
-    # 3 是散单，5-9 能凑顺子
+def test_opening_prefers_long_run():
+    """开局有长顺子时出顺子（出后手数最少）。
+
+    **v1.4.166 修正**：旧测试预期"先出单张探路"，
+    但那是基于**贪心估算**（算 6 手）的结论。
+    改用最优搜索后，14 张牌实际只需 2 手走完：
+      出顺子(5起/9张) -> 剩 5 张、手数 1  ← 最优
+      出单张(3)       -> 剩 13 张、手数 2
+    所以出顺子才正确。
+    """
     h = _hand(3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15, 15)
     best = _best(h, my_count=14, opp_min_count=14)
     assert best is not None
-    assert best.kind == "single", \
-        "开局应先出单张探路，实际 %s" % C.describe(best)
-    assert best.rank <= 10, \
-        "探路应出小单张，实际 %s" % C.describe(best)
+    assert len(best.cards) >= 5, \
+        "有长顺子时应出顺子（手数最少），实际 %s" % C.describe(best)
 
 
 def test_hinge_7_not_broken():
@@ -309,12 +314,46 @@ def test_explain_why_has_score_diff():
     assert "综合评分" in why or "手" in why or "张" in why,         "why 应说明原因，实际 %s" % why
 
 
+def test_estimate_hands_optimal():
+    """手数估算必须是最优解（用户 12-02 方案B）。
+
+    手牌 AA QQ JJJ 1010 99 7 5 33（15 张）：
+      最优拆法 = 三带二(JJJ+5+7) + 连对(99 1010) + 33 + QQ + AA
+               = 5 手
+    修复前贪心估 6 手（为凑顺子拆掉连对）。
+    """
+    h = _hand(14, 14, 12, 12, 11, 11, 11, 10, 10, 9, 9, 7, 5, 3, 3)
+    cs = S.parse_cards(h)
+    g = S._group_by_rank(cs)
+    c = {r: len(v) for r, v in g.items()}
+    n = S.estimate_hands(g, c)
+    assert n == 5, "最优应为 5 手，实际 %d 手" % n
+
+
+def test_estimate_hands_fast():
+    """最优搜索不能拖慢决策（15 张牌应 < 0.5 秒）。"""
+    import time as _t
+    h = _hand(14, 14, 12, 12, 11, 11, 11, 10, 10, 9, 9, 7, 5, 3, 3)
+    cs = S.parse_cards(h)
+    g = S._group_rank = S._group_by_rank(cs)
+    c = {r: len(v) for r, v in g.items()}
+    t0 = _t.time()
+    S.estimate_hands(g, c)
+    cost = _t.time() - t0
+    assert cost < 0.5, "手数估算耗时 %.3fs，超过 0.5s" % cost
+
+
+def test_estimate_empty():
+    """空手牌 → 0 手（边界）。"""
+    assert S.estimate_hands({}, {}) == 0
+
+
 def main():
     tests = [
         test_dingpai_when_opp_bidan,
         test_shangjia_bidan_no_effect,
         test_keep_big_when_safe,
-        test_opening_single_probe,
+        test_opening_prefers_long_run,
         test_hinge_7_not_broken,
         test_finish_first,
         test_must_follow_when_responding,
@@ -337,6 +376,9 @@ def main():
         test_explain_best_has_why,
         test_explain_q_decision,
         test_explain_why_has_score_diff,
+        test_estimate_hands_optimal,
+        test_estimate_hands_fast,
+        test_estimate_empty,
     ]
     failed = 0
     for t in tests:

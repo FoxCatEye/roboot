@@ -20,7 +20,12 @@
 """
 from __future__ import annotations
 
+import logging
+import time
+
 from typing import Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from robot.engine.pdk_cards import (
     Play, RANK_DISPLAY, _SEQ_MAX, _STRAIGHT_MIN, _PAIR_SEQ_MIN,
@@ -31,68 +36,213 @@ from robot.engine.pdk_moves import enumerate_moves
 
 # ---------------- 手数估算 ----------------
 
+#: 手数估算的**跨调用缓存**（用户 12-02 性能修复）
+#   key = ((点数, 张数), ...) 排序后的元组，value = 最少手数
+#   为什么需要：choose_move 对每个候选都调一次 estimate_hands，
+#   若每次都用独立 memo，同一子状态会被重复计算几十次
+#   —— 实测 16 张全散牌单次决策 37.5 秒。
+_HANDS_CACHE: Dict[tuple, int] = {}
+_HANDS_CACHE_MAX = 20000
+
+#: 单次手数估算的**时间上限**（用户 12-02）
+#   DFS 最坏情况（16 张全散）要 4.8 秒，会拖住机器人。
+#   这里设硬上限，超时返回"当前已找到的最优值"（足够好即可）。
+_HANDS_TIME_BUDGET = 0.35
+_HANDS_EVAL_BUDGET = 20000       # 最多展开多少个状态
+
+#: **choose_move 整体时间预算**（用户 12-02）
+#   每个候选都会调 estimate_hands，极端手牌下累计会超时。
+#   超出后跳过剩余候选，用已评估的最优返回（足够好）。
+_CHOOSE_TIME_BUDGET = 0.8
+
+
 def estimate_hands(groups: Dict[int, List], counts: Dict[int, int]) -> int:
-    """估算剩余手牌需要**几手**才能走完（越少越好）。
+    """计算剩余手牌最少需要**几手**才能走完（最优搜索，用户 12-02）。
 
-    贪心地优先抽出「一次能走最多张」的组合：
-        飞机 > 连对 > 顺子 > 三张 > 对子 > 单张
+    **为什么不用贪心**：贪心按固定顺序（飞机→顺子→连对→三张→对子→单张）
+    抽取，会为了凑顺子而拆掉连对，导致手数偏大。
+    实测：AA QQ JJJ 1010 99 7 5 33（15张）
+      贪心 → 6 手
+      最优 → 5 手（三带二 JJJ+5+7 / 连对 99 1010 / 33 / QQ / AA）
+
+    算法：带记忆化的 DFS。每层枚举"当前可以出的一手牌型"，
+    递归求剩余牌的最少手数，取最小值。
+
+    复杂度控制：
+      · 记忆化 key = 排序后的 (点数, 张数) 元组
+      · 只枚举"最大连续段"的顺子/连对/飞机，避免重复
+      · 手牌种类最多 15 种，实际状态数远小于理论上限
     """
-    c = dict(counts)
-    hands = 0
+    c = {int(r): int(n) for r, n in (counts or {}).items() if n > 0}
+    if not c:
+        return 0
+    key = tuple(sorted(c.items()))
+    hit = _HANDS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    # 容量控制：超限清一半（简单策略，够用）
+    if len(_HANDS_CACHE) >= _HANDS_CACHE_MAX:
+        for _k in list(_HANDS_CACHE)[: _HANDS_CACHE_MAX // 2]:
+            _HANDS_CACHE.pop(_k, None)
+    v = _min_hands(c, {}, [time.time() + _HANDS_TIME_BUDGET, 0])
+    _HANDS_CACHE[key] = v
+    return v
 
-    # 炸弹（4 张）算 1 手
-    for r in list(c):
-        if c.get(r, 0) == 4:
-            hands += 1
-            c[r] = 0
 
-    # 飞机（连续三张）
-    while True:
-        tri = sorted(r for r in c if c.get(r, 0) >= 3 and r <= _SEQ_MAX)
-        start = _find_run(tri, _PLANE_MIN)
-        if start is None:
-            break
-        u = 0
-        while (start + u) in c and c[start + u] >= 3:
-            u += 1
-        for i in range(u):
-            c[start + i] -= 3
-        hands += 1
+def _min_hands(c: Dict[int, int], memo: Dict[tuple, int],
+               _budget: Optional[list] = None) -> int:
+    """DFS 求最少手数（c = {点数: 张数}）。
 
-    # 顺子（连续单张，长度最大化）
-    while True:
-        seq = sorted(r for r in c if c.get(r, 0) >= 1 and r <= _SEQ_MAX)
-        start = _find_run(seq, _STRAIGHT_MIN)
-        if start is None:
-            break
-        u = 0
-        while (start + u) in c and c[start + u] >= 1:
-            u += 1
-        for i in range(u):
-            c[start + i] -= 1
-        hands += 1
+    预算控制（用户 12-02）：_budget = [截止时间戳, 已展开状态数]，
+    超时就返回"当前已找到的最优"（贪心式剪枝，牺牲绝对最优换响应速度）。
+    16 张全散牌最坏要 4.8 秒，不可接受。
+    """
+    import time as _t
+    c = {r: n for r, n in c.items() if n > 0}
+    if not c:
+        return 0
+    key = tuple(sorted(c.items()))
+    if key in memo:
+        return memo[key]
 
-    # 连对
-    while True:
-        pr = sorted(r for r in c if c.get(r, 0) >= 2 and r <= _SEQ_MAX)
-        start = _find_run(pr, _PAIR_SEQ_MIN)
-        if start is None:
-            break
-        u = 0
-        while (start + u) in c and c[start + u] >= 2:
-            u += 1
-        for i in range(u):
-            c[start + i] -= 2
-        hands += 1
+    # 预算检查（超时/超量 → 用一个快速下界顶上）
+    if _budget is not None:
+        _budget[1] += 1
+        if _budget[1] > _HANDS_EVAL_BUDGET or _t.time() > _budget[0]:
+            return _fast_lower_bound(c)
 
-    # 三张 / 对子 / 单张
+    best = [99]
+
+    # ① 炸弹（4 张同点）→ 1 手
+    for r, n in list(c.items()):
+        if n >= 4:
+            nc = dict(c)
+            nc[r] -= 4
+            v = 1 + _min_hands(nc, memo, _budget)
+            if v < best[0]:
+                best[0] = v
+            break        # 一次只试一个炸弹，其余递归会覆盖
+
+    # ② 飞机（连续三张，至少 _PLANE_MIN 组）
+    _try_runs(c, memo, best, need=3, min_len=_PLANE_MIN, cost_per=3, _budget=_budget)
+
+    # ③ 连对（连续对子，至少 _PAIR_SEQ_MIN 组）
+    _try_runs(c, memo, best, need=2, min_len=_PAIR_SEQ_MIN, cost_per=2, _budget=_budget)
+
+    # ④ 顺子（连续单张，至少 _STRAIGHT_MIN 张）
+    _try_runs(c, memo, best, need=1, min_len=_STRAIGHT_MIN, cost_per=1, _budget=_budget)
+
+    # ⑤ **三带二 / 三带一**（用户 12-02 补充）
+    #    之前漏了这两种牌型，而"三带二 JJJ+5+7"正是最优拆法的核心。
     for r in sorted(c):
-        n = c.get(r, 0)
+        if c[r] < 3:
+            continue
+        # 三带一：带一张单牌（优先带最小的散牌）
+        for r1 in sorted(c):
+            if r1 == r or c.get(r1, 0) < 1:
+                continue
+            nc = dict(c)
+            nc[r] -= 3
+            nc[r1] -= 1
+            v = 1 + _min_hands(nc, memo, _budget)
+            if v < best[0]:
+                best[0] = v
+            break        # 只带最小的一张（带大的没意义）
+        # 三带二：**带一对**
+        for r2 in sorted(c):
+            if r2 == r or c.get(r2, 0) < 2:
+                continue
+            nc = dict(c)
+            nc[r] -= 3
+            nc[r2] -= 2
+            v = 1 + _min_hands(nc, memo, _budget)
+            if v < best[0]:
+                best[0] = v
+            break        # 只带最小的一对
+        # 三带二：**带两张不同单牌**（用户 12-02 补充）
+        #   引擎的 identify 支持 `三带二(J/带2单)`（JJJ+5+7），
+        #   之前只枚举了带对子，漏了这种 → 最优拆法搜不到。
+        _singles = [x for x in sorted(c) if x != r and c.get(x, 0) >= 1]
+        if len(_singles) >= 2:
+            # 优先带最小的两张散牌（保留大牌）
+            r1_, r2_ = _singles[0], _singles[1]
+            nc = dict(c)
+            nc[r] -= 3
+            nc[r1_] -= 1
+            nc[r2_] -= 1
+            v = 1 + _min_hands(nc, memo, _budget)
+            if v < best[0]:
+                best[0] = v
+        # 三带二：带"一张单牌 + 一张对子里的牌"也算两张单牌
+        #   （如 JJJ + 5 + 3，其中 33 还有一张）—— 由上面的组合覆盖
+
+    # ⑥ 三张 / 对子 / 单张（兜底：每种点数单独出）
+    for r in sorted(c):
+        n = c[r]
+        take = min(n, 3) if n >= 3 else n
+        nc = dict(c)
+        nc[r] -= take
+        v = 1 + _min_hands(nc, memo, _budget)
+        if v < best[0]:
+            best[0] = v
+
+    memo[key] = best[0]
+    return best[0]
+
+
+def _fast_lower_bound(c: Dict[int, int]) -> int:
+    """快速下界（预算耗尽时的兜底）：按贪心估算。
+
+    不使用完整 DFS，只按"最大牌型优先"粗算一个近似值。
+    """
+    cc = dict(c)
+    hands = 0
+    # 炸弹
+    for r in list(cc):
+        if cc.get(r, 0) >= 4:
+            hands += 1
+            cc[r] -= 4
+    # 连对 / 顺子 / 三张 / 对子 / 单张（粗略）
+    for r in sorted(cc):
+        n = cc[r]
         while n > 0:
             take = min(n, 3)
             hands += 1
             n -= take
-    return hands
+    return max(0, hands)
+
+
+def _try_runs(c, memo, best, need: int, min_len: int, cost_per: int,
+              _budget=None) -> None:
+    """枚举所有"连续段"的连牌（顺子/连对/飞机），更新 best。
+
+    Args:
+        need:      每档至少几张（顺子 1、连对 2、飞机 3）
+        min_len:   最少几档（顺子 5、连对 3、飞机 2）
+        cost_per:  每档消耗几张
+    """
+    ranks = sorted(r for r in c if r <= _SEQ_MAX and c.get(r, 0) >= need)
+    if len(ranks) < min_len:
+        return
+    # 找所有连续段
+    i = 0
+    while i < len(ranks):
+        j = i
+        while j + 1 < len(ranks) and ranks[j + 1] - ranks[j] == 1:
+            j += 1
+        seg = ranks[i:j + 1]
+        if len(seg) >= min_len:
+            # 枚举段内所有长度 >= min_len 的子段
+            for a in range(len(seg)):
+                for b in range(a + min_len, len(seg) + 1):
+                    sub = seg[a:b]
+                    nc = dict(c)
+                    for r in sub:
+                        nc[r] -= cost_per
+                    v = 1 + _min_hands(nc, memo, _budget)
+                    if v < best[0]:
+                        best[0] = v
+        i = j + 1
 
 
 def _find_run(ranks, need: int) -> Optional[int]:
@@ -527,7 +677,24 @@ def choose_move(hand, last: Optional[Play],
 
     best = None
     best_score = None
-    for m in moves:
+    _deadline = time.time() + _CHOOSE_TIME_BUDGET
+    _evaluated = 0
+    # **按张数降序评估**（用户 12-02 性能优化）：
+    # enumerate_moves 按点数排序（单张在前、顺子在后），
+    # 预算截断时只会评估到单张 → 错过更优的顺子/连对/三带二。
+    # 先评估张数多的牌型，截断时拿到的仍是"走得更多"的好候选。
+    _ordered = sorted(moves, key=lambda m: (-len(m.cards), m.rank))
+    for m in _ordered:
+        # **整体预算**（用户 12-02）：超出就停，用已找到的最优返回。
+        # 注意：至少评估 1 个，否则会返回 None 导致"接不上"误判。
+        if _evaluated > 0 and time.time() > _deadline:
+            try:
+                logger.debug("[跑得快] 候选评估超时，已评估 %d/%d 个",
+                             _evaluated, len(moves))
+            except Exception:
+                pass
+            break
+        _evaluated += 1
         s = evaluate(m, hand, ctx)
         if best_score is None or s < best_score:
             best, best_score = m, s
@@ -544,7 +711,14 @@ def rank_moves(hand, last: Optional[Play],
     ctx = dict(ctx or {})
     if "my_count" not in ctx:
         ctx["my_count"] = len(parse_cards(hand))
-    scored = [(evaluate(m, hand, ctx), m) for m in moves]
+    # 加总预算（与 choose_move 一致，用户 12-02）
+    _deadline = time.time() + _CHOOSE_TIME_BUDGET
+    scored = []
+    _ordered = sorted(moves, key=lambda m: (-len(m.cards), m.rank))
+    for i, m in enumerate(_ordered):
+        if i > 0 and time.time() > _deadline:
+            break
+        scored.append((evaluate(m, hand, ctx), m))
     scored.sort(key=lambda x: x[0])
     return scored[:top]
 
