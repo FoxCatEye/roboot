@@ -1897,9 +1897,113 @@ class RobotManager:
                     reps.pop(phase, None)
             except Exception:
                 pass
+            # 新阶段开始 → 清"已完成"上报（用户 12-03 流程图）
+            try:
+                done_reps = getattr(self, "_stage_done_reports", None)
+                if isinstance(done_reps, dict):
+                    done_reps.pop(phase, None)
+            except Exception:
+                pass
             self._notify_gen += 1
             self._notify_cv.notify_all()
         logger.info("[前置阶段] 进入 %s", phase)
+
+    # ------------------------------------------------------------------
+    # 阶段播报（用户 12-03 流程图：调查员驱动 + 机器人静默）
+    # ------------------------------------------------------------------
+
+    def announce_stage(self, phase: str, reason: str = "") -> None:
+        """调查员播报进入阶段 phase，通知所有机器人开始检查。
+
+        流程图（用户 12-03）：
+          · 准备阶段结束，进入换三张流程，调查员确认进入换三张流程
+          · 机器人收到通知才检查本机状态（未做→点→上报 / 已做→上报 /
+            未检查到→上报回退）
+          · 没收到通知前**静默**（不自主轮询探测）
+        """
+        with self._notify_cv:
+            self._stage_announcement = (phase, time.time())
+            self._notify_gen += 1
+            self._notify_cv.notify_all()
+        logger.info("[阶段播报] 进入 %s%s",
+                    phase, ("（%s）" % reason) if reason else "")
+
+    def stage_announcement(self) -> tuple:
+        """当前阶段播报 (phase, ts)；无播报返回 ("", 0)。"""
+        with self._notify_cv:
+            ann = getattr(self, "_stage_announcement", None)
+            if not ann:
+                return ("", 0.0)
+            return (str(ann[0] or ""), float(ann[1] or 0.0))
+
+    def stage_done_count(self, phase: str = "") -> int:
+        """当前阶段已上报"完成"的台数。"""
+        with self._notify_cv:
+            reps = getattr(self, "_stage_done_reports", None)
+            if not isinstance(reps, dict):
+                return 0
+            p = phase or (getattr(self, "_pre_phase", "") or "")
+            return len(reps.get(p, set()))
+
+    def stage_all_done(self, phase: str = "") -> bool:
+        """当前阶段是否所有参与机器人都已上报完成。"""
+        with self._notify_cv:
+            need = set(self._exec or [])
+            reps = getattr(self, "_stage_done_reports", None)
+            if not isinstance(reps, dict):
+                reps = {}
+                self._stage_done_reports = reps
+            p = phase or (getattr(self, "_pre_phase", "") or "")
+            done = reps.get(p, set())
+            return bool(need) and need.issubset(done)
+
+    def report_stage_action_done(self, robot_id: str, phase: str = "") -> None:
+        """机器人上报"本阶段动作已完成"（点过按钮 / 本来就已做）。
+
+        与 report_stage_done（等待阶段收齐）不同：这里按前置阶段名
+        分桶记录，供调查员判断"全部已做 → 推进下一阶段"。
+        """
+        with self._notify_cv:
+            if not hasattr(self, "_stage_done_reports"):
+                self._stage_done_reports = {}
+            p = phase or (getattr(self, "_pre_phase", "") or "")
+            s = self._stage_done_reports.setdefault(p, set())
+            s.add(robot_id)
+            self._notify_gen += 1
+            self._notify_cv.notify_all()
+        logger.info("[阶段检查] %s 上报：%s 阶段动作完成（%d/%d）",
+                    robot_id, p or "-", self.stage_done_count(p),
+                    len(self._exec or []))
+
+    def advance_stage_if_done(self, next_phase: str, reason: str = "") -> bool:
+        """调查员：当前阶段全部已做 → 推进到 next_phase（重新播报）。
+
+        Returns: True 表示确实推进了。
+        """
+        with self._notify_cv:
+            cur = getattr(self, "_pre_phase", "") or ""
+            reps = getattr(self._stage_done_reports if hasattr(
+                self, "_stage_done_reports") else "_x", "get", lambda *_: None)
+        # 全部已做才推进
+        if not self.stage_all_done():
+            return False
+        # 推进前清当前阶段的完成上报（用户 12-03 流程图）
+        with self._notify_cv:
+            cur2 = getattr(self, "_pre_phase", "") or ""
+            try:
+                reps = getattr(self, "_stage_done_reports", None)
+                if isinstance(reps, dict):
+                    reps.pop(cur2, None)
+            except Exception:
+                pass
+        self.push_pre_phase(next_phase)
+        with self._notify_cv:
+            self._notify_gen += 1
+            self._notify_cv.notify_all()
+        logger.info("[阶段播报] %s 全员完成 → 推进到 %s%s",
+                    cur or "-", next_phase,
+                    ("（%s）" % reason) if reason else "")
+        return True
 
     def rollback_pre_phase(self, reason: str = "") -> str:
         """回退到上一个前置阶段（用户 11-17 流程图）。
@@ -1916,6 +2020,13 @@ class RobotManager:
             prev = stack.pop()
             self._pre_phase = prev
             self._phase_started_ts = time.time()
+            # 回退后清"已完成"上报：机器人要重新检查（用户 12-03 流程图）
+            try:
+                reps = getattr(self, "_stage_done_reports", None)
+                if isinstance(reps, dict):
+                    reps.pop(cur, None)
+            except Exception:
+                pass
             # 回退后要清掉该阶段的完成记录，让各机重新做一遍
             try:
                 if prev == "ready":

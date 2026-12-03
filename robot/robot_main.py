@@ -600,9 +600,103 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     "调查员已就绪，等待各机器人上报界面判定"
                     "（当前 %d 个上报）" % len(_reports),
                     key="checker_wait", interval=15.0)
+            # **流程图（用户 12-03）：调查员播报/推进/回退**
+            #   · 前置阶段（ready/exchange/dingque）由调查员驱动：
+            #     全员"动作完成"→ 推进下一阶段；任一"未检查到"→ 回退
+            try:
+                self._checker_drive_pre_phases()
+            except Exception as _e:
+                logger.debug("[调查员] 阶段驱动异常：%s", _e)
         except Exception as e:
             logger.debug("[调查员] 汇总广播异常：%s", e)
         return None
+
+    # 阶段推进顺序（用户 12-03 流程图）：
+    #   准备 → 换三张 → 定缺 → 游戏中
+    _PRE_PHASE_ORDER = ["ready", "exchange", "dingque"]
+
+    def _checker_drive_pre_phases(self) -> None:
+        """调查员驱动前置阶段：推进 / 回退 / 播报。"""
+        sch = getattr(self, "scheduler", None)
+        if sch is None or not hasattr(sch, "pre_phase"):
+            return
+        try:
+            cur = str(sch.pre_phase() or "")
+        except Exception:
+            return
+        if not cur or cur not in self._PRE_PHASE_ORDER:
+            return
+        order = self._PRE_PHASE_ORDER
+        idx = order.index(cur)
+        nxt = order[idx + 1] if idx + 1 < len(order) else ""
+
+        # ① 任一机器人上报"未检查到" → 回退上一阶段
+        try:
+            if hasattr(sch, "should_rollback_by_reports") \
+                    and sch.should_rollback_by_reports(cur):
+                fn = getattr(sch, "rollback_pre_phase", None)
+                if callable(fn):
+                    prev = fn("有机器人未检查到 2 种状态")
+                    if prev:
+                        self._emit_log(
+                            "WARN",
+                            "调查员：%s 阶段有机器人未检查到 → 回退到 %s"
+                            % (cur, prev))
+                        try:
+                            sch.clear_not_found()
+                        except Exception:
+                            pass
+                return
+        except Exception:
+            pass
+
+        # ② 全员"动作完成" → 推进下一阶段
+        try:
+            if hasattr(sch, "stage_all_done") and sch.stage_all_done(cur):
+                if nxt:
+                    if hasattr(sch, "advance_stage_if_done"):
+                        advanced = sch.advance_stage_if_done(
+                            nxt, "全员动作完成")
+                    else:
+                        advanced = False
+                    if advanced:
+                        self._emit_log(
+                            "INFO",
+                            "调查员：%s 阶段全员完成 → 进入 %s 阶段"
+                            % (cur, nxt))
+                        # 通知所有机器人开始检查新阶段（解除静默）
+                        if hasattr(sch, "announce_stage"):
+                            sch.announce_stage(nxt, "全员完成推进")
+                        return
+                else:
+                    # 定缺是最后一个前置阶段 → 结束前置阶段进入对局
+                    try:
+                        if hasattr(sch, "set_pre_phase"):
+                            sch.set_pre_phase("")
+                        elif hasattr(sch, "end_pre_phase"):
+                            sch.end_pre_phase()
+                    except Exception:
+                        pass
+                    self._emit_log(
+                        "INFO", "调查员：定缺全员完成 → 前置阶段结束，进入对局")
+                    if hasattr(sch, "announce_stage"):
+                        sch.announce_stage("playing", "前置阶段结束")
+                    return
+        except Exception:
+            pass
+
+        # ③ 尚未播报过当前阶段 → 播报一次（每阶段只播一次，按播报时间戳判）
+        try:
+            ph, ts = sch.stage_announcement() if hasattr(
+                sch, "stage_announcement") else ("", 0.0)
+            if ph != cur:
+                if hasattr(sch, "announce_stage"):
+                    sch.announce_stage(cur, "调查员首次播报")
+                self._emit_log(
+                    "INFO", "调查员播报：%s 阶段开始，通知所有机器人检查状态"
+                    % cur)
+        except Exception:
+            pass
 
     def step(self) -> Optional[Decision]:
         """单步：识别 → 决策 → 执行。
@@ -1911,6 +2005,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             #   让状态机错乱（阶段可能已经结束、进入对局流程了）。
             #   mark_ready_done 现在无阶段也会记账。
             all_done = bool(sch.mark_ready_done(self.robot.id))
+            # **流程图（用户 12-03）**：上报检查员已准备，问询前不再检查
+            try:
+                if hasattr(sch, "report_stage_action_done"):
+                    sch.report_stage_action_done(self.robot.id, "ready")
+            except Exception:
+                pass
         except Exception as e:
             logger.debug("[已准备] 上报失败：%s", e)
             return False

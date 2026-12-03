@@ -247,6 +247,12 @@ class QijiangMahjongHandler(ProjectHandler):
             try:
                 loop._push_pre_phase("exchange")
                 all_done = loop.scheduler.mark_exchange_done(loop.robot.id)
+                try:
+                    if hasattr(loop.scheduler, "report_stage_action_done"):
+                        loop.scheduler.report_stage_action_done(
+                            loop.robot.id, "exchange")
+                except Exception:
+                    pass
             except Exception as ex:
                 logger.debug("[换三张] 计数异常：%s", ex)
                 all_done = True
@@ -352,6 +358,12 @@ class QijiangMahjongHandler(ProjectHandler):
                 try:
                     loop._push_pre_phase("dingque")
                     all_done = loop.scheduler.mark_dingque_done(loop.robot.id)
+                    try:
+                        if hasattr(loop.scheduler, "report_stage_action_done"):
+                            loop.scheduler.report_stage_action_done(
+                                loop.robot.id, "dingque")
+                    except Exception:
+                        pass
                 except Exception as ex:
                     logger.debug("[定缺] 计数异常：%s", ex)
                 if all_done:
