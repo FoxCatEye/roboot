@@ -626,6 +626,13 @@ class PocoGameProvider:
         root = root if root is not None else self._dump()
         if not root:
             return False
+        # **结算界面直接返回 False**（bug 修复 12-03 实测 12:42）：
+        # 结算面板只**覆盖**牌桌，牌局控件在 Poco 树里仍然 visible=True
+        # （见 is_settle_screen 注释）。上一局残留的「请出牌」提示
+        # 会被下面的兜底全树搜索误命中 → 机器人1 在结算界面却
+        # 判定"已回到牌局" → 提前结束重开局流程 → 卡死在结算界面。
+        if self.is_settle_screen(root):
+            return False
         tips = self._find_by_path(root, self.PATHS["turn_tip"])
         if tips:
             return self._texts_contain(tips, "请出牌")
