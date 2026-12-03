@@ -2013,6 +2013,14 @@ class RobotPanel(QWidget):
             return
         all_connected = all(self._conn_is_connected(s) for s in targets)
 
+        # **提示绑定到"已关闭模拟器"的机器人**（用户 12-03）：
+        #   绑定的模拟器若未启动（serial=None），批量连接会跳过它，
+        #   用户看不出"为什么只连了 N 台"。这里逐台点名提示。
+        try:
+            self._warn_shutdown_bound_robots(targets)
+        except Exception:
+            pass
+
         # ---------- 批量断开 ----------
         if all_connected:
             for s in targets:
@@ -2059,6 +2067,47 @@ class RobotPanel(QWidget):
                 self._log_info("scrcpy 连接异常：%s：%s" % (s, e))
         self._refresh_conn_btn()
         self._refresh_conn_cells()
+
+    def _warn_shutdown_bound_robots(self, connected_targets) -> None:
+        """逐台提示"绑定到已关闭模拟器"的机器人（用户 12-03）。
+
+        Args:
+            connected_targets: 本轮将真正连接的 serial 列表
+                （= _all_bound_serials() 已过滤掉关闭实例后的结果）。
+
+        行为：遍历机器人表格，凡是绑定了模拟器、但该实例没有
+        serial（= 模拟器未启动）的，逐条提示"启动模拟器后再连"。
+        """
+        try:
+            em = getattr(self.manager, "emulator_manager", None)
+            if em is None:
+                return
+            connected_set = set(connected_targets or [])
+            for r in range(self.robot_table.rowCount()):
+                name_item = self.robot_table.item(r, 0)
+                rname = (name_item.text() if name_item is not None
+                         else "机器人%d" % (r + 1))
+                combo = self.robot_table.cellWidget(r, 1)
+                if combo is None or not isinstance(combo, QComboBox):
+                    continue
+                idx = combo.currentData()
+                if idx is None:
+                    continue
+                inst = em.instances.get(idx)
+                if inst is None:
+                    continue
+                # 有实例但没 serial = 模拟器未启动（MuMu 记录里
+                # is_android_started=false，无 adb_port）
+                if getattr(inst, "serial", None):
+                    continue      # 已启动，正常参与连接
+                ename = getattr(inst, "name", "") or ("模拟器 %s" % idx)
+                # 注意：不要用 ⚠ 等 emoji（GBK 控制台下日志编码崩溃）
+                self._log_info(
+                    "[警告] %s 绑定的模拟器「%s」(idx %s) 当前已关闭，"
+                    "本轮跳过 —— 请在 MuMu 中启动该模拟器后再连接"
+                    % (rname, ename, idx))
+        except Exception as e:
+            logger.debug("[连接提示] 提示关闭模拟器异常：%s", e)
 
     def _all_bound_serials(self):
         """列表里所有已绑定模拟器的机器人对应 serial（去重、保持顺序）。
