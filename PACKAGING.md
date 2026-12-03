@@ -1,16 +1,53 @@
 # 打包与发布手册
 
 > 目的：记录打包的**完整步骤**与**踩过的坑**，防止重复踩。
-> 最近一次验证：v1.5.0（2026-12-03，PyInstaller 6.22.2）
+> 最近一次验证：1.5.0（2026-12-03，PyInstaller 6.22.2）
 
-## 一、打包命令
+## 〇、正式打包约定（用户 12-03 纠正，必须遵守）
+
+**输出位置**：`E:\Test_project\new-robot\Release\{版本号}\`
+（上一版 1.3.0 在 `Release\1.3.0\`；**不是** `dist\`，
+ 也不等于老项目 test 的 `package.py` 约定 —— 那是另一个项目的）
+
+**目录结构**（对照 1.3.0 实测）：
+
+```
+Release/{版本号}\
+  ├─ 自动化测试工具.exe + _internal\    （PyInstaller onedir）
+  ├─ advisor\                          （sidecar，运行时 sys.path 注入）
+  ├─ robot\knowledge_base\projects\   （知识库 JSON，exe 同级）
+  ├─ templates\                        （识别模板，exe 同级优先于 _internal）
+  ├─ config\app_config.json            （用户配置，exe 同级）
+  ├─ assets\                           （图标）
+  ├─ scrcpy-server.jar                  （投屏组件）
+  ├─ VERSION                            （主窗口标题读它）
+  ├─ README.txt                         （目录说明，含版本号）
+  └─ CHANGELOG.md
+```
+
+**打包步骤**：
 
 ```
 cd E:\Test_project\new-robot
-./.python/python.exe -m PyInstaller 打包.spec --noconfirm
+# 1) 确认 VERSION 内容 = 目标版本号
+./.python/python.exe -m PyInstaller 打包.spec --noconfirm \
+    --distpath "E:/Test_project/new-robot/Release"
+# 2) 目录改名：Release/自动化测试工具 -> Release/{版本号}
+# 3) 补 sidecar 与用户数据（spec 不含）：
+#      advisor/（去掉 __pycache__）
+#      robot/knowledge_base/projects/*.json -> Release/{版本}/robot/knowledge_base/projects/
+#      templates/（exe 同级用户可改的那份）
+#      config/app_config.json、assets/、scrcpy-server.jar
+#      VERSION 复制到 exe 同级
+#      README.txt（改版本号）、CHANGELOG.md
+# 4) 运行检查脚本：
+./.python/python.exe check_package.py "Release/{版本号}"
+# 5) 启动 exe 验证：标题带版本号、机器人能启动
 ```
 
-产物：`dist\自动化测试工具\`（onedir，约 375MB）
+> 历史教训（2026-12-03）：打到了 `dist\`，且漏了 advisor/ 导致
+> 点启动报 `No module named 'tiles'`。已清理 dist\。
+
 
 ## 二、⚠️ 已踩过的坑（每次打包后必须逐项检查）
 
@@ -101,7 +138,7 @@ ls "dist/自动化测试工具/_internal/robot/knowledge_base/projects/"
 
 ```
 # 在项目根目录执行
-D=dist/自动化测试工具
+D=Release/{版本号}
 test -f "$D/VERSION"                              && echo "1 VERSION OK"    || echo "1 VERSION 缺失"
 test -f "$D/config/app_config.json"               && echo "2 config OK"     || echo "2 config 缺失"
 test -f "$D/advisor/tiles.py"                     && echo "3 advisor OK"    || echo "3 advisor 缺失"
