@@ -1,0 +1,4 @@
+EMU14（机器人2）当前: 界面=unknown
+ready_state 节点: 0 个
+hand 节点: 0 个
+is_turn_prompt=False

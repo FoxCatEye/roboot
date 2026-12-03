@@ -2098,8 +2098,16 @@ class RobotManager:
             if not (in_restart or in_pre):
                 if robot_id not in self._ready_done:
                     self._ready_done.add(robot_id)
+                    # **必须唤醒**（bug 修复 12-03 实测 12:48）：
+                    # 之前这里只加 gen 不 notify，等在 _wait_for_check
+                    # 里的机器人（如刚上报完的它自己）不会被唤醒，
+                    # 睡到被别的通知偶尔路过才醒（实测静默 37 秒）。
                     self._notify_gen += 1
                     self._notify_cv.notify_all()
+                    # 记账同时开新一圈：准备完成 = 对局开始的起点，
+                    # 上一局的圈记录必须清掉，否则 ask_circle_complete
+                    # 用旧残留判定，永远"本圈尚未问询完"。
+                    self._ask_circle_seen = set()
                 return len(self._ready_done) >= len(set(self._exec))
             self._ready_done.add(robot_id)
             need = set(self._exec) or {robot_id}

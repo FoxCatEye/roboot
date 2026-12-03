@@ -2508,6 +2508,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         # 游戏中（或未识别）→ 继续问询下家
         self._emit_log("INFO", "检查员判定为游戏中（或未识别），继续问询下家")
+        # **清一圈记录**（bug 修复 12-03 实测 12:48）：
+        # 检查员每次重新判定"游戏中"意味着上一圈已经空转完，
+        # 旧记录继续留着只会让 ask_circle_complete 永远 False
+        # → 全场"本圈尚未问询完"死循环（reset_ask_circle 此前
+        #   定义了但从未被调用）。清掉让新圈重新计。
+        try:
+            if hasattr(self.scheduler, "reset_ask_circle"):
+                self.scheduler.reset_ask_circle()
+        except Exception:
+            pass
         try:
             self._release_turn(acted=False)
             self.scheduler.notify_check()

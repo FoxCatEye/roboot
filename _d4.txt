@@ -1,0 +1,2 @@
+EMU11 connect=False root空=True
+EMU14 connect=False root空=True
