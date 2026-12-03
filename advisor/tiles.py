@@ -119,6 +119,21 @@ def suit_balance(hands, rules):
     return {s for s, n in cnt.items() if n > 0}, cnt
 
 
+#: 向听计算缓存（用户 12-03 性能修复）
+#   rank_discards 对 9~12 个候选 × winning/improving 反复调 shanten，
+#   cProfile 实测 _max_groups.f() 递归 23.7 万次/次决策，占 0.93s。
+_MG_CACHE = {}          # (cnts元组, n_kinds, max_groups) -> 2*面子+搭子
+_SHANTEN_CACHE = {}     # (cnts元组, n_kinds, n_melds) -> 向听数
+_CACHE_MAX = 60000
+
+
+def _cache_put(d, key, val):
+    if len(d) >= _CACHE_MAX:
+        for k2 in list(d)[: _CACHE_MAX // 2]:
+            d.pop(k2, None)
+    d[key] = val
+
+
 def _max_groups(c, n_kinds, max_groups=4):
     """在不占用将牌的前提下，最大化 2*面子数 + 搭子数（面子+搭子总数 <= max_groups）。
     约束：顺子/搭子必须同花色；刻子/顺子也算一个组。
@@ -127,6 +142,11 @@ def _max_groups(c, n_kinds, max_groups=4):
     max_groups 默认 4（无副露的标准型）。有 n 个副露时传 4-n：
     副露本身已经占掉了面子，手牌里只需要凑剩下的几组。
     """
+    # 缓存命中 → 直接返回（用户 12-03）
+    _ck = (tuple(int(x) for x in c), n_kinds, max_groups)
+    _hit = _MG_CACHE.get(_ck)
+    if _hit is not None:
+        return _hit
     best = [0]
 
     def f(k, m, t):
@@ -172,6 +192,7 @@ def _max_groups(c, n_kinds, max_groups=4):
         c[k] += 1
 
     f(0, 0, 0)
+    _cache_put(_MG_CACHE, _ck, best[0])
     return best[0]
 
 
@@ -191,6 +212,11 @@ def shanten_standard(cnts, n_kinds=27, n_melds=0):
           for i in range(n_kinds)]
     if not c0:
         return need * 2
+    # 缓存命中 → 直接返回（用户 12-03）
+    _sk = (tuple(c0), n_kinds, int(n_melds))
+    _shit = _SHANTEN_CACHE.get(_sk)
+    if _shit is not None:
+        return _shit
     best = need * 2
     # 将牌候选：任意 >=2 张的牌，外加 -1 表示"这手还没定将牌"
     cands = [-1] + [k for k in range(n_kinds) if c0[k] >= 2]
@@ -202,6 +228,7 @@ def shanten_standard(cnts, n_kinds=27, n_melds=0):
         v = need * 2 - _max_groups(c, n_kinds, max_groups=need) - j
         if v < best:
             best = v
+    _cache_put(_SHANTEN_CACHE, _sk, best)
     return best
 
 
