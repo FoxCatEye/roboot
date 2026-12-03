@@ -314,6 +314,12 @@ class PocoGameProvider:
         self.serial = serial
         self.screenshot_service = screenshot_service
         self.poco = PocoClient(host=host, port=port, timeout=timeout)
+        # **_find_by_path 结果缓存**（用户 12-03 性能修复）：
+        # key = (root树id, 路径元组)；树重新 dump 后 id 变化自然失效。
+        # cProfile 实测：一次 get_snapshot 300+ 次 _find_by_path，
+        # 全树 walk 137 万次 → 9~17 秒；缓存后同树同路径只搜一次。
+        self._fp_cache = {}
+        self._fp_cache_root = None
         self._connected = False
         self._screen_w = 0
         self._screen_h = 0
@@ -418,6 +424,9 @@ class PocoGameProvider:
             return None
         try:
             self._last_root = self.poco.get_root()
+            # 新树 → 清空路径缓存（旧树的结果不再有效）
+            self._fp_cache = {}
+            self._fp_cache_root = self._last_root
             return self._last_root
         except Exception:
             return None
@@ -445,9 +454,37 @@ class PocoGameProvider:
         return False
 
     def _find_by_path(self, root: dict, path: List[str]) -> List[dict]:
-        """按中文路径找所有匹配节点（末段）。"""
-        results: List[dict] = []
+        """按中文路径找所有匹配节点（末段）。
 
+        **结果缓存**（用户 12-03）：同一棵树、同一路径只搜一次。
+        key = (root 树 id, 路径元组)。root 被重新 dump 后 id 变化，
+        旧缓存全部失效（_dump 里已清）。
+        """
+        # 缓存命中
+        try:
+            _rk = id(root) if isinstance(root, dict) else 0
+            _ck = (_rk, tuple(path))
+            _hit = self._fp_cache.get(_ck)
+            if _hit is not None:
+                return _hit
+        except Exception:
+            _ck = None
+
+        results: List[dict] = []
+        self._find_by_path_raw(root, path, results)
+
+        # 写缓存（仅当 root 就是当前树的根时才可靠；
+        # 子树调用同样安全 —— id 唯一即可）
+        if _ck is not None:
+            try:
+                self._fp_cache[_ck] = results
+            except Exception:
+                pass
+        return results
+
+    def _find_by_path_raw(self, root: dict, path: List[str],
+                          results: List[dict]) -> None:
+        """原递归实现（无缓存，由 _find_by_path 包一层）。"""
         def walk(node: dict, idx: int) -> None:
             if idx >= len(path) or not isinstance(node, dict):
                 return          # 防御：children 里可能有 None（实测崩溃过）
@@ -515,7 +552,22 @@ class PocoGameProvider:
         return None
 
     def _find_button(self, root: dict, keywords: List[str]) -> Optional[dict]:
-        """全树找包含关键字文字的按钮节点（优先可点击）。"""
+        """全树找包含关键字文字的按钮节点（优先可点击）。
+
+        **结果缓存**（用户 12-03 性能修复）：同一棵树 + 同一组关键字
+        只搜一次。cProfile 实测一次 get_snapshot 调 655 次，
+        全树 _node_texts 81 万次占 8.6 秒。
+        """
+        try:
+            _rk = id(root) if isinstance(root, dict) else 0
+            _ck = (_rk, tuple(keywords))
+            _hit = self._fp_cache.get(_ck)
+            if _hit is not None:
+                return (_hit or None) if _hit else None
+            _miss_key = _ck
+        except Exception:
+            _ck = None
+            _miss_key = None
         best = None
         best_click = False
         for node in self._iter_nodes(root):
@@ -526,6 +578,12 @@ class PocoGameProvider:
                 if best is None or (clk and not best_click):
                     best = node
                     best_click = clk
+        if _miss_key is not None:
+            try:
+                # None 也缓存（用 False 标记区别于"未缓存"）
+                self._fp_cache[_miss_key] = best if best is not None else False
+            except Exception:
+                pass
         return best
 
     def _button_center_by_keywords(self, root: dict,
@@ -671,6 +729,18 @@ class PocoGameProvider:
         root = root if root is not None else self._dump()
         if not root:
             return "unknown"
+        # **结果缓存**（用户 12-03）：同一棵树界面类型必然相同；
+        # is_settle_screen -> detect_screen_root -> is_turn_prompt
+        # 互相递归调用 329 层，不缓存每层都全树扫一遍。
+        try:
+            _rk = id(root)
+            _ck = ("__screen__", _rk)
+            _hit = self._fp_cache.get(_ck)
+            if _hit is not None:
+                return _hit
+            _miss_key = _ck
+        except Exception:
+            _miss_key = None
         # 0) **幺地人结算**（用户 11-19 流程图，Ydr 系列面板）：
         #   YdrOverPanel    ：小局结算（nextbtn=继续 / alljiesuan=进入结算）
         #   YdrAllOverPanel ：大局结算（OneGame=再来一局）
@@ -786,8 +856,17 @@ class PocoGameProvider:
             return "playing"
         # 6) 兜底：手牌可识别
         if self._find_by_path(root, self.PATHS["hand"]):
-            return "playing"
-        return "unknown"
+            _sv = "playing"
+            if _miss_key is not None:
+                self._fp_cache[_miss_key] = _sv
+            return _sv
+        _sv = "unknown"
+        if _miss_key is not None:
+            try:
+                self._fp_cache[_miss_key] = _sv
+            except Exception:
+                pass
+        return _sv
 
     def deck_count(self, root: Optional[dict] = None) -> Optional[int]:
         """读取牌堆剩余牌数（Poco .../房间面板/桌面朝向/牌数）。
