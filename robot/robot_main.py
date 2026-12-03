@@ -585,6 +585,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         "INFO",
                         "调查员汇总各机器人上报 → 全域状态广播：%s"
                         % getattr(sch, "PHASE_NAMES", {}).get(_phase, _phase))
+                # **阶段判定权归调查员**（用户 12-03 bug2）：
+                # 机器人上报"疑似结算"事实 → 调查员确认阶段为"结算中"，
+                # 由**调查员**统一 begin_restart（机器人不再自行触发）。
+                if _phase == "settle" and not sch.is_restart_mode():
+                    self._emit_log(
+                        "INFO",
+                        "调查员确认：进入结算阶段 → 统一启动重开局流程")
+                    try:
+                        sch.begin_restart(self.robot.id)
+                    except Exception as _e:
+                        logger.debug("[调查员] begin_restart 失败：%s", _e)
                 else:
                     self._emit_log_throttled(
                         "INFO",
@@ -4978,10 +4989,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if screen in (self.SCREEN_SETTLE_JS,
                           self.SCREEN_BIGSETTLE_INVITE,
                           self.SCREEN_BIGSETTLE_NOINVITE):
-                self._emit_log("INFO", "兜底：检测到结算界面，转入重开局流程")
+                self._emit_log(
+                    "INFO", "兜底：检测到结算界面 → 上报调查员确认阶段")
+                # 阶段判定权归调查员（用户 12-03 bug2）
                 try:
                     if not self.scheduler.is_restart_mode():
-                        self.scheduler.begin_restart(self.robot.id)
+                        self._report_settle_fact()
                 except Exception:
                     pass
                 # **多设备视角**：本机没有可点按钮时，
@@ -6275,9 +6288,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         self.scheduler.clear_discards()
                     except Exception:
                         pass
-                    # 停止所有问询，所有人点「继续游戏」后重开
+                    # **阶段判定权归调查员**（用户 12-03 bug2）：
+                    # 本机只上报"疑似小局结束"事实，是否进入重开局
+                    # 由调查员确认阶段后统一启动。本机不再自行
+                    # begin_restart（否则 3 人局血战 1 人胡也会误进结算）。
                     try:
-                        self.scheduler.begin_restart(self.robot.id)
+                        self._report_settle_fact()
                     except Exception:
                         pass
                 else:
@@ -6545,6 +6561,61 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return pid == "yaodiren"
         except Exception:
             return False
+
+    def _handler_call(self, method: str, default):
+        """调用项目 handler 的可选方法（v1.4.171 修复：重构时被误删）。
+
+        Args:
+            method: handler 方法名（如 should_continue_blood_battle）
+            default: handler 未实现/异常时的回落 ——
+                     None 表示"调用方自己回落到旧逻辑"；
+                     传 callable 则调用之。
+
+        Returns: handler 返回值，或 default() 的结果。
+        """
+        try:
+            from robot.projects import (
+                get_handler as _gh, handler_implements as _hi,
+                HandlerContext as _HCtx,
+            )
+            _h = _gh(getattr(self.kb, "id", "") or "")
+            if _hi(_h, method):
+                _r = getattr(_h, method)(_HCtx(self))
+                return _r
+        except Exception as _e:
+            logger.debug("[项目隔离] handler.%s 异常（回落）：%s",
+                         method, _e)
+        try:
+            if callable(default):
+                return default()
+        except Exception as _e:
+            logger.debug("[项目隔离] default 回落异常：%s", _e)
+        return None
+
+    def _report_settle_fact(self) -> None:
+        """上报"疑似小局结束"事实给调查员（用户 12-03 bug2）。
+
+        机器人只负责决策和点击；阶段由调查员确定。
+        上报本机界面判定（screen_reports），调查员据此确认阶段，
+        决定是否 begin_restart 进入重开局流程。
+        """
+        sch = getattr(self, "scheduler", None)
+        if sch is None:
+            return
+        try:
+            scr = ""
+            if self._use_poco and self.poco_game is not None:
+                try:
+                    scr = self.poco_game.detect_screen()
+                except Exception:
+                    scr = ""
+            if scr:
+                sch.report_screen(self.robot.id, scr)
+        except Exception as e:
+            logger.debug("[上报结算事实] 失败：%s", e)
+        self._emit_log_throttled(
+            "INFO", "已上报画面事实（疑似小局结束），等待调查员确认阶段",
+            key="settle_fact", interval=8.0)
 
     def _ydr_handler_call(self, method: str, default):
         """调项目 handler 的幺地人判定方法（带回落，用户 12-01）。

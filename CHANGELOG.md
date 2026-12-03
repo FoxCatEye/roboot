@@ -1,3 +1,47 @@
+## [1.5.1] - 2026-12-03
+
+### 修复两个对局流程 bug（用户 17:37 实测报告）
+
+#### bug1：3 人局 1 人胡牌就进入结算（血战应继续）
+
+日志证据（17:36:50 / 17:37:31 两次）：机器人2 胡牌后 manager
+直接"进入重开局流程"，全体进结算。
+
+根因：robot_main.py 调 self._handler_call(...)，但这个方法
+根本不存在（项目隔离重构时只剩 _ydr_handler_call）
+-> AttributeError -> 被外层 except Exception: cb=False 吞掉
+-> 血战"继续对局"判定恒 False -> 走"本局结束"分支。
+
+修复：补回 _handler_call(method, default) 方法。
+
+验证：3 人局 robot_2 已胡 -> alive=2 -> should_continue=True
+
+#### bug2：阶段判定权归调查员（架构要求）
+
+用户明确：对局的机器人只负责决策和点击，阶段是由调查员确定的！
+
+改动（复用 v1.4.170 播报机制）：
+```
+机器人侧（3 处）：
+  · 胡牌路径：不再自行 begin_restart -> 只上报画面事实
+    （新方法 _report_settle_fact：detect_screen -> report_screen）
+  · 兜底"检测到结算界面"：同样只上报
+调查员侧：
+  · 汇总上报确认阶段="结算中"时，由调查员统一 begin_restart
+```
+
+#### 附带修复（扫描发现，防同类坑）
+
+方案A 内联时 4 个项目文件缺 import time（报听重试 sleep 用到）：
+mj_rongchang / mj_rongchang_yaojibian / mj_xuezhan / pdk
+实测异常：[报听] handler 异常：name 'time' is not defined
+已补齐 + AST 扫描全部 projects 模块确认无同类缺失。
+
+#### 测试总计 20 个文件 / 147 项断言，全 PASS
+
+注：本次需重启应用 + 重新打包。
+
+---
 ## [1.4.171] - 2026-12-03
 
 ### 性能修复：Poco 控件树解析缓存（单轮 29 秒 -> 0.87 秒）

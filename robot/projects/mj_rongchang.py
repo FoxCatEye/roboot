@@ -438,3 +438,4 @@ class RongchangMahjongHandler(ProjectHandler):
         except Exception:
             return False
         return alive >= self.BLOOD_MIN_ALIVE
+import time

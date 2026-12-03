@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 from robot.projects.base import HandlerContext, ProjectHandler
