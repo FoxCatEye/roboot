@@ -374,6 +374,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._baoting_done = False
         # 启动后界面检测：首次 step 时执行一次，记录当前处于什么界面
         self._startup_detected = False
+        # **启动判定已完成**标志（用户 12-03）：判定出 playing 后不再重复
+        self._startup_judged = False
         self._startup_screen = None
         # 胡牌后等待结算弹窗出现的最长时间（秒）与采样间隔。
         # 胡牌动画 + scrcpy 推流延迟会让「刚胡牌」的截图仍是牌桌画面，
@@ -645,6 +647,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         sch = getattr(self, "scheduler", None)
         if sch is None:
             return False
+        # **只判一次**（用户 10:23 修复）：判定出 playing（全员已在牌局、
+        # 无需派任何待办）后，启动判定阶段结束，不再每轮重复刷屏。
+        if getattr(self, "_startup_judged", False):
+            return False
         try:
             reports = sch.screen_reports()
         except Exception:
@@ -681,6 +687,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             % (stage, "；".join(
                 "%s=%s" % (rid, self.SCREEN_NAMES.get(scr, scr))
                 for rid, (scr, _ph) in sorted(per_robot.items()))))
+
+        # **playing = 全员已在牌局中，无需派任何待办**
+        #   → 启动判定完成，置标志结束，不再每轮重复（用户 10:23 修复）
+        if stage == "playing":
+            self._startup_judged = True
+            return True
 
         # 按阶段派待办：给需要操作的机器人
         for rid in sorted(exec_ids):

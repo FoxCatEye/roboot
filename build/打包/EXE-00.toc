@@ -66,7 +66,7 @@
  [],
  False,
  False,
- 1796349818,
+ 1796351443,
  [('runw.exe',
    'E:\\Test_project\\new-robot\\.python\\lib\\site-packages\\PyInstaller\\bootloader\\Windows-64bit-intel\\runw.exe',
    'EXECUTABLE')],
