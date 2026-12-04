@@ -599,12 +599,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     except Exception as _e:
                         logger.debug("[调查员] begin_restart 失败：%s", _e)
                 else:
-                    self._emit_log_throttled(
-                        "INFO",
-                        "调查员汇总：当前状态=%s（%d 个机器人已上报）"
-                        % (getattr(sch, "PHASE_NAMES", {}).get(_phase, _phase),
-                           len(_reports)),
-                        key="checker_summary", interval=15.0)
+                    # **稳定对局中保持安静**（用户 12-04）：
+                    #   旧逻辑每 15 秒刷"调查员汇总：当前状态=游戏中"，
+                    #   观感上是"调查员介入"正常对局。删掉它——阶段切换时
+                    #   上面的"全域状态广播"（_changed 分支）已记录，
+                    #   稳定对局中不再重复刷屏，让机器人自己问询。
+                    #   （publish_global_phase 照常调用，_global_phase 仍刷新，
+                    #    机器人兜底不受影响，只是不再每 15 秒打一条"游戏中"。）
+                    pass
             else:
                 # **还没人上报** → 提示调查员在等（用户 12-01：启动时
                 # 非游戏中也要有日志，说明调查员在运行）
