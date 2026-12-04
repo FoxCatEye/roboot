@@ -611,6 +611,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     "调查员已就绪，等待各机器人上报界面判定"
                     "（当前 %d 个上报）" % len(_reports),
                     key="checker_wait", interval=15.0)
+            # **启动统一判定**（用户 12-03 启动检测调整）：
+            #   各机器人上报启动界面 → 调查员按多数派判定全局阶段，
+            #   给需要操作的机器人派待办（点自己的按钮）。
+            try:
+                if self._checker_judge_startup():
+                    return None
+            except Exception as _e:
+                logger.debug("[调查员] 启动判定异常：%s", _e)
             # **流程图（用户 12-03）：调查员播报/推进/回退**
             #   · 前置阶段（ready/exchange/dingque）由调查员驱动：
             #     全员"动作完成"→ 推进下一阶段；任一"未检查到"→ 回退
@@ -625,6 +633,91 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     # 阶段推进顺序（用户 12-03 流程图）：
     #   准备 → 换三张 → 定缺 → 游戏中
     _PRE_PHASE_ORDER = ["ready", "exchange", "dingque"]
+
+    def _checker_judge_startup(self) -> bool:
+        """检查员**启动统一判定**（用户 12-03 启动检测调整）。
+
+        收集全部执行区机器人的启动界面上报，按多数派判定全局阶段，
+        再给需要操作的机器人派待办（点自己的按钮）。
+
+        Returns: True 表示本轮已判定并派发（调用方应结束本轮）。
+        """
+        sch = getattr(self, "scheduler", None)
+        if sch is None:
+            return False
+        try:
+            reports = sch.screen_reports()
+        except Exception:
+            reports = {}
+        # 只统计执行区机器人（调查员自己没有设备，不上报）
+        exec_ids = set(getattr(sch, "_exec", []) or [])
+        if not exec_ids:
+            return False
+
+        # 每台机器人的界面 → 全局阶段
+        per_robot = {}
+        counts = {}
+        for rid in exec_ids:
+            rep = reports.get(rid)
+            if not rep:
+                continue
+            scr = rep.get("screen", "")
+            ph = self._screen_to_phase(scr)
+            if not ph:
+                continue
+            per_robot[rid] = (scr, ph)
+            counts[ph] = counts.get(ph, 0) + 1
+        if not counts:
+            return False
+
+        # 多数派（平票按 settle > prepare > playing）
+        order = {"settle": 0, "prepare": 1, "playing": 2}
+        stage = sorted(counts.items(),
+                       key=lambda kv: (-kv[1], order.get(kv[0], 9)))[0][0]
+
+        self._emit_log(
+            "INFO",
+            "调查员启动判定：全局阶段=%s（%s）"
+            % (stage, "；".join(
+                "%s=%s" % (rid, self.SCREEN_NAMES.get(scr, scr))
+                for rid, (scr, _ph) in sorted(per_robot.items()))))
+
+        # 按阶段派待办：给需要操作的机器人
+        for rid in sorted(exec_ids):
+            if rid not in per_robot:
+                continue
+            scr, _ph = per_robot[rid]
+            label = self._startup_screen_to_task(scr)
+            if label:
+                try:
+                    sch.push_robot_task(
+                        rid, label, self._startup_device_index(rid),
+                        "调查员判定：当前为%s阶段，需要点击「%s」"
+                        % (stage, label))
+                except Exception as _e:
+                    logger.debug("[启动判定] 派待办失败：%s", _e)
+        return True
+
+    def _startup_screen_to_task(self, screen: str) -> str:
+        """启动界面 → 该机器人在此阶段应点的按钮（无需操作返回空）。"""
+        return {
+            "ready": "准备",
+            "settle_continue": "继续游戏",
+            "settle_jiesuan": "结算",
+            "bigsettle_invite": "同意",
+            "bigsettle_noinvite": "结算",
+        }.get(screen, "")
+
+    def _startup_device_index(self, robot_id: str):
+        """取机器人绑定的首个模拟器索引（供待办带上下文）。"""
+        try:
+            rob = getattr(self.scheduler, "_robots", {}).get(robot_id)
+            idxes = getattr(rob, "emulator_indexes", None) or []
+            if idxes:
+                return idxes[0]
+        except Exception:
+            pass
+        return None
 
     def _checker_drive_pre_phases(self) -> None:
         """调查员驱动前置阶段：推进 / 回退 / 播报。"""
@@ -5102,64 +5195,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._startup_screen = screen
         self._startup_detected = True
 
-        # 按检测结果执行对应动作
+        # **上报本机界面状态给调查员**（用户 12-03 启动检测调整）：
+        #   绑定设备的机器人把自身界面状态告诉调查员，
+        #   由调查员统一判定后通知对应机器人执行。
+        #   机器人只负责决策和点击，阶段由调查员确定。
+        #   本机不再自行判断界面类型并直接执行动作。
         try:
-            if screen == self.SCREEN_READY:
-                # 准备界面：直接点「准备」
-                if self._click_other_button("zhunbei", "准备",
-                                            region_rect=self._ready_area()):
-                    self._emit_log("INFO", "启动检测为准备界面，已点击「准备」")
-                    try:
-                        if self.scheduler.mark_ready_done(self.robot.id):
-                            self._clear_melds("新的大局开始，清空副露")
-                            try:
-                                self.scheduler.clear_discards()
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-            elif screen == self.SCREEN_EXCHANGE:
-                # **必须遵守开关**（用户 11-16）：detect 现在即使未启用也会
-                # 返回 exchange（为了让日志能说清"检测到了但跳过"），
-                # 所以这里要自己判断，未启用就不去点换牌。
-                if self._need_exchange():
-                    self._emit_log("INFO", "启动检测为换三张界面，开始选择交换牌")
-                    self._step_exchange()
-                else:
-                    self._emit_log(
-                        "INFO", "启动检测为换三张界面，但「换三张」未启用 → 跳过")
-            elif screen == self.SCREEN_DINGQUE:
-                if self._need_dingque():
-                    self._emit_log("INFO", "启动检测为定缺界面，开始选择打缺花色")
-                    self._step_dingque()
-                else:
-                    self._emit_log(
-                        "INFO", "启动检测为定缺界面，但当前不需要定缺 → 跳过")
-            elif screen in (self.SCREEN_SETTLE_CONTINUE,
-                            self.SCREEN_SETTLE_JS,
-                            self.SCREEN_BIGSETTLE_INVITE,
-                            self.SCREEN_BIGSETTLE_NOINVITE):
-                # 结算类界面：交给重开局流程处理
-                self._emit_log("INFO", "启动检测为结算界面，交由重开局流程处理")
-                try:
-                    # **全局准备状态**：进入小局结算 → 全体置为未准备。
-                    # 用户需求：只要有机器人检测到进入小局结算界面，
-                    # 全场就统一为"未准备"，然后各机各自点自己的按钮。
-                    if screen in (self.SCREEN_SETTLE_CONTINUE,
-                                  self.SCREEN_SETTLE_JS):
-                        self.scheduler.reset_ready_state(
-                            "检测到小局结算界面")
-                    if not self.scheduler.is_restart_mode():
-                        self.scheduler.begin_restart(self.robot.id)
-                    # **精确分发**（用户 16:12）：
-                    #   扫描全部设备，把已准备的直接标记完成，
-                    #   只通知还需要点按钮的那台机器人，
-                    #   而不是让全体再各自重新检查一遍。
-                    self._distribute_by_device_state()
-                except Exception:
-                    pass
+            if self.scheduler is not None:
+                self.scheduler.report_screen(self.robot.id, screen)
         except Exception as ex:
-            logger.debug("[界面检测] 启动动作异常：%s", ex)
+            logger.debug("[界面检测] 上报调查员失败：%s", ex)
+        self._emit_log(
+            "INFO", "已上报启动界面状态（%s）给调查员，等待统一判定"
+            % self.SCREEN_NAMES.get(screen, screen))
         return None
 
     def _step_probe(self) -> Optional[Decision]:
