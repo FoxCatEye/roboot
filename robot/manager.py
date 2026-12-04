@@ -625,6 +625,12 @@ class RobotManager:
         if new_q and new_q != self._turn_queue:
             self._turn_queue = new_q
             self._turn_lock.notify_all()
+        # **诊断**（用户 16:00）：robot_3(庄家) 没被问询出牌。
+        # 打印重排后的轮转队列 + _play_order + _exec，定位庄家为何被排除。
+        import logging as _lg
+        _lg.getLogger(__name__).info(
+            "[诊断/轮转] 重排队列=%s | _play_order=%s | _exec=%s",
+            new_q, self._play_order[-8:], list(self._exec))
 
     # ------------------------------------------------------------------
     # 麻将默认问询顺序（用户 12-01）
