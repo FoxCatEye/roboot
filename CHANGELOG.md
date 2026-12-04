@@ -1,3 +1,53 @@
+## [1.5.10] - 2026-12-04
+
+### 修复：换三张已开局后调查员二次触发 begin_restart 把机器人拉回 check（用户 12-04）
+
+**现象**（14:14 实测）：
+```
+14:14:49 全员点完「继续游戏」3/3 → 重开局结束（_restart_mode=False）
+14:14:49 机器人3 进入【换三张】并点确定
+14:14:49 机器人4 调查员确认：进入结算阶段 → 又触发 begin_restart
+14:14:50 机器人3 重开局流程：阶段=check  ← 被拉回 check！
+        → 错过自己的换三张回合 → 换三张卡住
+```
+
+#### 根因
+
+`begin_restart` 的守卫是 `if self._restart_mode: return`——只在非重开局
+模式生效。重开局一结束 `_restart_mode=False`，守卫失效。
+
+此时残留的 settle 上报（上一局的）让调查员 `_consensus_phase_from_reports`
+按多数派又判成 settle → 二次 `begin_restart` → 把已进换三张的机器人
+拉回 check。
+
+#### 修复
+
+调查员触发 `begin_restart` 前加 **"是否已过结算"守卫**：
+```
+若当前任一机器人上报 exchange/dingque（前置阶段已开局）
+  → 跳过 begin_restart
+  换三张/定缺已开局 = 结算早结束了，不能二次拉回 check
+```
+
+```
+if _phase == "settle" and not sch.is_restart_mode():
+    扫当前上报，若有 exchange/dingque → 跳过 begin_restart
+    否则 → 正常触发
+```
+
+#### 不影响正常结算触发
+
+真正的结算界面不会同时报 exchange/dingque，守卫不触发。
+只挡住"换三张已开局后的二次 begin_restart"。
+
+#### 测试总计 22 个文件 / 149 项断言，全 PASS
+
+#### 打包
+
+按正式约定打包到 `Release/1.5.10/`，check_package.py 11 项全通过。
+版本号：1.5.9 -> 1.5.10（小版本迭代，bug 修复无特别说明）。
+
+---
 ## [1.5.9] - 2026-12-04
 
 ### 修正：v1.5.8 诊断日志不可见（C 路径误设 debug）

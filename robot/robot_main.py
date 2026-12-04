@@ -591,13 +591,32 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 机器人上报"疑似结算"事实 → 调查员确认阶段为"结算中"，
                 # 由**调查员**统一 begin_restart（机器人不再自行触发）。
                 if _phase == "settle" and not sch.is_restart_mode():
-                    self._emit_log(
-                        "INFO",
-                        "调查员确认：进入结算阶段 → 统一启动重开局流程")
+                    # **"是否已过结算"守卫**（用户 12-04）：
+                    #   重开局刚结束的瞬间，残留 settle 上报可能让上面
+                    #   _consensus 仍判成 settle。但若已有机器人上报
+                    #   exchange/dingque（前置阶段已开局），说明结算早结束了，
+                    #   不能二次 begin_restart 把它们拉回 check（实测 14:14
+                    #   机器人3 已点换三张确定却被拉回 check，错过换三张回合）。
+                    _past_settle = False
                     try:
-                        sch.begin_restart(self.robot.id)
-                    except Exception as _e:
-                        logger.debug("[调查员] begin_restart 失败：%s", _e)
+                        for _rep in (sch.screen_reports() or {}).values():
+                            if _rep.get("screen") in ("exchange", "dingque"):
+                                _past_settle = True
+                                break
+                    except Exception:
+                        _past_settle = False
+                    if _past_settle:
+                        logger.info(
+                            "[调查员] 已有机器人进入换三张/定缺（前置阶段已开局），"
+                            "跳过二次 begin_restart（残留 settle 上报是上一局的）")
+                    else:
+                        self._emit_log(
+                            "INFO",
+                            "调查员确认：进入结算阶段 → 统一启动重开局流程")
+                        try:
+                            sch.begin_restart(self.robot.id)
+                        except Exception as _e:
+                            logger.debug("[调查员] begin_restart 失败：%s", _e)
                 else:
                     # **稳定对局中保持安静**（用户 12-04）：
                     #   旧逻辑每 15 秒刷"调查员汇总：当前状态=游戏中"，
