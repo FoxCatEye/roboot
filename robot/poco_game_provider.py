@@ -714,8 +714,11 @@ class PocoGameProvider:
 
     # ---------------- 识别（替代识图） ----------------
     def is_turn_prompt(self, root: Optional[dict] = None) -> bool:
+        import time as _diag_t
+        _t0 = _diag_t.time()
         root = root if root is not None else self._dump()
         if not root:
+            logger.warning("[诊断/请出牌] dump 为空 → False（Poco 树没取到）")
             return False
         # **结算界面直接返回 False**（bug 修复 12-03 实测 12:42）：
         # 结算面板只**覆盖**牌桌，牌局控件在 Poco 树里仍然 visible=True
@@ -723,12 +726,28 @@ class PocoGameProvider:
         # 会被下面的兜底全树搜索误命中 → 机器人1 在结算界面却
         # 判定"已回到牌局" → 提前结束重开局流程 → 卡死在结算界面。
         if self.is_settle_screen(root):
+            logger.warning("[诊断/请出牌] is_settle_screen=True → False"
+                           "（结算误判？请出牌可见却当结算界面）")
             return False
         tips = self._find_by_path(root, self.PATHS["turn_tip"])
         if tips:
-            return self._texts_contain(tips, "请出牌")
+            _hit = self._texts_contain(tips, "请出牌")
+            if not _hit:
+                _txts = [str(n.get("text") or n.get("name") or "")
+                         for n in tips[:5]]
+                logger.warning("[诊断/请出牌] turn_tip 路径命中 %d 节点"
+                               "但文本不含'请出牌'：%s → False",
+                               len(tips), _txts)
+            return _hit
         # 兜底：全树找「请出牌」
-        return self._button_center_by_keywords(root, ["请出牌"]) is not None
+        _fb = self._button_center_by_keywords(root, ["请出牌"]) is not None
+        if not _fb:
+            # 不是自己回合时这里每次都 False（正常），降 debug 防刷屏。
+            # 只有"该自己出牌却判 False"才是异常，那要看 GUI 日志上下文。
+            logger.debug("[诊断/请出牌] turn_tip 未命中 + 全树兜底"
+                         "也未找到'请出牌' → False（耗时 %.2fs）",
+                         _diag_t.time() - _t0)
+        return _fb
 
     # ---- 结算界面：牌桌被覆盖，不做牌张识别（用户 11-10 方案A）----
     _SETTLE_SCREENS = ("settle_continue", "settle_jiesuan",
