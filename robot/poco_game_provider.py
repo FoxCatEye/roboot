@@ -10,7 +10,7 @@
   小局结算: .../OverPanel/内容区/Btns
   邀请弹窗: 画布/面板区/RoomInvitePanel/Contens/Item/InBtns
   准备: .../Waits/Btns
-  请出牌文字: .../游戏/StatesTop/Tips/内容区
+  请出牌文字: .../游戏/Tips/内容区
   已准备: .../Waits/States/下方/State
 """
 from __future__ import annotations
@@ -66,7 +66,11 @@ class PocoGameProvider:
         "ready": ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
                   "房间面板", "Waits", "Btns"],
         "turn_tip": ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
-                     "房间面板", "游戏", "StatesTop", "Tips", "内容区"],
+                     "房间面板", "游戏", "Tips", "内容区"],
+        # **兼容旧路径**（部分版本有 StatesTop 层）：主路径优先，
+        # is_turn_prompt 里若主路径没命中会再试这个（见 _turn_tip_paths）。
+        "turn_tip_alt": ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
+                         "房间面板", "游戏", "StatesTop", "Tips", "内容区"],
         "ready_state": ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
                         "房间面板", "Waits", "States", "下方", "State"],
         "mo_card": ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
@@ -730,6 +734,10 @@ class PocoGameProvider:
                            "（结算误判？请出牌可见却当结算界面）")
             return False
         tips = self._find_by_path(root, self.PATHS["turn_tip"])
+        # **兼容旧路径**（用户 12-04）：主路径（无 StatesTop）没命中时，
+        # 试 alt 路径（有 StatesTop），兼容两种游戏版本。
+        if not tips and "turn_tip_alt" in self.PATHS:
+            tips = self._find_by_path(root, self.PATHS["turn_tip_alt"])
         if tips:
             _hit = self._texts_contain(tips, "请出牌")
             if not _hit:
