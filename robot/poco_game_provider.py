@@ -996,6 +996,27 @@ class PocoGameProvider:
         ops = self._find_by_path(root, self.PATHS["operate"])
         if ops:
             names = self._action_names(ops)
+            # **诊断**（用户 12-04）：机器人3 检测不到碰(Peng)按钮。
+            # 打印操作区实际节点名（name + payload.name）与收集到的 names，
+            # 定位 Peng 是否存在、名字在哪个字段，以及 Peng→pong 映射是否生效。
+            # 节流 5s 防刷屏。纯加日志，不改逻辑。
+            try:
+                import time as _diag_at
+                _now_at = _diag_at.time()
+                _last_at = getattr(self, "_diag_action_ts", 0.0)
+                if _now_at - _last_at > 5.0:
+                    self._diag_action_ts = _now_at
+                    _samples = []
+                    for _o in ops:
+                        for _sub in self._iter_nodes(_o):
+                            _pl = _sub.get("payload") or {}
+                            _samples.append("%s|%s" % (
+                                _sub.get("name") or "", _pl.get("name") or ""))
+                    logger.info(
+                        "[诊断/操作区] 节点%d个 names=%s 样本(name|payload.name)=%s",
+                        len(ops), sorted(names), _samples[:12])
+            except Exception:
+                pass
             for nm, act in (("Hu", "hu"), ("Gang", "gang"),
                             ("Peng", "pong"), ("Chi", "chi")):
                 if nm in names:

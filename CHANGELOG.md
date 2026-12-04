@@ -1,3 +1,43 @@
+## [1.5.15] - 2026-12-04
+
+### 诊断日志：定位机器人3 检测不到碰(Peng)按钮（用户 18:0x）
+
+**现象**：机器人3 连续多轮"未检测到操作按钮或「请出牌」"，
+但用户确认设备上当时有「碰」按钮（路径 `.../游戏/Operate/下方/Peng`）。
+
+#### 实测（直接 dump 真机 Poco 控件树，端口 5003）
+
+```
+Operate 子树：Operate → Down → Guo, Peng
+Peng 节点：name='Peng' payload.name='Peng' clickable=True pos=[0.6868, 0.62]
+_cn_word('Down') = '下方'   ← 路径里写"下方"能匹配真实 Down 节点，路径没问题
+detect_action = 'pong'                          ← Peng→pong 识别正确
+action_button_center('pong') = (1607, 669)      ← 定位正常（屏幕 2340x1080）
+```
+
+**结论**：识别成 pong 是**正确设计**（`_ACT_BY_NAME` 把 Peng 映射成 pong，
+`action_button_center` 再用 `pong→Peng` 反查定位）。控件树里 Peng 存在、
+能识别、能定位。整条链路在 dump 数据上全部正常。
+
+#### 诊断日志（`poco_game_provider.py`，纯加日志不改逻辑）
+
+`detect_action` 里加 `[诊断/操作区]` 日志（节流 5s）：
+```
+[诊断/操作区] 节点N个 names=[...] 样本(name|payload.name)=[...]
+```
+打印运行时应用**真实看到**的操作区节点名（name + payload.name），
+下次复现时对比：为什么运行时没识别到 Peng（是节点不在、名字不同、还是别的）。
+
+用途：区分"代码逻辑问题"还是"运行时时机/数据差异"。
+
+#### 测试总计 22 个文件 / 149 项断言，全 PASS
+
+#### 打包
+
+按正式约定打包到 `Release/1.5.15/`，check_package.py 11 项全通过。
+版本号：1.5.14 -> 1.5.15（小版本迭代，诊断日志无特别说明）。
+
+---
 ## [1.5.14] - 2026-12-04
 
 ### 修复：请出牌 Poco 路径错误导致识别不到（用户 17:19）
