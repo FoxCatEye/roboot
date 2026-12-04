@@ -2270,6 +2270,14 @@ class RobotManager:
         self._stage_expected = set()
         self._stage_started_ts = 0.0
         self._stage_notified = set()
+        # **清空界面上报**（用户 10:33 修复）：
+        #   重开局完成 = 上一局彻底结束。各机器人残留的 settle 上报
+        #   （max_age=10s 内仍有效）会让调查员又判成"settle" ->
+        #   再次 begin_restart -> 无限循环。这里一并清空，
+        #   让调查员等各机器人在新局重新上报后再判定。
+        #   注意：本方法已持有 _notify_cv，不能调 clear_screen_reports()
+        #   （会重入死锁），直接清字典。
+        self._screen_reports = {}
         self._notify_gen += 1
         self._notify_cv.notify_all()
         with self._turn_lock:
