@@ -94,6 +94,19 @@ class RongchangMahjongHandler(ProjectHandler):
         loop = ctx.loop
         if loop is None:
             return None
+
+        # **设置麻将默认问询顺序**（用户 12-04）：庄家在全员准备后、换三张前
+        #   就能确定。旧触发点在"换三张确认后"，那时 Zhuang 标记可能不可见
+        #   → mj_banker_side 返回 "" → 座位顺序没设置 → 轮转退回 _exec 顺序
+        #   （实测 16:00 顺序是 3→1→2 而非 庄→下→上）。现提前到换三张开始时触发。
+        #   带一次性守卫，避免每步重复触发。
+        if not getattr(self, "_mj_order_setup_done", False):
+            self._mj_order_setup_done = True
+            try:
+                loop._mj_setup_play_order("换三张开始")
+            except Exception as ex:
+                logger.debug("[换三张] 设置默认问询顺序异常：%s", ex)
+
         # 已点过确定：不再重复点击（等待逻辑由 _check_pre_game_phases 外层负责）
         #
         # **二次确认**（bug 修复 12-01）：标志为 True 时**再查一次 Ok**——
