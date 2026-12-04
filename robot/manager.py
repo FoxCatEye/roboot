@@ -2199,7 +2199,14 @@ class RobotManager:
 
         Returns: True 表示所有机器人都准备好了。
         """
+        import time as _diag_t
+        _t0 = _diag_t.time()
+        logger.info("[诊断] mark_ready_done 入口：%s（waiting _notify_cv）", robot_id)
         with self._notify_cv:
+            _t1 = _diag_t.time()
+            if _t1 - _t0 > 0.3:
+                logger.warning("[诊断] mark_ready_done：%s 抢 _notify_cv 锁耗时 %.2fs"
+                               "（锁被别的线程长期持有？）", robot_id, _t1 - _t0)
             in_restart = (self._restart_phase == PHASE_READY)
             in_pre = (getattr(self, "_pre_phase", "") == "ready")
             # **没有阶段时也要记账**（用户 17:43）：
@@ -2225,10 +2232,14 @@ class RobotManager:
             if need - self._ready_done:
                 self._notify_gen += 1
                 self._notify_cv.notify_all()
+                logger.info("[诊断] mark_ready_done：%s 返回 False（还差 %d 个），耗时 %.2fs",
+                            robot_id, len(need - self._ready_done), _diag_t.time() - _t0)
                 return False
             # 全员完成
             if in_pre:
                 self._pre_phase = ""
+        logger.info("[诊断] mark_ready_done：%s 全员就绪，耗时 %.2fs",
+                    robot_id, _diag_t.time() - _t0)
         if in_restart:
             with self._notify_cv:
                 self._finish_restart_locked()
@@ -2252,6 +2263,10 @@ class RobotManager:
 
     def _finish_restart_locked(self) -> None:
         """结束重开局流程并重置调度（调用方需持有 _notify_cv）。"""
+        import time as _diag_t
+        _t0 = _diag_t.time()
+        logger.info("[诊断] _finish_restart_locked 入口（已持 _notify_cv，"
+                    "即将抢 _turn_lock）")
         self._restart_phase = ""
         self._restart_mode = False
         self._restart_remaining = set()
@@ -2285,6 +2300,10 @@ class RobotManager:
             self._first_actor = None
             self._turn_owner = None
             self._turn_lock.notify_all()
+        _t1 = _diag_t.time()
+        if _t1 - _t0 > 0.3:
+            logger.warning("[诊断] _finish_restart_locked：抢 _turn_lock 耗时 %.2fs"
+                           "（锁顺序反转/被长期持有？）", _t1 - _t0)
         # 修复：重开局结束 = 新一局开始，清掉所有机器人 loop 上的
         # 「已上报本步完成」标记。否则机器人2 上报「继续游戏」后
         # _stage_reported_once 一直 True，每次 step 在开头直接 return
