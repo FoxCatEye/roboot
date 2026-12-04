@@ -742,11 +742,16 @@ class PocoGameProvider:
         # 兜底：全树找「请出牌」
         _fb = self._button_center_by_keywords(root, ["请出牌"]) is not None
         if not _fb:
-            # 不是自己回合时这里每次都 False（正常），降 debug 防刷屏。
-            # 只有"该自己出牌却判 False"才是异常，那要看 GUI 日志上下文。
-            logger.debug("[诊断/请出牌] turn_tip 未命中 + 全树兜底"
-                         "也未找到'请出牌' → False（耗时 %.2fs）",
-                         _diag_t.time() - _t0)
+            # **关键诊断路径**（用户 12-04）：卡死时"请出牌可见却判 False"
+            # 走的就是这条（turn_tip 未命中 + 兜底也未找到）。
+            # 用节流 INFO（10s）——既能在 app.log 看到，又不每轮刷屏。
+            _now = _diag_t.time()
+            _last = getattr(self, "_diag_turnprompt_ts", 0.0)
+            if _now - _last > 10.0:
+                self._diag_turnprompt_ts = _now
+                logger.info("[诊断/请出牌] turn_tip 未命中 + 全树兜底"
+                            "也未找到'请出牌' → False（耗时 %.2fs）",
+                            _diag_t.time() - _t0)
         return _fb
 
     # ---- 结算界面：牌桌被覆盖，不做牌张识别（用户 11-10 方案A）----
