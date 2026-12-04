@@ -62,7 +62,9 @@ def test_playing_sets_flag_and_stops():
 
 
 def test_prepare_stage_still_dispatches():
-    """准备阶段（非 playing）不置标志，仍会判定派待办。"""
+    """准备阶段（非 playing）第一次判定仍派待办，但置标志只判一次。"""
+    # 用户 12-04 出入2：启动判定只做一次（无论阶段），不再限定 playing。
+    # 旧逻辑只在 playing 置标志 -> prepare/exchange 每轮重复判定刷屏。
     from robot.robot_main import RobotLoop
     m = _mgr(2)
     tasks = []
@@ -73,9 +75,15 @@ def test_prepare_stage_still_dispatches():
     p = _panel(m)
     r = RobotLoop._checker_judge_startup(p)
     assert r is True
-    assert p._startup_judged is False, \
-        "准备阶段不应置 playing 标志，实际 %s" % p._startup_judged
+    # 新行为：第一次判定（无论阶段）就置标志，之后不再重复
+    assert p._startup_judged is True, \
+        "第一次判定后应置标志（只判一次），实际 %s" % p._startup_judged
     assert len(tasks) == 2, "两台都应派'准备'待办，实际 %d" % len(tasks)
+    # 第二次调用：已判定过 -> 返回 False，不再派待办
+    tasks.clear()
+    second = RobotLoop._checker_judge_startup(p)
+    assert second is False, "第二次应返回 False（已判定过），实际 %s" % second
+    assert len(tasks) == 0, "第二次不应再派待办，实际 %d" % len(tasks)
 
 
 def main():

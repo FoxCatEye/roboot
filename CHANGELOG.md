@@ -1,3 +1,54 @@
+## [1.5.11] - 2026-12-04
+
+### 按流程图对齐：3 处改动（用户 12-04 对比流程.xmind）
+
+对比流程.xmind 与代码，发现 3 处出入，按用户确认的方案修正：
+
+#### 出入1：超时催办 2s vs 流程图 5s
+**保持代码 2s**（更快催办），流程图当参考。不改代码。
+
+#### 出入2：启动判定只做一次（去掉持续刷屏）
+**问题**：`_checker_judge_startup` 只在判定出 playing 时置
+`_startup_judged=True`。prepare/exchange 阶段永远到不了 playing
+→ 每轮重复判定刷屏（实测 14:41 "调查员启动判定"每秒一条），
+且本方法返回 True 会提前 return，遮蔽 `_checker_drive_pre_phases`。
+
+**修复**：第一次判定（无论阶段）后就置 `_startup_judged=True`，
+之后阶段推进全交给 `_checker_drive_pre_phases`
+（全员动作完成→推进 / 未检查到→回退）。不再每轮重复判定。
+
+#### 出入3：调查员就是检查员（固定不绑定设备）
+**问题**：`begin_restart` 从执行区（robot_1/2/3，有设备）随机选一个当
+检查员，与"调查员=固定 robot_4 不绑定设备"冲突。
+
+**修复（方案A）**：
+```
+1. begin_restart 固定 _checker = 调查员（_checker_only，robot_4）
+2. _step_check_screen 非检查员分支：robot_1/2/3 各自用 Poco 自检并上报
+   - settle_continue → 推进 check→continue + 点「继续游戏」+ 上报 ready_done
+   - settle_jiesuan/bigsettle → 上报（调查员驱动大局结算）
+   - ready/ready_done → 上报 ready_done
+   - playing → 结束重开局
+   - 都没检测到 → 上报 unknown（需回退）
+3. 调查员（_step_checker_only）靠上报汇总判定，驱动推进/回退
+```
+**避免死锁**：调查员无设备、走 `_step_checker_only` 到不了
+`_step_check_screen` 的设备判定；改由 robot_1/2/3 自检上报，
+调查员靠上报判定（不再依赖检查员设备直判）。
+
+#### 测试更新
+
+`test_startup_judge_once.py` 的 `test_prepare_stage_still_dispatches`
+断言更新：第一次判定（无论阶段）就置标志 + 仍派待办 + 第二次停止。
+
+#### 测试总计 22 个文件 / 149 项断言，全 PASS
+
+#### 打包
+
+按正式约定打包到 `Release/1.5.11/`，check_package.py 11 项全通过。
+版本号：1.5.10 -> 1.5.11（小版本迭代，按流程图对齐无特别说明）。
+
+---
 ## [1.5.10] - 2026-12-04
 
 ### 修复：换三张已开局后调查员二次触发 begin_restart 把机器人拉回 check（用户 12-04）

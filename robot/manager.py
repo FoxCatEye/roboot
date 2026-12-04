@@ -1136,9 +1136,18 @@ class RobotManager:
             self._again_confirm_by = ""
             self._continue_any_clicked = False
             self._ready_done = set()
-            # 随机挑一个机器人当「检查员」，由它判断界面类型后通知其他人
-            pool = sorted(self._exec)
-            self._checker = pool[random.randint(0, len(pool) - 1)] if pool else robot_id
+            # **调查员就是检查员**（用户 12-04 出入3）：
+            #   旧逻辑从执行区随机选一个当检查员。现固定用调查员
+            #   （_checker_only，robot_4，不绑定设备）当检查员。
+            #   调查员靠各机器人上报判定界面类型，不靠自己设备
+            #   （它没设备，走 _step_checker_only 靠上报汇总）。
+            _co = getattr(self, "_checker_only", "") or ""
+            if _co:
+                self._checker = _co
+            else:
+                # 没指定调查员时退回随机选（兼容未配置调查员的场景）
+                pool = sorted(self._exec)
+                self._checker = pool[random.randint(0, len(pool) - 1)] if pool else robot_id
             if robot_id:
                 self._restart_remaining.add(robot_id)
             self._notify_gen += 1

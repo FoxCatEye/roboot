@@ -709,10 +709,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 "%s=%s" % (rid, self.SCREEN_NAMES.get(scr, scr))
                 for rid, (scr, _ph) in sorted(per_robot.items()))))
 
-        # **playing = 全员已在牌局中，无需派任何待办**
-        #   → 启动判定完成，置标志结束，不再每轮重复（用户 10:23 修复）
+        # **启动判定只做一次**（用户 12-04 出入2）：
+        #   旧逻辑只在 stage=='playing' 时置 _startup_judged=True，
+        #   prepare/exchange 阶段永远到不了 playing -> 每轮重复判定刷屏
+        #   （实测 14:41 "调查员启动判定"每秒一条），且本方法返回 True
+        #   会提前 return，遮蔽 _checker_drive_pre_phases。现改为：
+        #   第一次判定（无论阶段）后就置标志结束，之后阶段推进全交给
+        #   _checker_drive_pre_phases（全员动作完成->推进/未检查到->回退）。
+        self._startup_judged = True
+
+        # playing = 全员已在牌局中，无需派任何待办
         if stage == "playing":
-            self._startup_judged = True
             return True
 
         # 按阶段派待办：给需要操作的机器人
@@ -3088,28 +3095,61 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         # 已准备界面：说明本机该走的流程已走完
                         break
                     time.sleep(0.3)
-            if _settle_seen:
-                # 确实是结算界面 → 交给检查员判定，本机正常等待
+            # **自检 + 上报**（用户 12-04 方案A）：调查员是检查员（无设备），
+            # robot_1/2/3 各自用 Poco 自检并上报自身状态给调查员，
+            # 不再等检查员设备判定（调查员走 _step_checker_only 到不了这里）。
+            _sc = "unknown"
+            try:
+                _sc = self.poco_game.detect_screen() if self.poco_game else "unknown"
+            except Exception:
+                _sc = "unknown"
+            
+            if _sc == "settle_continue":
+                # 小局结算界面（有「继续游戏」）→ 点「继续游戏」→ 上报已点继续游戏
+                # **推进 check->continue**（用户 12-04）：旧逻辑由检查员
+                #   checker_found_continue 推进；现检查员是无设备的调查员，
+                #   由检测到继续游戏的机器人推进（幂等，重复调无害）。
                 try:
-                    self._wait_for_check()
+                    sch.checker_found_continue(self.robot.id)
+                except Exception as _e:
+                    logger.debug("[重开局] 推进 continue 失败：%s", _e)
+                if self._try_continue_button():
+                    self._continue_done = True
+                    try:
+                        sch.mark_continue_done(self.robot.id)
+                    except Exception:
+                        pass
+                    try:
+                        sch.report_screen(self.robot.id, "ready_done")
+                    except Exception:
+                        pass
+            elif _sc in ("settle_jiesuan", "bigsettle_invite", "bigsettle_noinvite"):
+                # 大局结算界面 → 上报，调查员驱动大局结算流程
+                try:
+                    sch.report_screen(self.robot.id, _sc)
                 except Exception:
                     pass
-                return None
-            if self._looks_like_playing_now():
-                self._emit_log(
-                    "INFO",
-                    "重开局检查：本机界面已是牌局中，结束重开局流程")
+            elif _sc in ("ready", "ready_done"):
+                # 已准备界面 → 上报已点继续游戏（本步已完成）
+                try:
+                    sch.report_screen(self.robot.id, "ready_done")
+                except Exception:
+                    pass
+            elif self._looks_like_playing_now():
+                # 已是牌局中 → 结束重开局流程
+                self._emit_log("INFO", "重开局检查：本机界面已是牌局中，结束重开局流程")
                 try:
                     sch.finish_restart("非检查员发现界面已回到牌局")
                 except Exception as e:
                     logger.debug("[重开局] 结束失败：%s", e)
                 self._continue_done = False
                 self._reset_fail()
-                return None
-            try:
-                self._wait_for_check()
-            except Exception:
-                pass
+            else:
+                # 未检查到 → 上报 unknown（需回退）
+                try:
+                    sch.report_screen(self.robot.id, "unknown")
+                except Exception:
+                    pass
             return None
 
         # 胡牌到结算弹窗弹出之间有动画延迟，且 scrcpy 推流有 1~2 帧滞后，
