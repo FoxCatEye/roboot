@@ -1,3 +1,58 @@
+## [1.5.16] - 2026-12-04
+
+### 修复：撤销步骤级 dump 缓存（导致请出牌/碰检测不到，用户 22:11）
+
+**现象**：机器人1/2/3 频繁"未检测到操作按钮或「请出牌」"，
+即使屏幕上明明有请出牌/碰按钮。用户 22:11 确认机器人1有请出牌。
+
+#### 根因：v1.5.6 引入的步骤级 dump 缓存有致命缺陷
+
+```
+begin_step_dump_scope() 在 _step_inner 开始时开启缓存，
+但 end_step_dump_scope() 从未被调用（全局搜索确认）→
+_step_dump_scope 永久 True、_step_dump_root 永久缓存旧树 →
+后续所有 _dump() 都返回这棵【陈旧控件树】
+→ 请出牌/碰按钮出现后读到的还是几秒前的旧树（那时没有）→ 检测不到
+```
+
+#### 证据（实机 dump 对比）
+
+```
+独立新进程 dump 真机控件树（无缓存）：
+  Tips→Content tex='请出牌'  → is_turn_prompt=True ✅
+  Peng 节点 clickable=True    → detect_action='pong' ✅
+运行中的应用（缓存永久旧树）：
+  [诊断/请出牌] turn_tip 未命中 + 全树兜底也未找到 → False ❌
+```
+
+#### 修复：撤销步骤级 dump 缓存
+
+```
+poco_game_provider.py：
+  删 __init__ 的 _step_dump_scope/_step_dump_root 状态
+  删 begin_step_dump_scope / end_step_dump_scope / invalidate_step_dump 三方法
+  _dump() 恢复为每次都重新 get_root()
+robot_main.py：
+  删 _step_inner 的 begin_step_dump_scope() 调用
+  删 _click_at 的 invalidate_step_dump() 调用
+```
+
+**保留**：`_find_by_path` 的路径缓存（v1.4.171，按 root id 失效，
+真正有效的性能优化，不受影响）。
+
+#### 效果
+
+每次检测都取最新控件树，请出牌/碰按钮出现后立即能被识别，
+不再被陈旧缓存污染。
+
+#### 测试总计 22 个文件 / 149 项断言，全 PASS
+
+#### 打包
+
+按正式约定打包到 `Release/1.5.16/`，check_package.py 11 项全通过。
+版本号：1.5.15 -> 1.5.16（小版本迭代，bug 修复无特别说明）。
+
+---
 ## [1.5.15] - 2026-12-04
 
 ### 诊断日志：定位机器人3 检测不到碰(Peng)按钮（用户 18:0x）

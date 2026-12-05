@@ -7926,15 +7926,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """单步：识别 → 决策 → 执行。"""
         self._emit_log("INFO", "step 开始")
         self._button_handled = False
-        # **步骤级 dump 复用**（用户 12-04 性能优化）：
-        #   Poco 模式下同一步内 _grab_snapshot + _try_action_button 看到同一画面，
-        #   复用同一棵控件树，省一次全树 dump（实测 0.13~0.23s）。
-        #   点击后 invalidate_step_dump() 使缓存失效，保证点击后读到新画面。
-        if self._use_poco and self.poco_game is not None:
-            try:
-                self.poco_game.begin_step_dump_scope()
-            except Exception:
-                pass
+        # 步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未结束导致
+        # 跨 step 复用陈旧控件树 → 请出牌/碰检测不到。现在每次 dump 取新树。
         # **兜底保障**（用户 11-17）：任何流程之外，
         # 只要界面实际有结算类按钮就点，避免"流程误判退出 → 没人再叫它点"。
         try:
@@ -10397,14 +10390,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception as e:
             logger.warning("点击失败：%s", e)
             return False
-        # **点击成功 → 失效步骤级 dump 缓存**（用户 12-04）：
-        #   点击后界面已变（牌动了/按钮消失了），同一步内若再 dump
-        #   必须拿新画面，不能复用点击前的旧树误判。
-        if self._use_poco and self.poco_game is not None:
-            try:
-                self.poco_game.invalidate_step_dump()
-            except Exception:
-                pass
         return True
 
     def _execute(self, decision: Decision, snapshot: GameSnapshot,

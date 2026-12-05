@@ -328,11 +328,9 @@ class PocoGameProvider:
         self._screen_w = 0
         self._screen_h = 0
         self._last_root = None
-        # **步骤级 dump 作用域**（用户 12-04 性能优化）：
-        # 同一步内 _grab_snapshot + _try_action_button 复用同一棵控件树，
-        # 省一次全树 dump（0.13~0.23s）。点击时 invalidate 使其失效。
-        self._step_dump_scope = False
-        self._step_dump_root = None
+        # 步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未正确结束
+        # 导致跨 step 复用陈旧控件树 → 请出牌/碰检测不到。
+        # 路径缓存 _fp_cache 保留（真正有效的性能优化）。
 
     # ---------------- 连接 ----------------
     def connect(self) -> Tuple[bool, str]:
@@ -428,33 +426,13 @@ class PocoGameProvider:
         except Exception:
             pass
 
-    def begin_step_dump_scope(self) -> None:
-        """开启步骤级 dump 作用域（_step_inner 开始时调用）。
-
-        作用域内首次 _dump() 真正取树并缓存，后续 _dump() 复用。
-        每步开始调用一次即清空上一步缓存，不会跨步复用旧树。
-        """
-        self._step_dump_scope = True
-        self._step_dump_root = None
-
-    def end_step_dump_scope(self) -> None:
-        """结束步骤级 dump 作用域并清缓存。"""
-        self._step_dump_scope = False
-        self._step_dump_root = None
-
-    def invalidate_step_dump(self) -> None:
-        """使步骤级 dump 缓存失效（点击后界面已变，下一步需重新取树）。
-
-        点击后调用：保证同一步内"点击之后再 dump"拿到的是新画面，
-        不会用点击前的旧树误判。
-        """
-        self._step_dump_root = None
-
     def _dump(self) -> Optional[dict]:
-        # **步骤级复用**（用户 12-04）：作用域内已缓存则直接复用，
-        # 不重新取树、不清 _fp_cache（同一棵树，路径缓存仍有效）。
-        if self._step_dump_scope and self._step_dump_root is not None:
-            return self._step_dump_root
+        """取控件树（每次都重新取，不跨 step 缓存）。
+
+        步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未结束导致
+        跨 step 复用陈旧树 → 请出牌/碰检测不到。
+        路径缓存 _fp_cache 仍在（按 root id 失效，真正有效的优化）。
+        """
         if not self._connected:
             return None
         try:
@@ -462,8 +440,6 @@ class PocoGameProvider:
             # 新树 → 清空路径缓存（旧树的结果不再有效）
             self._fp_cache = {}
             self._fp_cache_root = self._last_root
-            if self._step_dump_scope:
-                self._step_dump_root = self._last_root
             return self._last_root
         except Exception:
             return None
