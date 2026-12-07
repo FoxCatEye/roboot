@@ -2046,6 +2046,34 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     # 麻将默认问询顺序（用户 12-01）
     # ------------------------------------------------------------------
 
+    def _detect_baoting_phase(self, root: Optional[dict] = None) -> bool:
+        """检测当前是否有报听阶段（用户 12-07，荣昌麻将系列专属）。
+
+        判据：操作区「报听」按钮 BaoJiao2 可见（路径
+        `.../游戏/Operate/下方/BaoJiao2`）。换三张结束后调用，
+        有则改用闲家优先问询顺序（只问闲家是否报听，庄家不问）。
+        """
+        if not (self._use_poco and self.poco_game is not None):
+            return False
+        try:
+            root = root if root is not None else self.poco_game._dump()
+            if not root:
+                return False
+            _path = getattr(self.poco_game, "PATHS", {}).get("baojiao")
+            if not _path:
+                return False
+            _nodes = self.poco_game._find_by_path(root, _path)
+            if not _nodes:
+                return False
+            for _n in _nodes:
+                _pl = _n.get("payload") or {}
+                if _pl.get("visible", True) and _pl.get("clickable", True):
+                    return True
+            return False
+        except Exception as _e:
+            logger.debug("[报听检测] 异常：%s", _e)
+            return False
+
     def _mj_setup_play_order(self, reason: str = "") -> bool:
         """设置麻将默认问询顺序（按庄家身份 + 人数）。
 
@@ -2074,7 +2102,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             _role = self.poco_game.mj_banker_side(_root)
             if not _role:
                 return False
-            _ok = sch.report_mj_role(self.robot.id, _role)
+            # **报听阶段检测**（用户 12-07）：操作区有「报听」按钮 BaoJiao2
+            # 即有报听阶段 → 收齐身份后改用闲家优先顺序（庄家不问报听）。
+            _baoting = self._detect_baoting_phase(_root)
+            _ok = sch.report_mj_role(self.robot.id, _role, baoting=_baoting)
             if _ok:
                 self._emit_log(
                     "INFO",
@@ -8977,6 +9008,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     if self.scheduler is not None:
                         self.scheduler.clear_mj_roles()
                         self.scheduler.clear_default_play_order()
+                        # **报听阶段状态一并清**（用户 12-07）：新大局重新检测
+                        self.scheduler.clear_baoting_phase()
                 except Exception:
                     pass
             # **重置全局准备状态**（用户 11-30 死锁修复）：

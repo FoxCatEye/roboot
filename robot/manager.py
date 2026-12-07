@@ -126,6 +126,13 @@ class RobotManager:
         self._default_play_order: List[str] = []
         # 麻将身份上报：robot_id → dealer/down/up/up2（用户 12-01）
         self._mj_roles: Dict[str, str] = {}
+        # **报听阶段**（用户 12-07）：荣昌麻将换三张后检测到报听阶段时，
+        # 问询顺序改为闲家优先（只问闲家是否报听，庄家不问）。
+        # 闲家全部问完 = 报听结束 → 恢复正常顺序（庄家优先）进入出牌。
+        self._baoting_phase_active = False
+        self._baoting_xianjia: set = set()   # 报听阶段需问询的闲家 robot_id
+        self._baoting_asked: set = set()     # 已完成报听说问询的闲家
+        self._mj_baoting_detected = False    # 任一机器人检测到报听阶段
         # **调查员**（用户 12-01）：手动指定、只判定不操作、不绑定设备
         self._checker_only = ""
         # 各机器人上报的界面判定（调查员汇总用）
@@ -722,19 +729,24 @@ class RobotManager:
         with self._notify_cv:
             self._screen_reports = {}
 
-    def report_mj_role(self, robot_id: str, role: str) -> bool:
+    def report_mj_role(self, robot_id: str, role: str,
+                       baoting: bool = False) -> bool:
         """上报本机的麻将身份（庄家/下家/对家/上家），收齐后设置默认顺序。
 
         Args:
             robot_id: 机器人 id
             role: "dealer"/"down"/"up"/"up2"（见 mj_banker_side）
+            baoting: 本机是否检测到报听阶段（用户 12-07）。任一机器人
+                     检测到 → 收齐后改用报听顺序（闲家优先，庄家不问）。
 
-        Returns: True 表示本次上报后已设置默认顺序。
+        Returns: True 表示本次上报后已设置默认顺序（或报听顺序）。
         """
         if not robot_id or not role:
             return False
         with self._turn_lock:
             self._mj_roles[robot_id] = role
+            if baoting:
+                self._mj_baoting_detected = True
             _need = set(self._exec)
             _have = set(self._mj_roles.keys()) & _need
             # 已收齐所有参与机器人的身份 → 生成默认顺序
@@ -743,6 +755,9 @@ class RobotManager:
             else:
                 _ok = False
         if _ok:
+            # 检测到报听阶段 → 闲家优先顺序（用户 12-07）
+            if getattr(self, "_mj_baoting_detected", False):
+                return self.set_baoting_play_order(dict(self._mj_roles))
             return self.set_default_play_order(dict(self._mj_roles))
         return False
 
@@ -807,6 +822,67 @@ class RobotManager:
         logger.info("麻将默认问询顺序已设置（%d 人）：%s",
                     _n, " → ".join(_order))
         return True
+
+    def set_baoting_play_order(self, role_map: Dict[str, str]) -> bool:
+        """设置**报听阶段问询顺序**（用户 12-07）：闲家优先，庄家不参与。
+
+        报听阶段只问询闲家是否有报听（庄家不问报听）。
+        闲家顺序：4人 下→对→上；3人 下→上；2人 对。
+        全部闲家问完 = 报听结束 → 恢复正常顺序（庄家优先，
+        见 release_turn 里的 note_baoting_asked 标记逻辑）。
+
+        Returns: True 表示设置成功。
+        """
+        if not role_map:
+            return False
+        _by_role = {}
+        for _rid, _role in role_map.items():
+            if _rid in self._exec:
+                _by_role[_role] = _rid
+        if "dealer" not in _by_role:
+            return False
+        _dealer = _by_role.get("dealer")
+        _n = len(self._exec)
+        if _n >= 4:
+            _seq = ["down", "up", "up2"]
+        elif _n == 3:
+            _seq = ["down", "up2"]
+        elif _n == 2:
+            _seq = ["up"]
+        else:
+            _seq = []
+        _order = []
+        _xianjia = set()
+        for _role in _seq:
+            _rid = _by_role.get(_role)
+            if _rid:
+                _order.append(_rid)
+                _xianjia.add(_rid)
+        # 补齐未匹配身份的（排除庄家，报听阶段不问庄家）
+        for _rid in self._exec:
+            if _rid not in _order and _rid != _dealer:
+                _order.append(_rid)
+                _xianjia.add(_rid)
+        if not _order:
+            return False
+        with self._turn_lock:
+            self._baoting_phase_active = True
+            self._baoting_xianjia = _xianjia
+            self._baoting_asked = set()
+            self._turn_queue = list(_order)
+            self._turn_owner = None
+            self._turn_lock.notify_all()
+        logger.info("报听阶段问询顺序（闲家优先，庄家不问）：%s",
+                    " → ".join(_order))
+        return True
+
+    def clear_baoting_phase(self) -> None:
+        """新开大局 → 清除报听阶段状态（重新检测，用户 12-07）。"""
+        with self._turn_lock:
+            self._baoting_phase_active = False
+            self._baoting_xianjia = set()
+            self._baoting_asked = set()
+            self._mj_baoting_detected = False
 
     def clear_default_play_order(self) -> None:
         """新开大局 → 清除默认顺序（重新判断庄家）。"""
@@ -2404,6 +2480,10 @@ class RobotManager:
         此时若本轮已确定首个出牌者，则清除标记、恢复正常轮转，
         让下一个机器人接着问询。
         """
+        # **报听阶段**（用户 12-07）：闲家完成报听说问询后标记；
+        # 全部闲家问完 = 报听结束 → 恢复正常顺序（庄家优先）。
+        _restore = False
+        _roles = None
         with self._turn_lock:
             if self._turn_owner == robot_id:
                 self._turn_owner = None
@@ -2412,7 +2492,23 @@ class RobotManager:
                 self._turn_queue.append(robot_id)
             if acted and self._first_actor == robot_id:
                 self._first_actor = None
+            if (getattr(self, "_baoting_phase_active", False)
+                    and robot_id in self._baoting_xianjia
+                    and robot_id not in self._baoting_asked):
+                self._baoting_asked.add(robot_id)
+                if self._baoting_asked >= self._baoting_xianjia:
+                    # 全部闲家问完 → 报听结束 → 恢复正常顺序（庄家优先）
+                    self._baoting_phase_active = False
+                    self._baoting_asked = set()
+                    self._baoting_xianjia = set()
+                    _roles = dict(self._mj_roles)
+                    _restore = True
+                    logger.info("报听阶段结束（全部闲家已问询）→ "
+                                "恢复正常问询顺序（庄家优先）")
             self._turn_lock.notify_all()
+        # 锁外恢复，避免重入 _turn_lock
+        if _restore and _roles:
+            self.set_default_play_order(_roles)
 
     def list_project_ids(self) -> List[str]:
         return self.kb.list_ids()
