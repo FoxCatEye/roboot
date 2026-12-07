@@ -1,3 +1,66 @@
+## [1.5.18] - 2026-12-07
+
+### 新功能：荣昌麻将报听阶段闲家优先问询顺序（用户 12-07）
+
+**需求**：荣昌麻将换三张结束后，检测是否有报听阶段；
+有则优先问询闲家是否报听，庄家不参与报听说问询；
+闲家全部问完 = 报听结束，恢复正常出牌顺序（庄家优先）。
+
+#### 规则（用户确认）
+
+```
+荣昌麻将，换三张全部点确定后：
+  检测是否有报听阶段（操作区有「报听」按钮 BaoJiao2，路径已给）
+    |- 有报听 → 问询顺序=闲家优先（只问闲家，庄家不问）
+    |            闲家各自轮到时：有报听按钮就点报听，没有就过
+    |            闲家全部问完 = 报听结束 -> 切回正常顺序（庄家优先）出牌
+    '- 无报听 -> 直接正常顺序（庄家优先）
+其他麻将：定缺后直接正常顺序（庄家优先），不变
+```
+
+#### 实现
+
+**manager.py：**
+```
+__init__：加报听阶段状态
+  _baoting_phase_active / _baoting_xianjia / _baoting_asked
+  _mj_baoting_detected（任一机器人检测到报听阶段）
+report_mj_role(baoting=False)：加 baoting 参数；
+  收齐身份后，若检测到报听阶段 -> set_baoting_play_order（闲家优先），
+  否则 set_default_play_order（庄家优先）
+set_baoting_play_order(role_map)：闲家优先顺序，庄家排除在队列外
+  4人 下→对→上；3人 下→上；2人 对
+release_turn：闲家完成报听说问询后标记；
+  全部闲家问完 = 报听结束 -> 恢复正常顺序（庄家优先，锁外调避免重入锁）
+clear_baoting_phase()：新大局重置报听状态
+```
+
+**robot_main.py：**
+```
+_detect_baoting_phase(root)：检测操作区「报听」按钮 BaoJiao2 可见
+  （路径 .../游戏/Operate/下方/BaoJiao2，visible+clickable）
+_mj_setup_play_order：dump 后检测报听，传 baoting 标志给 report_mj_role
+新局重置处调 clear_baoting_phase()
+```
+
+#### 逻辑自检（实测 manager 真实流转）
+
+```
+4人局 robot_2=庄家，robot_1检测到报听：
+  收齐身份后顺序 = [robot_1(下), robot_3(对), robot_4(上)]  闲家优先，庄家不在
+  闲家逐个问完 -> active True->False
+  报听结束恢复 = [robot_2(庄), robot_1, robot_3, robot_4]  庄家优先
+无报听：正常顺序 = [庄, 下, 对, 上]
+```
+
+#### 测试总计 22 个文件 / 149 项断言，全 PASS
+
+#### 打包
+
+按正式约定打包到 `Release/1.5.18/`，check_package.py 11 项全通过。
+版本号：1.5.17 -> 1.5.18（小版本迭代，新功能无特别说明）。
+
+---
 ## [1.5.17] - 2026-12-07
 
 ### 性能优化：探测流程单步 dump 复用（省 ~0.25s/轮，用户 12-07）
