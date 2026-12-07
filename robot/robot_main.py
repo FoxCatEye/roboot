@@ -5307,6 +5307,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if not _poco_ok:
             self._grab_snapshot(light=True)
 
+        # **单步 dump 优化**（用户 12-07）：Poco 分支入口只 dump 一次控件树，
+        # 后续探测环节（操作按钮/请出牌/手牌识别）复用这棵 root，省重复
+        # 网络往返（每次 ~0.12s）。点击会改树，但点击后本轮即结束不往下走，
+        # 所以复用只发生在"未点击"的同一次探测内，不会污染。不跨 step 缓存。
+        _probe_root = None
+        if _poco_ok:
+            try:
+                _probe_root = self.poco_game._dump()
+            except Exception:
+                _probe_root = None
+
         # 拿不到画面 = 绑定的模拟器没连接 / 截图不可用。
         # 以前这里直接往下走，导致没连模拟器的机器人每 2 秒抢一次轮次、
         # 刷一条"未检测到操作按钮"，把真正在跑的那个机器人拖慢（实测复现）。
@@ -5371,13 +5382,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 return self._step_baoting()
 
         # ① 先查操作区：有没有 碰/杠/胡 按钮
-        if self._try_action_button_with_retry():
+        if self._try_action_button_with_retry(root=_probe_root):
             self._button_handled = True   # 本轮已处理按钮，避免后面重复查
             self._turn_prompt_fail_count = 0
             return None
 
         # ② 再查「请出牌」
-        if not self._detect_turn_prompt_only():
+        if not self._detect_turn_prompt_only(root=_probe_root):
             # 检测不到「请出牌」和操作按钮 →
             # **交检查员判断当前状态**（用户 15:54：取消 5 次检查）。
             #
@@ -5470,7 +5481,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._screen_check_loop = 0
         self._screen_check_attempts = 0
         self._screen_check_phase = 0
-        snapshot = self._grab_snapshot()
+        snapshot = self._grab_snapshot(root=_probe_root)
         if snapshot is None:
             self._emit_log("WARN", "检测到「请出牌」但手牌识别失败，本轮跳过")
             return None
@@ -5734,8 +5745,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             pass
         return None
 
-    def _try_action_button_with_retry(self) -> bool:
+    def _try_action_button_with_retry(self, root: Optional[dict] = None) -> bool:
         """操作识别（用户 2026-11-03 修订：开局首次双击确认）。
+
+        root（用户 12-07）：探测阶段复用的控件树。第一次采样用传入 root 省
+        一次 dump；sleep 后的第二次采样传 root=None 重新 dump，保证两次
+        采样真正独立（防动画期假阳性）。
 
         规则：
           · **只在开局后的首次操作检查**做两次识别，且两次都只扫识别区
@@ -5754,7 +5769,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 非开局首次：保持昨天的单次逻辑
             self._action_scan_fullscreen = False
             try:
-                return self._try_action_button()
+                return self._try_action_button(root=root)
             finally:
                 self._action_scan_fullscreen = False
 
@@ -5770,7 +5785,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._action_scan_fullscreen = False
         try:
             # ① 第一次识别（只探测，不点击）
-            _p1 = self._try_action_button(probe_only=True)
+            _p1 = self._try_action_button(probe_only=True, root=root)
         except Exception as e:
             logger.debug("[操作识别] 开局首次第 1 次异常：%s", e)
             _p1 = False
@@ -5830,8 +5845,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[操作识别] 开局首次确认后点击异常：%s", e)
             return False
 
-    def _try_action_button(self, probe_only: bool = False) -> bool:
+    def _try_action_button(self, probe_only: bool = False,
+                           root: Optional[dict] = None) -> bool:
         """检查操作区是否有 碰/杠/胡 按钮，有则单击一次（优先级 胡 > 杠 > 碰）。
+
+        root（用户 12-07）：探测阶段复用的控件树。传入则复用省一次 dump，
+        不传则内部自己 _dump()（重试第二次采样、点击前都传 None 保独立性）。
 
         Args:
             probe_only: True 时只识别、不点击，也不占用限流时间戳。
@@ -5846,7 +5865,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # **方案A**（用户 11-16）：dump 一次，detect_action 和
                 # action_button_center 共用 —— 原来各调一次 `_dump()`
                 # （每次约 200KB / 0.14~0.97s），纯浪费且拖慢模拟器。
-                _root = self.poco_game._dump()
+                # **单步 dump 优化**（用户 12-07）：探测阶段传 root 复用，
+                # 重试第二次采样/点击前传 None 重新 dump 保独立性。
+                _root = root if root is not None else self.poco_game._dump()
                 if not _root:
                     return False
                 action = self.poco_game.detect_action(_root)
@@ -6554,12 +6575,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("操作按钮检测异常：%s", e)
             return False
 
-    def _detect_turn_prompt_only(self) -> bool:
-        """只检测「请出牌」提示（不识别手牌，开销小）。"""
+    def _detect_turn_prompt_only(self, root: Optional[dict] = None) -> bool:
+        """只检测「请出牌」提示（不识别手牌，开销小）。
+
+        root（用户 12-07）：探测阶段复用的控件树，省一次 dump。"""
         # Poco 模式：用 Poco 控件判断「请出牌」
         if self._use_poco and self.poco_game is not None:
             try:
-                return bool(self.poco_game.is_turn_prompt())
+                return bool(self.poco_game.is_turn_prompt(root))
             except Exception:
                 return False
         try:
@@ -8739,15 +8762,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     # 快照获取
     # ------------------------------------------------------------------
 
-    def _grab_snapshot(self, light: bool = False) -> Optional[GameSnapshot]:
+    def _grab_snapshot(self, light: bool = False,
+                       root: Optional[dict] = None) -> Optional[GameSnapshot]:
         """取快照。light=True 时只截图不识别（探测回合用，省 CPU）。
+
+        root（用户 12-07）：探测阶段复用的控件树，传给 get_snapshot 省 dump。
 
         会把本局副露数量传给识别层，让它在手牌区最左侧把碰/杠的牌剔除。
         """
         # Poco 模式：用 Poco 控件树构造快照（不截图识别）
         if self._use_poco and self.poco_game is not None:
             try:
-                snap = self.poco_game.get_snapshot()
+                snap = self.poco_game.get_snapshot(root)
                 if snap is None:
                     return None
                 if not snap.hand and not getattr(self, "_poco_hand_diag_done", False):

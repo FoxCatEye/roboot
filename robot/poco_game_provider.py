@@ -1076,10 +1076,12 @@ class PocoGameProvider:
                 _add(tile)
         return out
 
-    def get_snapshot(self):
-        """用 Poco 控件构造 GameSnapshot（手牌/坐标）。"""
+    def get_snapshot(self, root: Optional[dict] = None):
+        """用 Poco 控件构造 GameSnapshot（手牌/坐标）。
+
+        root（用户 12-07）：探测阶段复用的控件树，传入则省一次 dump。"""
         from robot.engine.state import GameSnapshot
-        root = self._dump()
+        root = root if root is not None else self._dump()
         if not root:
             return None
         # **方案A（用户 11-10）**：结算界面时结算面板只是**覆盖**了牌桌，

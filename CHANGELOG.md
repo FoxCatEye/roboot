@@ -1,3 +1,56 @@
+## [1.5.17] - 2026-12-07
+
+### 性能优化：探测流程单步 dump 复用（省 ~0.25s/轮，用户 12-07）
+
+**背景**：上一版撤销步骤级 dump 缓存（v1.5.16）后，探测流程回到"每环节各自
+dump"，一轮探测要 dump 3 次控件树（每次 ~0.12s 网络往返），累加拖慢出牌节奏。
+
+#### 根因
+
+探测流程三个环节各自 dump，不共享：
+```
+① _try_action_button_with_retry  → _dump() 第1次（查碰/杠/胡按钮）
+② _detect_turn_prompt_only        → _dump() 第2次（查请出牌）
+③ _grab_snapshot → get_snapshot   → _dump() 第3次（识别手牌）
+```
+每个方法签名都是 `root=None`，可传 root 复用，但调用方大多没传 → 各自 dump。
+
+#### 优化方案：入口 dump 一次，串给 ①②③
+
+```
+_step_probe Poco 分支入口 _dump() 一次得 _probe_root
+  ① _try_action_button_with_retry(root=_probe_root)
+  ② _detect_turn_prompt_only(root=_probe_root)
+  ③ _grab_snapshot(root=_probe_root) → get_snapshot(root)
+三个方法体内：有 root 就复用，无 root（None）才自己 _dump()
+```
+
+#### 安全性（不引入 v1.5.6 的旧树 bug）
+
+```
+复用只发生在"未点击"的同一次探测内：
+  · 点击会改树，但点击后本轮即 return 结束，不会拿旧树走 ②③
+  · 重试的第二次采样传 root=None 重新 dump（保独立性，防动画假阳性）
+  · 确认后点击前传 root=None 重新 dump
+  · 杠后比较（另一处 get_snapshot）不传 root，保持独立
+不跨 step 缓存 → 下一步重新 dump → 彻底避开 v1.5.6 的作用域泄漏坑
+```
+
+#### 效果
+
+```
+探测流程 dump：3 次 → 1 次（省 2 次网络往返 ≈ 0.25s/轮）
+出牌节奏：确认轮次到出牌更快，整体更流畅
+```
+
+#### 测试总计 22 个文件 / 149 项断言，全 PASS
+
+#### 打包
+
+按正式约定打包到 `Release/1.5.17/`，check_package.py 11 项全通过。
+版本号：1.5.16 -> 1.5.17（小版本迭代，性能优化无特别说明）。
+
+---
 ## [1.5.16] - 2026-12-04
 
 ### 修复：撤销步骤级 dump 缓存（导致请出牌/碰检测不到，用户 22:11）
