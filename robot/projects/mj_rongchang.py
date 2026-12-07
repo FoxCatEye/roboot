@@ -191,8 +191,13 @@ class RongchangMahjongHandler(ProjectHandler):
 
             if all_done:
                 loop._emit_log("INFO", "换三张：已点确定；全部机器人完成，进入下一阶段")
-                # **设置麻将默认问询顺序**（用户 12-01）：换三张后
-                loop._mj_setup_play_order("换三张后")
+                # **进入报听检查过渡态**（用户 12-07）：换三张全部完成后，
+                # 等庄家本机 0.25s 检测「请出牌」判报听有无，期间不发 step 开始；
+                # 检测完由调度器按结果设顺序（有报听→闲家优先；无报听→庄家优先）。
+                try:
+                    loop.scheduler.begin_baoting_check()
+                except Exception as ex:
+                    logger.debug("[报听检查] 进入过渡态异常：%s", ex)
             else:
                 left = 0
                 try:

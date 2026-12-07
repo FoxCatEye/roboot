@@ -2050,6 +2050,47 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     # 麻将默认问询顺序（用户 12-01）
     # ------------------------------------------------------------------
 
+    def _handle_baoting_check_transition(self, root: Optional[dict]) -> bool:
+        """报听检查过渡态处理（用户 12-07）。
+
+        换三张全部完成后进入过渡态（scheduler._baoting_check_pending=True），
+        期间所有机器人不发 "step 开始"。本方法做两件事：
+          ① 上报我的身份（收齐用于设顺序）
+          ② 庄家本机：等 0.25s 后检查自己有无「请出牌」→ 广播报听结果
+        Returns: True=仍在过渡态（本轮跳过，不发 step 开始）。
+        """
+        sch = getattr(self, "scheduler", None)
+        if sch is None or not getattr(sch, "_baoting_check_pending", False):
+            return False
+        if not (self._use_poco and self.poco_game is not None):
+            return False
+        _role = ""
+        try:
+            _role = self.poco_game.mj_banker_side(root) or ""
+        except Exception as _e:
+            logger.debug("[报听检查] 判身份异常：%s", _e)
+        # ① 上报身份（收齐用于设顺序）
+        if _role:
+            try:
+                sch.report_mj_role(self.robot.id, _role)
+            except Exception:
+                pass
+        # ② 庄家本机：等 0.25s 检查请出牌（只做一次，_baoting_has 未定时）
+        if _role == "dealer" and getattr(sch, "_baoting_has", None) is None:
+            time.sleep(0.25)   # 等换三张后动画稳定（用户指定 0.25s）
+            try:
+                _root2 = self.poco_game._dump()
+                _has_discard = bool(_root2) and self.poco_game.is_turn_prompt(_root2)
+            except Exception:
+                _has_discard = False
+            # 庄家无请出牌=有报听；庄家有请出牌=无报听
+            sch.report_baoting_result(has_baoting=not _has_discard)
+            self._emit_log(
+                "INFO", "报听检查：庄家%s「请出牌」→ %s"
+                % ("有" if _has_discard else "无",
+                   "无报听，进入对局" if _has_discard else "有人报听，进入报听问询"))
+        return True
+
     def _detect_baoting_phase(self, root: Optional[dict] = None) -> bool:
         """检测当前是否有报听阶段（用户 12-07，荣昌麻将系列专属）。
 
@@ -2106,10 +2147,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             _role = self.poco_game.mj_banker_side(_root)
             if not _role:
                 return False
-            # **报听阶段检测**（用户 12-07）：操作区有「报听」按钮 BaoJiao2
-            # 即有报听阶段 → 收齐身份后改用闲家优先顺序（庄家不问报听）。
-            _baoting = self._detect_baoting_phase(_root)
-            _ok = sch.report_mj_role(self.robot.id, _role, baoting=_baoting)
+            # 上报身份（用户 12-07）：报听有无改由庄家本机检测「请出牌」决定
+            # （见 _handle_baoting_check_transition），此处只上报身份。
+            _ok = sch.report_mj_role(self.robot.id, _role)
             if _ok:
                 self._emit_log(
                     "INFO",
@@ -5361,6 +5401,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 "WARN",
                 "拿不到画面（模拟器未连接？），本轮让出轮次",
                 key="no_frame", interval=15.0)
+            try:
+                self._release_turn(acted=False)
+                if self.scheduler is not None:
+                    self.scheduler.notify_check()
+            except Exception:
+                pass
+            return None
+
+        # **报听检查过渡态**（用户 12-07）：换三张完成后等庄家检测请出牌，
+        # 期间所有机器人不发 "step 开始"，直到顺序设好。处理完本轮直接跳过。
+        if getattr(self.scheduler, "_baoting_check_pending", False):
+            self._handle_baoting_check_transition(_probe_root)
             try:
                 self._release_turn(acted=False)
                 if self.scheduler is not None:

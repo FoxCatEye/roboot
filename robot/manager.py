@@ -33,6 +33,9 @@ PHASE_AGREE = "agree"         # 其余机器人点「同意」
 PHASE_READY = "ready"         # 全体在准备区点「准备」
 
 
+_ROLE_CN = {"dealer": "庄家", "down": "庄下", "up": "庄对", "up2": "庄上"}
+
+
 class RobotManager:
     """管理多个 Robot 实例与它们绑定的模拟器。"""
 
@@ -132,7 +135,11 @@ class RobotManager:
         self._baoting_phase_active = False
         self._baoting_xianjia: set = set()   # 报听阶段需问询的闲家 robot_id
         self._baoting_asked: set = set()     # 已完成报听说问询的闲家
-        self._mj_baoting_detected = False    # 任一机器人检测到报听阶段
+        self._baoting_role_names: dict = {}  # robot_id -> 庄下/庄对/庄上（问询日志用）
+        # **报听检查过渡态**（用户 12-07）：换三张完成后等庄家检测请出牌，
+        # 期间所有机器人不发 "step 开始"，直到双条件（结果+身份收齐）满足设顺序。
+        self._baoting_check_pending = False
+        self._baoting_has: bool = None       # True=有报听 False=无 None=未定
         # **调查员**（用户 12-01）：手动指定、只判定不操作、不绑定设备
         self._checker_only = ""
         # 各机器人上报的界面判定（调查员汇总用）
@@ -729,37 +736,76 @@ class RobotManager:
         with self._notify_cv:
             self._screen_reports = {}
 
-    def report_mj_role(self, robot_id: str, role: str,
-                       baoting: bool = False) -> bool:
-        """上报本机的麻将身份（庄家/下家/对家/上家），收齐后设置默认顺序。
+    def report_mj_role(self, robot_id: str, role: str) -> bool:
+        """上报本机的麻将身份（庄家/下家/对家/上家）。
+
+        身份收齐 + 报听检测结果都就绪后，由 _maybe_finalize_order 设顺序
+        （用户 12-07：报听有无由庄家本机检测请出牌决定，不再走 BaoJiao2）。
 
         Args:
             robot_id: 机器人 id
             role: "dealer"/"down"/"up"/"up2"（见 mj_banker_side）
-            baoting: 本机是否检测到报听阶段（用户 12-07）。任一机器人
-                     检测到 → 收齐后改用报听顺序（闲家优先，庄家不问）。
 
-        Returns: True 表示本次上报后已设置默认顺序（或报听顺序）。
+        Returns: True 表示身份已记录。
         """
         if not robot_id or not role:
             return False
         with self._turn_lock:
             self._mj_roles[robot_id] = role
-            if baoting:
-                self._mj_baoting_detected = True
+        self._maybe_finalize_order()
+        return True
+
+    def begin_baoting_check(self) -> None:
+        """换三张全部完成 → 进入报听检查过渡态（用户 12-07）。
+
+        过渡态期间所有机器人不发 "step 开始"，等庄家本机检测请出牌 +
+        身份收齐后，由 _maybe_finalize_order 设顺序并结束过渡态。
+        """
+        with self._turn_lock:
+            self._baoting_check_pending = True
+            self._baoting_has = None
+        logger.info("全部换三张完成，进入报听检查")
+
+    def report_baoting_result(self, has_baoting: bool) -> None:
+        """庄家本机检测「请出牌」结果广播（用户 12-07，方案A）。
+
+        Args:
+            has_baoting: True=庄家无请出牌（有报听阶段）；
+                         False=庄家有请出牌（无报听阶段）。
+        """
+        with self._turn_lock:
+            self._baoting_has = has_baoting
+        self._maybe_finalize_order()
+
+    def _maybe_finalize_order(self) -> None:
+        """身份收齐后设顺序（用户 12-07）。
+
+        两种流程：
+          · 荣昌系（_baoting_check_pending=True）：还需报听结果就绪，
+            双条件（报听结果 + 身份收齐）满足 → 按结果设闲家优先/庄家优先顺序。
+          · 非荣昌系（_baoting_check_pending=False）：身份收齐即设庄家优先顺序。
+        """
+        with self._turn_lock:
             _need = set(self._exec)
             _have = set(self._mj_roles.keys()) & _need
-            # 已收齐所有参与机器人的身份 → 生成默认顺序
-            if _have >= _need and len(_need) > 0:
-                _ok = True
-            else:
-                _ok = False
-        if _ok:
-            # 检测到报听阶段 → 闲家优先顺序（用户 12-07）
-            if getattr(self, "_mj_baoting_detected", False):
-                return self.set_baoting_play_order(dict(self._mj_roles))
-            return self.set_default_play_order(dict(self._mj_roles))
-        return False
+            if _have < _need or len(_need) == 0:
+                return  # 身份未收齐
+            _pending = getattr(self, "_baoting_check_pending", False)
+            _has = getattr(self, "_baoting_has", None)
+            if _pending and _has is None:
+                return  # 荣昌流程：等庄家请出牌检测结果
+            # 非荣昌（无过渡态）直接设；荣昌结果已定按结果设
+            _has_baoting = bool(_has) if _pending else False
+            if _pending:
+                self._baoting_check_pending = False
+            _roles = dict(self._mj_roles)
+        # 锁外设顺序（set_*_play_order 会重新拿 _turn_lock）
+        if _has_baoting:
+            logger.info("有人报听，进入报听问询")
+            self.set_baoting_play_order(_roles)
+        else:
+            logger.info("无人报听，进入对局")
+            self.set_default_play_order(_roles)
 
     def clear_mj_roles(self) -> None:
         """新开大局 → 清空身份上报（重新判断庄家）。"""
@@ -865,14 +911,22 @@ class RobotManager:
                 _xianjia.add(_rid)
         if not _order:
             return False
+        # 问询日志用：robot_id -> 庄下/庄对/庄上（_ROLE_CN）
+        _role_names = {}
+        for _rid in _order:
+            for _r, _rn in _ROLE_CN.items():
+                if _by_role.get(_r) == _rid:
+                    _role_names[_rid] = _rn
+                    break
         with self._turn_lock:
             self._baoting_phase_active = True
             self._baoting_xianjia = _xianjia
             self._baoting_asked = set()
+            self._baoting_role_names = _role_names
             self._turn_queue = list(_order)
             self._turn_owner = None
             self._turn_lock.notify_all()
-        logger.info("报听阶段问询顺序（闲家优先，庄家不问）：%s",
+        logger.info("有人报听，进入报听问询（闲家优先，庄家不问）：%s",
                     " → ".join(_order))
         return True
 
@@ -882,7 +936,9 @@ class RobotManager:
             self._baoting_phase_active = False
             self._baoting_xianjia = set()
             self._baoting_asked = set()
-            self._mj_baoting_detected = False
+            self._baoting_role_names = {}
+            self._baoting_check_pending = False
+            self._baoting_has = None
 
     def clear_default_play_order(self) -> None:
         """新开大局 → 清除默认顺序（重新判断庄家）。"""
@@ -2496,15 +2552,19 @@ class RobotManager:
                     and robot_id in self._baoting_xianjia
                     and robot_id not in self._baoting_asked):
                 self._baoting_asked.add(robot_id)
+                # 问询日志（用户 12-07）：问询庄下/庄对/庄上
+                _rn = self._baoting_role_names.get(robot_id, "")
+                if _rn:
+                    logger.info("问询%s", _rn)
                 if self._baoting_asked >= self._baoting_xianjia:
-                    # 全部闲家问完 → 报听结束 → 恢复正常顺序（庄家优先）
+                    # 全部闲家问完 → 报听问询结束 → 进入对局（庄家优先）
                     self._baoting_phase_active = False
                     self._baoting_asked = set()
                     self._baoting_xianjia = set()
+                    self._baoting_role_names = {}
                     _roles = dict(self._mj_roles)
                     _restore = True
-                    logger.info("报听阶段结束（全部闲家已问询）→ "
-                                "恢复正常问询顺序（庄家优先）")
+                    logger.info("报听问询结束，进入对局")
             self._turn_lock.notify_all()
         # 锁外恢复，避免重入 _turn_lock
         if _restore and _roles:
