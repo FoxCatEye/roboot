@@ -372,6 +372,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # （游戏会自动出牌），只检查杠/胡；有人胡牌后重置。
         self._baoting = False
         self._baoting_done = False
+        # **麻将身份已上报**（用户 12-07）：探测阶段每局补报一次身份，
+        # 不再只依赖触发点（换三张后/报叫后/定缺后），避免某些机器人
+        # （既非最后换三张、也非点报听）落在缝隙里不上报 → 身份收集不齐。
+        self._mj_role_reported = False
         # 启动后界面检测：首次 step 时执行一次，记录当前处于什么界面
         self._startup_detected = False
         # **启动判定已完成**标志（用户 12-03）：判定出 playing 后不再重复
@@ -5381,6 +5385,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             pass
 
+        # **补报麻将身份**（用户 12-07）：触发点（换三张后/报叫后/定缺后）只被
+        # "某个机器人"调用，覆盖不了所有机器人（如既非最后换三张、也非点报听的
+        # 那个），导致身份收集不齐 → report_mj_role 等不齐 → 顺序从没设置。
+        # 这里每局补报一次：进入对局阶段后，能看到庄家标记就上报自己身份。
+        # 报听检测沿用：谁看到 BaoJiao2 就标 baoting，收齐后按有无报听选顺序。
+        if (not getattr(self, "_mj_role_reported", False)
+                and self._use_poco and self.poco_game is not None):
+            try:
+                self._mj_setup_play_order("探测补报")
+                _sch_m = getattr(self, "scheduler", None)
+                if (_sch_m is not None
+                        and self.robot.id in getattr(_sch_m, "_mj_roles", {})):
+                    self._mj_role_reported = True
+                    self._emit_log(
+                        "INFO", "已上报麻将身份（探测补报，身份=%s）"
+                        % _sch_m._mj_roles.get(self.robot.id, "?"))
+            except Exception as _e:
+                logger.debug("[麻将顺序] 补报异常：%s", _e)
+
         # ⓪ 开局前置阶段检查（仅血战 3/4 人这类需要定缺/换三张的项目）。
         #    顺序（用户确认）：准备 → 换三张 → 定缺 → 胡/杠 → 请出牌。
         #    这里只处理前三个阶段，因为它们的界面特征与出牌阶段完全不同，
@@ -9012,6 +9035,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         self.scheduler.clear_baoting_phase()
                 except Exception:
                     pass
+            # **补报标志一并清**（用户 12-07）：新大局重新上报身份
+            self._mj_role_reported = False
             # **重置全局准备状态**（用户 11-30 死锁修复）：
             # _ready_state/_ready_done 永久累积 → 上一局的 True 让
             # mark_ready 立刻判定"全部已准备"，但其他机器人的
