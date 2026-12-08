@@ -25,6 +25,8 @@ from typing import List, Tuple, Optional
 
 from robot.stats import ydr_cards as C
 from robot.stats import ydr_analyzer as A
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 
 # 操作优先级（值越小越先处理）
 _OP_PRIORITY = {"hu": 0, "tu": 1, "sha": 2, "pong": 3, "chi": 4, "guo": 9}
@@ -247,6 +249,17 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
         return False, "被吃牌 tex 无效"
     _e = int(eaten)
 
+    # **诊断**（用户 12-08）：记录吃牌决策输入，定位"吃2四六→理论坨卯不足→包子"
+    try:
+        _hand_names = "+".join(C.card_name(t) for t in tex)
+        _meld_names = "+".join(C.card_name(t) for t in (meldzone or [])) or "无"
+        _logger.info(
+            "[吃牌诊断] 输入 手牌(%d)=%s | 来牌=%s | %s | 碰牌区=%s | 门槛=%d坨7卯",
+            len(tex), _hand_names, C.card_name(_e),
+            "庄" if is_zhuang else "闲", _meld_names, need)
+    except Exception:
+        pass
+
     # 手中理论碰卯（2 张相同）
     pong2s = {t for t, n in cnt.items() if n >= 2}
     # 手中理论吃卯对（值和14 各 1 张）
@@ -400,7 +413,10 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
                         remain.remove(k)
                 s2 = _A.analyze([str(x) for x in remain],
                                 is_zhuang=is_zhuang, mode="play")
-                _room = max(0, need - _mm)
+                # **剩余卯数额度**（用户 12-08 修正）：7 卯 - 碰牌区卯数，
+                # 与 _pong_ok 口径一致。原来误用 need(33/34 坨数) - _mm，
+                # 单位错误导致 _theo_top_tuo 取卯数过多、坨卯核算失真。
+                _room = max(0, 7 - _mm)
                 total_tuo = (_mt + _new_tuo
                              + _theo_top_tuo(s2.get("melds"), _room))
                 total_mao = _mm + 1 + int(s2["mao"])
@@ -464,7 +480,10 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
                         remain.remove(k)
                 s2 = _A.analyze([str(x) for x in remain],
                                 is_zhuang=is_zhuang, mode="play")
-                _room = max(0, need - _mm)
+                # **剩余卯数额度**（用户 12-08 修正）：7 卯 - 碰牌区卯数，
+                # 与 _pong_ok 口径一致。原来误用 need(33/34 坨数) - _mm，
+                # 单位错误导致 _theo_top_tuo 取卯数过多、坨卯核算失真。
+                _room = max(0, 7 - _mm)
                 total_tuo = (_mt + _new_tuo
                              + _theo_top_tuo(s2.get("melds"), _room))
                 total_mao = _mm + 1 + int(s2["mao"])
@@ -501,7 +520,10 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
                         remain.remove(k)
                 s2 = _A.analyze([str(x) for x in remain],
                                 is_zhuang=is_zhuang, mode="play")
-                _room = max(0, need - _mm)
+                # **剩余卯数额度**（用户 12-08 修正）：7 卯 - 碰牌区卯数，
+                # 与 _pong_ok 口径一致。原来误用 need(33/34 坨数) - _mm，
+                # 单位错误导致 _theo_top_tuo 取卯数过多、坨卯核算失真。
+                _room = max(0, 7 - _mm)
                 total_tuo = (_mt + _new_tuo
                              + _theo_top_tuo(s2.get("melds"), _room))
                 total_mao = _mm + 1 + int(s2["mao"])
@@ -541,6 +563,17 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
     # 用 Counter 差集（正确处理同牌，如 AA=板凳×2 中 1 手 1 来）
     from collections import Counter as _CCr
     _ok_items = [(w, p) for (v, w, p) in _vd.values() if v]
+    # **诊断**（用户 12-08）：记录所有候选组合的判定，定位吃2四六→坨卯不足
+    try:
+        for _v, _w, _c in _vd.values():
+            _cn = "+".join(C.card_name(x) for x in _c)
+            _logger.info("[吃牌诊断]   候选 %s => %s | %s",
+                         _cn, "可吃" if _v else "不吃", _w)
+        _logger.info("[吃牌诊断] 最终判定: %s",
+                     ("吃 " + "+".join(C.card_name(x) for x in _ok_items[0][1]))
+                     if _ok_items else "不吃（全部候选被拒）")
+    except Exception:
+        pass
     if _ok_items:
         _why, _combo = _ok_items[0]
         _cc = _CCr(_combo)
