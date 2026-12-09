@@ -1,3 +1,66 @@
+## [1.5.29] - 2026-12-09
+
+### 修复：碰牌区坨数忽略图标（杀/吐被按碰算，少2-4坨，用户 12-09）
+
+#### 现象
+机器人2（庄家）有 pong 按钮，弹窗显示「碰后不达标，不碰
+（任何 2 张组碰后都无法保持 卯≥7 坨≥34）」。实测手牌 8 卯，卯数够，
+但每种碰法坨数都差 1 坨（33/34）。
+
+#### 根因
+
+`_meld_tuo_mao` 只**按张数**推算坨数，完全忽略碰牌区的 icon：
+```python
+base = {3: (4, 8), 4: (6, 12), 5: (8, 16)}[run]
+#        碰        杀          吐火
+```
+碰牌区实际是 **拐子23×3 + icon='ydr_icon_sha1'（杀图标）**：
+- `ydr_meld_groups()` 正确判为 `type='sha', tuo=6`
+- 但 `_meld_tuo_mao` 看到 3 张就算成碰 4 坨 → **少算 2 坨**
+- 导致碰判定 33/34 差 1 坨 → 该碰的牌判成不碰
+
+#### 碰牌区坨数规则（用户确认）
+
+```
+有 icon（杀/吐/吃图标）→ 按图标类型算
+  杀   = 6坨(黑) / 12坨(红)
+  吐火 = 8坨(黑) / 16坨(红)
+  吃   = 红牌张数
+无 icon → 按构成判定
+  3张相同 = 碰 → 4坨(黑) / 8坨(红)
+  3张不同 = 吃 → 红牌张数
+  4张相同 = 杀 → 6/12坨
+  5张相同 = 吐火 → 8/16坨
+```
+
+#### 修复
+
+`_meld_tuo_mao(meldzone, groups=None)` 新增 `groups` 参数：
+传入 `ydr_meld_groups()` 结果时**直接用分组自带的 tuo/mao**
+（已含 icon 判定的正确类型），不再按张数猜。不传则退回原逻辑。
+
+参数透传链路（5 处调用点全部打通）：
+```
+yaodiren.py: pick_operation(..., meld_groups=poco.ydr_meld_groups(root))
+  → pick_operation(meld_groups)
+      → _pong_ok(meld_groups)     → _meld_tuo_mao(meldzone, groups)
+      → _chi_ok_ex(meld_groups)   → _meld_tuo_mao(meldzone, groups)
+  → pick_discard(meld_groups)     → _meld_tuo_mao(meldzone, groups) ×2
+```
+
+#### 验证
+
+```
+拐子×3 + 杀图标:  不传groups=4坨(错)  传groups=6坨(对) ✅
+碰(无icon) 高脚×3: 不传=8  传=8   ✅ 一致（不影响）
+吃 板凳+四六×2:   不传=2  传=2   ✅ 一致（不影响）
+```
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.28 -> 1.5.29（bug 修复）。
+
+---
 ## [1.5.28] - 2026-12-09
 
 ### 修复：playcardviews 路径 loc2 → loc3（被吃牌读不到，用户 12-09）

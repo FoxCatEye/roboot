@@ -91,6 +91,12 @@ class YaodirenHandler(ProjectHandler):
             hand = poco.ydr_hand_cards(root)
             is_z = bool(loop._ydr_is_zhuang(root))
             meld = poco.ydr_meldzone_cards(root)
+            # **碰牌区分组**（用户 12-09）：含 type/tuo，能正确区分
+            # 碰(3张4/8坨)/杀(6/12坨)/吐火(8/16坨)/吃(红牌数)
+            try:
+                _meld_groups = poco.ydr_meld_groups(root)
+            except Exception:
+                _meld_groups = None
             _eaten = None
             try:
                 _eaten = poco.ydr_playcard_tex(root)
@@ -109,7 +115,8 @@ class YaodirenHandler(ProjectHandler):
             return None
         try:
             from robot.stats.ydr_strategy import pick_operation
-            return pick_operation(btns, hand, is_z, meld, fan_ex, _eaten)
+            return pick_operation(btns, hand, is_z, meld, fan_ex, _eaten,
+                                  _meld_groups)
         except Exception:
             return None
 

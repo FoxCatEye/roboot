@@ -40,7 +40,8 @@ LAST_CHOW_PAIR: Optional[List[int]] = None
 def pick_operation(buttons: dict, hand: List, is_zhuang: bool,
                    meldzone: Optional[List] = None,
                    fan_exhausted: Optional[dict] = None,
-                   eaten: Optional[str] = None) -> Tuple[str, str]:
+                   eaten: Optional[str] = None,
+                   meld_groups: Optional[List] = None) -> Tuple[str, str]:
     """决定当前该点哪个操作按钮。
 
     Args:
@@ -71,7 +72,7 @@ def pick_operation(buttons: dict, hand: List, is_zhuang: bool,
 
     # ---------- 4) 碰：碰后仍达标才碰 ----------
     if "pong" in present:
-        ok, why = _pong_ok(hand, is_zhuang, meldzone)
+        ok, why = _pong_ok(hand, is_zhuang, meldzone, meld_groups)
         if ok:
             return "pong", "碰后仍达标（%s）" % why
         return "guo", "碰后不达标，不碰（%s）" % why
@@ -80,7 +81,7 @@ def pick_operation(buttons: dict, hand: List, is_zhuang: bool,
     if "chi" in present:
         global LAST_CHOW_PAIR
         ok, why, pair = _chi_ok_ex(hand, is_zhuang, meldzone,
-                                   fan_exhausted, eaten)
+                                   fan_exhausted, eaten, meld_groups)
         if ok:
             LAST_CHOW_PAIR = pair
             return "chi", "吃后仍达标（%s）" % why
@@ -96,10 +97,26 @@ def pick_operation(buttons: dict, hand: List, is_zhuang: bool,
 
 # ------------------------------------------------------------------
 
-def _meld_tuo_mao(meldzone: Optional[List]) -> Tuple[int, int]:
-    """碰牌区既成实际卯的坨数/卯数（用户 11-20）。"""
+def _meld_tuo_mao(meldzone: Optional[List],
+                  groups: Optional[List] = None) -> Tuple[int, int]:
+    """碰牌区既成实际卯的坨数/卯数（用户 11-20）。
+
+    **groups 参数**（用户 12-09）：`ydr_meld_groups()` 的分组结果
+    （每项含 cards/type/tuo/mao）。传入时**直接用分组自带的 tuo**——
+    能正确区分"碰"(3张 4/8坨) 与"杀"(3张 6/12坨)，不再按张数猜。
+    不传时退回原有按张数推算（向后兼容）。
+    """
     if not meldzone:
         return 0, 0
+    # **优先用分组信息**（用户 12-09）：type 已区分碰/杀/吐火/吃
+    if groups:
+        try:
+            _tuo = sum(int(g.get("tuo") or 0) for g in groups)
+            _mao = sum(int(g.get("mao") or 1) for g in groups)
+            if _mao > 0:
+                return _tuo, _mao
+        except Exception:
+            pass
     vals = []
     for t in meldzone:
         digits = "".join(ch for ch in str(t) if ch.isdigit())
@@ -154,7 +171,8 @@ def _need_tuo(is_zhuang: bool) -> int:
 
 
 def _pong_ok(hand: List, is_zhuang: bool,
-             meldzone: Optional[List]) -> Tuple[bool, str]:
+             meldzone: Optional[List],
+             meld_groups: Optional[List] = None) -> Tuple[bool, str]:
     """碰后是否仍达标（卯≥7 且 坨≥33/34）。
 
     碰 = 把手中的一个理论碰卯（2张相同）变成实际碰卯。
@@ -167,7 +185,7 @@ def _pong_ok(hand: List, is_zhuang: bool,
     tex = C.hand_to_tex(hand)
     cnt = C.counts_of(tex)
     need = _need_tuo(is_zhuang)
-    meld_tuo, meld_mao = _meld_tuo_mao(meldzone)
+    meld_tuo, meld_mao = _meld_tuo_mao(meldzone, meld_groups)
 
     best = None
     for t, n in cnt.items():
@@ -234,9 +252,10 @@ def _pong_ok(hand: List, is_zhuang: bool,
 def _chi_ok(hand: List, is_zhuang: bool,
             meldzone: Optional[List],
             fan_exhausted: Optional[dict] = None,
-            eaten: Optional[str] = None) -> Tuple[bool, str]:
+            eaten: Optional[str] = None,
+            meld_groups: Optional[List] = None) -> Tuple[bool, str]:
     ok, why, _ = _chi_ok_ex(hand, is_zhuang, meldzone, fan_exhausted,
-                            eaten)
+                            eaten, meld_groups)
     return ok, why
 
 
@@ -249,7 +268,8 @@ def _theo_top_tuo(melds, room: int) -> int:
 def _chi_ok_ex(hand: List, is_zhuang: bool,
                meldzone: Optional[List],
                fan_exhausted: Optional[dict] = None,
-               eaten: Optional[str] = None
+               eaten: Optional[str] = None,
+               meld_groups: Optional[List] = None
                ) -> Tuple[bool, str, Optional[List[int]]]:
     """吃判定（用户 11-20 终版规则）。
 
@@ -267,7 +287,7 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
     tex = C.hand_to_tex(hand)
     cnt = C.counts_of(tex)
     need = _need_tuo(is_zhuang)
-    _mt, _mm = _meld_tuo_mao(meldzone)
+    _mt, _mm = _meld_tuo_mao(meldzone, meld_groups)
     if eaten is None:
         return False, "未提供被吃牌", None
     _ev = C.card_value(eaten)
@@ -709,7 +729,8 @@ def check_xiajiao(hand: List, is_zhuang: bool,
 
 def pick_discard(hand: List, meldzone: Optional[List] = None,
                  is_zhuang: bool = False,
-                 visible_cards: Optional[List] = None
+                 visible_cards: Optional[List] = None,
+                 meld_groups: Optional[List] = None
                  ) -> Tuple[Optional[str], str]:
     """出牌决策（用户 11-20 终版：软杀吐 × 卯数 分支）。
 
@@ -743,7 +764,7 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
     # 理论卯数（手牌拆解总卯）
     total_mao = int(s.get("mao", 0) or 0)
     # 碰牌区
-    _mt, _mm = _meld_tuo_mao(meldzone)
+    _mt, _mm = _meld_tuo_mao(meldzone, meld_groups)
 
     def _theo_metrics(remain_tex):
         """**理论坨/理论卯统一口径**（用户 11-20 口径 B）：
@@ -1092,7 +1113,7 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
             _c[x] = _c.get(x, 0) + 1
         return mm_ + sum(1 for n in _c.values() if n >= 4)
 
-    _mt0, _mm0 = _meld_tuo_mao(meldzone or [])
+    _mt0, _mm0 = _meld_tuo_mao(meldzone or [], meld_groups)
     _total_tuo0 = _mt0 + int(s.get("tuo", 0))
     # **下叫导向触发条件**（用户 11-20 修正）：坨卯充足 **且无散牌**。
     # 有散牌（黑散/红散/黑红散）时先打散牌（分支1-4 的正常顺序），
