@@ -307,8 +307,12 @@ class MainWindow(QMainWindow):
             _seat = robots.index(robot)
         except ValueError:
             _seat = 99
+        # **同级按被操作牌位置**（用户 12-09）：loc0 > loc3 > loc1
+        _loc_rank = {"loc0": 0, "loc3": 1, "loc1": 2}.get(
+            ai.get("eaten_loc", ""), 3)
         return (ai.get("prio", 9),
                 0 if ai.get("from_draw") else 1,
+                _loc_rank,
                 _seat)
 
     def _on_ydr_action_requested(self, robot, action_info) -> None:
@@ -358,6 +362,8 @@ class MainWindow(QMainWindow):
             while self._ydr_act_queue:
                 self._ydr_act_queue.sort(key=self._ydr_act_sort_key)
                 _robot, _ai = self._ydr_act_queue.pop(0)
+                # **记录当前弹窗机器人**（用户 12-09）：失效通知时跳过它
+                self._ydr_act_current = _robot
                 _act = _ai.get("action", "")
                 _is_op = _act in ("chi", "pong", "sha", "tu")
                 _loop = getattr(_robot, "_loop", None)
@@ -379,9 +385,18 @@ class MainWindow(QMainWindow):
                     for r2, ai2 in list(self._ydr_act_queue):
                         if r2 not in _others:
                             _others.append(r2)
+                    # **方案A**（用户 12-09）：只对【未弹窗】的机器人失效。
+                    # 正在等人工确认的弹窗不受影响（用户还在看，不能强制取消）。
+                    _cur = getattr(self, "_ydr_act_current", None)
                     for r2 in _others:
                         _loop2 = getattr(r2, "_loop", None)
                         if _loop2 is None:
+                            continue
+                        if r2 is _cur:
+                            # 当前正在弹窗的机器人 → 不失效
+                            logger.info(
+                                "[幺地人] %s 正在人工确认中，跳过失效通知",
+                                getattr(r2, "name", ""))
                             continue
                         try:
                             _loop2.invalidate_ydr_actions()
@@ -409,6 +424,7 @@ class MainWindow(QMainWindow):
                     pass
         finally:
             self._ydr_act_active = False
+            self._ydr_act_current = None
         # **残留队列**（用户 12-09）：循环期间新到的确认可能还在队列里，
         # 重新走一次收集窗口（避免它们一直滞留）。
         if getattr(self, "_ydr_act_queue", None):

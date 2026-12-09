@@ -1980,6 +1980,40 @@ class PocoGameProvider:
             pass
         return out
 
+    def ydr_playcard_with_loc(self, root: Optional[dict] = None
+                              ) -> Tuple[Optional[str], Optional[str]]:
+        """读被操作牌 tex + 其所在 loc（用户 12-09）。
+
+        同级操作的优先级按被操作牌位置判定：**loc0 > loc3 > loc1**。
+          loc0 = 本家摸牌/打牌（最高优先）
+          loc3 = 上家（次之）
+          loc1 = 下家（最低）
+
+        Returns: (tex, loc) —— loc ∈ "loc0"/"loc1"/"loc3"；读不到返回 (None, None)
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return None, None
+        # **按 loc0 > loc3 > loc1 的优先顺序查找**（用户 12-09）
+        for _loc in ("loc0", "loc3", "loc1"):
+            key = "ydr_playcard2" if _loc == "loc3" else (
+                "ydr_playcard0" if _loc == "loc0" else "ydr_playcard1")
+            try:
+                nodes = self._find_by_path(root, self.PATHS[key])
+                for n in nodes or []:
+                    t = str((n.get("payload") or {}).get("texture") or "")
+                    digits = ""
+                    for ch in t:
+                        if ch.isdigit():
+                            digits += ch
+                        else:
+                            break
+                    if digits:
+                        return digits, _loc
+            except Exception:
+                continue
+        return None, None
+
     def ydr_playcard_tex(self, root: Optional[dict] = None) -> Optional[str]:
         """读各家 playcardviews 的牌 tex（被吃/碰/杀/吐的目标）。
 

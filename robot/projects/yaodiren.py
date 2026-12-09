@@ -367,8 +367,12 @@ class YaodirenHandler(ProjectHandler):
                 # 来源 = playcardviews（本家/下家/上家摸打区），
                 # 这是问询阶段就能读到的被操作牌。
                 _eaten = None
+                _eaten_loc = None
                 try:
-                    _eaten = poco.ydr_playcard_tex(root)
+                    # **同时读位置**（用户 12-09）：同级操作按 loc0>loc3>loc1 排序
+                    _eaten, _eaten_loc = poco.ydr_playcard_with_loc(root)
+                    if _eaten is None:
+                        _eaten = poco.ydr_playcard_tex(root)
                 except Exception:
                     _eaten = None
                 if _eaten is None:
@@ -446,6 +450,7 @@ class YaodirenHandler(ProjectHandler):
                              "chi": 4}.get(act, 9)
                     _ai = {"action": act, "reason": why,
                            "eaten": _eaten or "",
+                           "eaten_loc": _eaten_loc or "",
                            "hand": hand, "phase": "operate",
                            "prio": _prio, "from_draw": False,
                            "buttons": {k: True for k in btns if btns[k]}}
