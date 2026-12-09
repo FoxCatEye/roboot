@@ -363,21 +363,45 @@ class YaodirenHandler(ProjectHandler):
                 # **项目隔离重构（步骤 3a，用户 12-01）**：
                 # 操作决策改走项目 handler；None/异常 → 回落现有逻辑。
                 act, why = None, ""
+                _diag_src = ""
                 try:
                     from robot.projects import (
                         get_handler as _gh, handler_implements as _hi,
                         HandlerContext as _HCtx,
                     )
                     _h = _gh(getattr(loop.kb, "id", "") or "")
-                    if _hi(_h, "decide_action"):
+                    _diag_hid = getattr(loop.kb, "id", "") or ""
+                    _diag_have = _hi(_h, "decide_action")
+                    if _diag_have:
                         _res = _h.decide_action(_HCtx(self))
                         if _res:
                             act, why = _res
+                            _diag_src = "handler"
                 except Exception as _e:
                     logger.debug("[项目隔离] decide_action 异常（回落）：%s", _e)
+                    _diag_src = "handler异常"
                 if act is None:
-                    from robot.stats.ydr_strategy import pick_operation as _po
-                    act, why = _po(btns, hand, is_z, meld, fan_ex, _eaten)
+                    try:
+                        from robot.stats.ydr_strategy import pick_operation as _po
+                        act, why = _po(btns, hand, is_z, meld, fan_ex, _eaten)
+                        _diag_src = _diag_src or "pick_operation"
+                    except Exception as _e2:
+                        # **关键**（用户 12-09）：pick_operation 异常会让
+                        # handle_phase 抛出去 → 上层返回 False → 兜底点过。
+                        loop._emit_log(
+                            "WARN",
+                            "幺地人【诊断/决策异常】pick_operation 抛异常：%r"
+                            "（kb.id=%r）" % (_e2, _diag_hid))
+                        raise
+                # **诊断**（用户 12-09）：记录决策来源，定位"进入operate却未决策"
+                try:
+                    loop._emit_log_throttled(
+                        "INFO",
+                        "幺地人【诊断/来源】act=%s src=%s kb.id=%r"
+                        % (act, _diag_src or "未设置", _diag_hid),
+                        key="ydr_decide_src", interval=3.0)
+                except Exception:
+                    pass
                 if act == "none":
                     loop._emit_log_throttled(
                         "INFO", "幺地人【操作】无按钮可点（%s）" % why,

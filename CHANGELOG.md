@@ -1,3 +1,44 @@
+## [1.5.26] - 2026-12-09
+
+### 诊断：handle_phase 进入 operate 却未决策（3ms 返回 False，用户 12-09）
+
+#### 关键现象（13:32:22 机器人3）
+
+```
+13:32:22,020  [诊断/operate] 进入 按钮=['chi','guo'] 手牌17张  ← handle_phase 进来了
+13:32:22,023  [诊断/点过] handle_phase未处理 → 走兜底点过     ← 3ms 后返回 False
+13:32:22,214  已点击【过】
+```
+
+对比：同一时刻机器人2 有完整 `[吃牌诊断]` 日志（走到 `_chi_ok_ex`），
+**机器人3 完全没有** → 说明 `decide_action` 未走到吃牌判定就退出。
+
+#### 排查进展
+
+- handler 注册正常：`get_handler('yaodiren')` → YaodirenHandler，
+  `handler_implements(decide_action)=True`
+- `_only_guo` 计算正确：btns={`chi`,`guo`} → False（会弹人工确认）
+- 因此最可能是 **`pick_operation` 抛异常**（异常被吞后 handle_phase 向上抛 →
+  上层 except → 返回 False → 兜底点过）
+
+#### 本版改动：加决策链路诊断（纯日志）
+
+`yaodiren.py` operate 分支：
+```
+① pick_operation 异常时打印 WARN（含异常内容 + kb.id）并 re-raise
+   幺地人【诊断/决策异常】pick_operation 抛异常：xxx（kb.id='yaodiren'）
+② 决策完成后打印来源
+   幺地人【诊断/来源】act=chi src=handler kb.id='yaodiren'
+   （src ∈ handler / pick_operation / handler异常 / 未设置）
+```
+下次复现即可确定：是 handler 未实现、pick_operation 抛异常、
+还是别的原因导致 handle_phase 返回 False。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.25 -> 1.5.26（诊断日志）。
+
+---
 ## [1.5.25] - 2026-12-09
 
 ### 修复：碰后卯数不足允许拆番牌（最终手段）+ 无按钮死循环（用户 12-09）
