@@ -1,3 +1,61 @@
+## [1.5.27] - 2026-12-09
+
+### 修复：_chi_ok_ex 早退分支只返回2个值 → 可吃却不吃（用户 12-09）
+
+#### 根因（日志实锤）
+
+```
+14:47:34 [机器人1][庄下] 幺地人【诊断/决策异常】pick_operation 抛异常：
+         ValueError('not enough values to unpack (expected 3, got 2)')（kb.id='yaodiren'）
+14:47:34 [机器人1][庄下] 幺地人【诊断/点过】phase='operate' 按钮=['chi','guo'] → 走兜底点过
+14:47:34 幺地人：已点击【过】
+```
+
+`pick_operation`（ydr_strategy.py:82）：
+```python
+ok, why, pair = _chi_ok_ex(...)   # 期望 3 个返回值
+```
+但 `_chi_ok_ex` 的 3 个早退分支只返回 2 个：
+```python
+if not hand:       return False, "无手牌"          # ← 2元
+if eaten is None:  return False, "未提供被吃牌"    # ← 2元
+if _ev <= 0:       return False, "被吃牌 tex 无效" # ← 2元
+```
+→ `ValueError: not enough values to unpack` → `handle_phase` 抛异常 →
+上层 except → 返回 False → **走兜底点过**（有吃按钮却不吃）。
+
+这是"人工模式可吃却自动点过"的真正根因。
+
+#### 修复
+
+```python
+if not hand:       return False, "无手牌", None
+if eaten is None:  return False, "未提供被吃牌", None
+if _ev <= 0:       return False, "被吃牌 tex 无效", None
+```
+另外删除 `_chi_ok_ex` 末尾一行 2 元**死代码** return（前一行已 return，永不执行）。
+
+#### 排查过程（为何之前没发现）
+
+- 早期日志只有"已点击【过】"，无决策日志 → 无法定位
+- 1.5.23 加 `[诊断/点过]` → 发现 phase='operate' 但 handle_phase 未处理
+- 1.5.26 加 `[诊断/决策异常]` → 抓到 `ValueError: expected 3, got 2`
+
+#### 验证
+
+三种早退场景均返回 3 元组：
+```
+空手牌      -> (False, '无手牌', None)
+eaten=None  -> (False, '未提供被吃牌', None)
+eaten无效   -> (False, '被吃牌 tex 无效', None)
+pick_operation 正常调用不再抛异常
+```
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.26 -> 1.5.27（bug 修复）。
+
+---
 ## [1.5.26] - 2026-12-09
 
 ### 诊断：handle_phase 进入 operate 却未决策（3ms 返回 False，用户 12-09）

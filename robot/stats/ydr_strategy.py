@@ -263,16 +263,16 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
     """
     from robot.stats import ydr_analyzer as _A
     if not hand:
-        return False, "无手牌"
+        return False, "无手牌", None
     tex = C.hand_to_tex(hand)
     cnt = C.counts_of(tex)
     need = _need_tuo(is_zhuang)
     _mt, _mm = _meld_tuo_mao(meldzone)
     if eaten is None:
-        return False, "未提供被吃牌"
+        return False, "未提供被吃牌", None
     _ev = C.card_value(eaten)
     if _ev <= 0:
-        return False, "被吃牌 tex 无效"
+        return False, "被吃牌 tex 无效", None
     _e = int(eaten)
 
     # **诊断**（用户 12-08）：记录吃牌决策输入，定位"吃2四六→理论坨卯不足→包子"
@@ -612,8 +612,6 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
     # 全部不可用：给出代表性原因
     return False, (next(iter(_vd.values()))[1]
                    if _vd else "无吃法"), None
-    # 全部不可用：给出代表性原因
-    return False, next(iter(_vd.values()))[1] if _vd else "无吃法"
 
 
 
