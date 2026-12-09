@@ -7014,7 +7014,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 同一阶段持续过久（说明卡住/未进入下一阶段）→ 记日志并重新触发。
             self._ydr_track_phase(_phase)
 
+            # **诊断**（用户 12-09）：吃按钮存在却点过 → 定位卡在哪
+            _diag_btns = None
+            _diag_hand_n = 0
+            try:
+                _diag_btns = {k: v for k, v in
+                              (poco.ydr_operate_buttons(root) or {}).items() if v}
+                _diag_hand_n = len(poco.ydr_hand_cards(root) or [])
+            except Exception:
+                pass
+            _diag_handled = False
             if _phase and self._ydr_handle_phase(_phase, root, poco, rec, stats_on):
+                _diag_handled = True
                 return None
 
             # ① 准备阶段：有【准备】按钮就点
@@ -7133,6 +7144,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         "INFO", "幺地人：本局已点过【过】，等待其他玩家",
                         key="ydr_guo_done", interval=5.0)
                     return None
+                # **诊断**（用户 12-09）：走到这里说明 phase 未处理 operate，
+                # 记录 phase + 当时按钮 + 手牌数，定位"能吃却点过"
+                try:
+                    self._emit_log(
+                        "WARN",
+                        "幺地人【诊断/点过】phase=%r 按钮=%s 手牌%d张 "
+                        "handle_phase未处理 → 走兜底点过"
+                        % (_phase, sorted(_diag_btns.keys()) if _diag_btns else [],
+                           _diag_hand_n))
+                except Exception:
+                    pass
                 if self._ydr_click(c, "过"):
                     self._emit_log("INFO", "幺地人：已点击【过】")
                     if rec is not None and stats_on:
