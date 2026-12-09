@@ -2206,6 +2206,22 @@ class PocoGameProvider:
                             cards.append(int(digits))
                     sub.extend(n.get("children") or [])
                 if not cards:
+                    # **诊断**（用户 12-09）：bar 里读不到 card，记录结构
+                    try:
+                        _names = [c.get("name") for c in
+                                  (bar.get("children") or [])][:8]
+                        _all = []
+                        for _n in self._iter_nodes(bar):
+                            _pl = _n.get("payload") or {}
+                            _nm = str(_n.get("name") or "")
+                            if _pl.get("texture") or _nm in ("card", "icon"):
+                                _all.append("%s:%s" % (
+                                    _nm, str(_pl.get("texture"))[:12]))
+                        logger.warning(
+                            "[诊断/meldgroups] bar 无card: 子=%s 全部=%s",
+                            _names, _all[:10])
+                    except Exception:
+                        pass
                     continue
                 # 类型判定（icon 可能为 None）
                 icon = icon or ""

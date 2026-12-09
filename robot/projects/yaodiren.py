@@ -95,8 +95,22 @@ class YaodirenHandler(ProjectHandler):
             # 碰(3张4/8坨)/杀(6/12坨)/吐火(8/16坨)/吃(红牌数)
             try:
                 _meld_groups = poco.ydr_meld_groups(root)
-            except Exception:
+                # **诊断**（用户 12-09）：确认 groups 是否读到
+                try:
+                    logger.info(
+                        "[诊断/decide_action] groups=%d组 %s",
+                        len(_meld_groups or []),
+                        [(g.get("type"), g.get("tuo"))
+                         for g in (_meld_groups or [])])
+                except Exception:
+                    pass
+            except Exception as _ge:
                 _meld_groups = None
+                try:
+                    logger.warning(
+                        "[诊断/decide_action] ydr_meld_groups 异常: %r", _ge)
+                except Exception:
+                    pass
             _eaten = None
             try:
                 _eaten = poco.ydr_playcard_tex(root)
