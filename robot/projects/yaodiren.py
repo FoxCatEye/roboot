@@ -331,6 +331,17 @@ class YaodirenHandler(ProjectHandler):
                 hand = poco.ydr_hand_cards(root)
                 is_z = loop._ydr_is_zhuang(root)
                 meld = poco.ydr_meldzone_cards(root)
+                # **诊断**（用户 12-09）：吃按钮存在却未弹确认/自动点过
+                try:
+                    loop._emit_log_throttled(
+                        "INFO",
+                        "幺地人【诊断/operate】进入 按钮=%s 手牌%d张 "
+                        "庄=%s 碰牌区%d张"
+                        % (sorted(k for k, v in btns.items() if v),
+                           len(hand), is_z, len(meld)),
+                        key="ydr_operate_enter", interval=3.0)
+                except Exception:
+                    pass
                 # **被吃/碰/杀/吐的目标牌**（用户 11-20）：
                 # 来源 = playcardviews（本家/下家/上家摸打区），
                 # 这是问询阶段就能读到的被操作牌。
@@ -372,6 +383,14 @@ class YaodirenHandler(ProjectHandler):
                         "INFO", "幺地人【操作】无按钮可点（%s）" % why,
                         key="ydr_operate_none", interval=5.0)
                     return True
+                # **诊断**（用户 12-09）：记录最终决策（吃/过/碰…）
+                try:
+                    loop._emit_log_throttled(
+                        "INFO", "幺地人【诊断/决策】act=%s why=%s eaten=%r"
+                        % (act, why[:60], _eaten),
+                        key="ydr_operate_act", interval=3.0)
+                except Exception:
+                    pass
                 # **人工确认**（用户 11-20）：除只有【过】外需确认
                 _only_guo = (list(btns.get(k) for k in btns if btns[k])
                              and all(k == "guo" for k in btns if btns[k]))
@@ -387,7 +406,7 @@ class YaodirenHandler(ProjectHandler):
                            "buttons": {k: True for k in btns if btns[k]}}
                     _ok = loop._ydr_wait_action_confirm(_ai)
                     if not _ok:
-                        if getattr(self, "ydr_x_closed", False):
+                        if getattr(loop, "ydr_x_closed", False):
                             # **X 关闭**（用户 11-20）：本轮不点任何按钮
                             loop._emit_log(
                                 "INFO", "幺地人【操作】X 关闭 → 本轮不点按钮")
@@ -683,7 +702,7 @@ class YaodirenHandler(ProjectHandler):
                            "from_draw": True, "buttons": {}}
                     _ok = loop._ydr_wait_action_confirm(_ai)
                     if not _ok:
-                        if getattr(self, "ydr_x_closed", False):
+                        if getattr(loop, "ydr_x_closed", False):
                             loop._emit_log(
                                 "INFO", "幺地人【出牌】X 关闭 → 本轮不点按钮")
                             return True

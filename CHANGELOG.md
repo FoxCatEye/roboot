@@ -1,3 +1,45 @@
+## [1.5.24] - 2026-12-09
+
+### 修复：人工确认弹窗 X 关闭后仍点【过】+ 操作阶段细粒度诊断（用户 12-09）
+
+#### 问题2 根因：X 关闭标记检查对象错误
+
+用户要求：X 关闭 = 关闭弹窗 + 停止所有机器人 + **当前决策中断（不操作）**。
+
+实测日志（11:24:40）：
+```
+[幺地人] 操作确认弹窗被 X 关闭 → 触发停止     ← 停止正常，4个RobotLoop都结束了
+[机器人1][庄家] 幺地人【操作】人工取消 → 已点过  ← ★ 仍然点了一次【过】
+```
+
+根因（`robot/projects/yaodiren.py` 409、705 两处）：
+```python
+if getattr(self, "ydr_x_closed", False):   # self = YaodirenHandler 实例
+    return True                             # 永远 False！
+```
+标记实际设在 `loop` 上（`ui/main_window.py`：`robot._loop.ydr_x_closed = True`），
+但检查的是 handler 的 `self` → 永远 False → 走了"人工取消 → 改点过"分支。
+（对比 `pdk.py:347` 是正确写法 `getattr(loop, "ydr_x_closed")`）
+
+修复：两处 `self` → `loop`，X 关闭后真正不点任何按钮。
+
+#### 问题1 补充诊断：handle_phase 未处理 operate
+
+诊断日志显示：
+```
+幺地人【诊断/点过】phase='operate' 按钮=['chi', 'guo'] 手牌20张 handle_phase未处理 → 走兜底点过
+```
+phase 和按钮都读到了 chi/guo，但 `handle_phase` 返回 False → 走兜底点过。
+本版在 `yaodiren.py` handle_phase 的 operate 分支加细粒度诊断：
+  · 入口：`[诊断/operate] 进入 按钮=[...] 手牌N张 庄=True 碰牌区N张`
+  · 决策后：`[诊断/决策] act=xxx why=... eaten=...`
+下次复现即可看到走到哪个分支、决策是什么。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.23 -> 1.5.24（bug 修复 + 诊断）。
+
+---
 ## [1.5.23] - 2026-12-09
 
 ### 诊断：幺地人人工模式吃操作自动点过（用户 12-09）
