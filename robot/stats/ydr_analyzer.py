@@ -239,13 +239,18 @@ def _plan_no_split(cnt: Dict[int, int]) -> Tuple[List[Meld], List[int]]:
     return groups + abcs + chows, left
 
 
-def _plan_split(cnt: Dict[int, int]) -> Tuple[List[Meld], List[int]]:
-    """方案 B：单张之间尽量多组 chow（对子**不拆**，用户 11-20）。
+def _plan_split(cnt: Dict[int, int], allow_fan_split: bool = False
+                ) -> Tuple[List[Meld], List[int]]:
+    """方案 B：单张之间尽量多组 chow（对子默认不拆，用户 11-20）。
 
     与方案 A 的差别：A 只做"特殊吃 ABC"；B 把**所有单张**两两配
     吃卯对（值和14），尽量多出卯。
-    对子（n==2）保持独立成理论碰卯（红8/黑4坨）——**不拆**：
+    对子（n==2）保持独立成理论碰卯（红8/黑4坨）——不拆：
     拆了对子只能换来 0~3 坨的 2 张吃卯对，亏。
+
+    **allow_fan_split**（用户 12-09）：拆番牌对子是**最终手段**——
+    仅当翻遍所有碰卯都无法达标时，才允许把**番牌对子**拆成两张单张
+    （1理论碰卯 → 最多2理论吃卯）来凑卯数。默认 False 不拆。
 
     Returns: (melds, 散牌)
     """
@@ -253,7 +258,11 @@ def _plan_split(cnt: Dict[int, int]) -> Tuple[List[Meld], List[int]]:
     pool: List[int] = []
     for t in sorted(cnt):
         n = cnt[t]
-        if n >= 2:
+        if n == 2 and allow_fan_split and t in C.YDR_CARDS:
+            # 番牌对子拆成两张单张 → 进 pool 参与配吃卯
+            pool.append(t)
+            pool.append(t)
+        elif n >= 2:
             groups.append(_group_of(t, n))     # 对子/软杀吐：独立成组
         else:
             pool.append(t)
@@ -326,7 +335,7 @@ def _plan_actual_first(cnt: Dict[int, int]
 
 
 def analyze(hand: List, is_zhuang: bool = False,
-            mode: str = "qi") -> dict:
+            mode: str = "qi", allow_fan_split: bool = False) -> dict:
     """核心：分析一手牌，返回完整统计。
 
     Args:
@@ -354,7 +363,7 @@ def analyze(hand: List, is_zhuang: bool = False,
     melds_b, left_b = None, None
     mao_b = tuo_b = -1
     if mao_a < MIN_MAO and any(v == 2 for v in cnt.values()):
-        melds_b, left_b = _plan_split(cnt)
+        melds_b, left_b = _plan_split(cnt, allow_fan_split=allow_fan_split)
         mao_b = sum(m.mao for m in melds_b)
         tuo_b = sum(m.tuo for m in melds_b)
 

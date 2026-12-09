@@ -418,7 +418,18 @@ class YaodirenHandler(ProjectHandler):
                         return True
                     loop._emit_log("INFO", "幺地人【操作】人工确认 → 执行 %s" % act)
                 target = btns.get(act)
-                if target and loop._ydr_click(target, act):
+                # **无该按钮可点**（用户 12-09）：决策 = 某动作但界面没这个
+                # 按钮（如只有 pong 却判 guo）→ 不点击、不刷"点击失败"，
+                # 等系统自动取消/下一轮再看，避免 operate 阶段空转刷屏。
+                if target is None:
+                    loop._emit_log_throttled(
+                        "INFO",
+                        "幺地人【操作】决策=%s 但界面无该按钮（按钮=%s）"
+                        "→ 本轮不点击，等系统处理" % (
+                            act, sorted(k for k, v in btns.items() if v)),
+                        key="ydr_no_btn_%s" % act, interval=5.0)
+                    return True
+                if loop._ydr_click(target, act):
                     if _no_confirm:
                         loop._emit_log(
                             "INFO", "幺地人【操作】%s 直接执行（不需确认）" % act)

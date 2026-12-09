@@ -190,13 +190,39 @@ def _pong_ok(hand: List, is_zhuang: bool,
             #   + 手牌最优 (7 - 碰牌区卯数) 个卯的坨
             #   碰后碰牌区多 1 卯（新碰卯）→ 额度相应减 1
             _room = max(0, 7 - (meld_mao + 1))
-            total_tuo = (meld_tuo + (8 if C.is_red(t) else 4)
+            _new_pong_tuo = 8 if C.is_red(t) else 4
+            total_tuo = (meld_tuo + _new_pong_tuo
                          + _theo_top_tuo(s.get("melds"), _room))
             total_mao = meld_mao + 1 + int(s["mao"])
+            _split_used = False
+            # **卯数不足 → 拆番牌对子（最终手段）**（用户 12-09）：
+            #   仅当正常拆解卯不足时，才尝试拆番牌（1理论碰卯→最多2吃卯）。
+            if total_mao < 7:
+                try:
+                    _s2 = _A.analyze([str(x) for x in remain],
+                                     is_zhuang=is_zhuang, mode="play",
+                                     allow_fan_split=True)
+                    _mao2 = meld_mao + 1 + int(_s2["mao"])
+                    _tuo2 = (meld_tuo + _new_pong_tuo
+                             + _theo_top_tuo(_s2.get("melds"), _room))
+                    if _mao2 > total_mao:
+                        s, total_mao, total_tuo = _s2, _mao2, _tuo2
+                        _split_used = True
+                except Exception:
+                    pass
             ok = (total_mao >= 7 and total_tuo >= need)
-            desc = "碰%s后 总卯%d/7 总坨%d/%d（碰牌区%d坨%d卯）" % (
+            desc = "碰%s后 总卯%d/7 总坨%d/%d（碰牌区%d坨%d卯%s）" % (
                 C.card_name(t), total_mao, total_tuo, need,
-                meld_tuo, meld_mao)
+                meld_tuo, meld_mao,
+                "，拆番牌" if _split_used else "")
+            # **诊断**（用户 12-09）：每次候选都记录明细，定位碰不达标原因
+            try:
+                _logger.info("[碰诊断] 候选 %s: 卯%d/7 坨%d/%d%s => %s",
+                             C.card_name(t), total_mao, total_tuo, need,
+                             "（拆番牌）" if _split_used else "",
+                             "可碰" if ok else "不达标")
+            except Exception:
+                pass
             if ok:
                 if best is None:
                     best = (True, desc)
