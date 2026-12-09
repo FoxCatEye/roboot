@@ -327,6 +327,32 @@ class MainWindow(QMainWindow):
         # 已有弹窗在跑（重入保护）→ 返回，等当前弹窗结束时继续
         if getattr(self, "_ydr_act_active", False):
             return
+        # **收集窗口**（用户 12-09）：第一个确认到达后不立即弹窗，
+        # 先等 0.5s 让其他机器人的确认入队，再统一排序。
+        # 原因：机器人3摸牌可碰(prio=3)、机器人2可吃(prio=4)，
+        # 但吃的决策可能先到 400ms → 立即弹窗会导致吃先弹，
+        # 违反"碰牌权>吃牌权且碰后不弹吃"的规则。
+        if getattr(self, "_ydr_act_collecting", False):
+            return
+        self._ydr_act_collecting = True
+        try:
+            self.statusBar().showMessage(
+                "正在汇总各机器人操作决策（碰 > 吃 > 杀/吐 优先级排序）…")
+        except Exception:
+            pass
+        _COLLECT_MS = 500      # 用户指定 0.5s
+        QTimer.singleShot(_COLLECT_MS, self._ydr_act_start_processing)
+        return
+
+    def _ydr_act_start_processing(self) -> None:
+        """收集窗口结束 → 开始按优先级串行弹窗（用户 12-09）。"""
+        self._ydr_act_collecting = False
+        try:
+            self.statusBar().clearMessage()
+        except Exception:
+            pass
+        if getattr(self, "_ydr_act_active", False):
+            return
         self._ydr_act_active = True
         try:
             while self._ydr_act_queue:
@@ -383,6 +409,16 @@ class MainWindow(QMainWindow):
                     pass
         finally:
             self._ydr_act_active = False
+        # **残留队列**（用户 12-09）：循环期间新到的确认可能还在队列里，
+        # 重新走一次收集窗口（避免它们一直滞留）。
+        if getattr(self, "_ydr_act_queue", None):
+            self._ydr_act_collecting = True
+            try:
+                self.statusBar().showMessage(
+                    "正在汇总各机器人操作决策（碰 > 吃 > 杀/吐 优先级排序）…")
+            except Exception:
+                pass
+            QTimer.singleShot(500, self._ydr_act_start_processing)
 
     def _ydr_act_show_dialog(self, robot, action_info) -> bool:
         """显示单个操作确认弹窗，返回是否确认执行。"""
