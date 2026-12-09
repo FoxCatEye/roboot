@@ -394,7 +394,7 @@ class YaodirenHandler(ProjectHandler):
                     _diag_hid = getattr(loop.kb, "id", "") or ""
                     _diag_have = _hi(_h, "decide_action")
                     if _diag_have:
-                        _res = _h.decide_action(_HCtx(self))
+                        _res = _h.decide_action(_HCtx(loop))
                         if _res:
                             act, why = _res
                             _diag_src = "handler"
@@ -738,7 +738,7 @@ class YaodirenHandler(ProjectHandler):
                     )
                     _h = _gh(getattr(loop.kb, "id", "") or "")
                     if _hi(_h, "decide_discard"):
-                        _res = _h.decide_discard(_HCtx(self))
+                        _res = _h.decide_discard(_HCtx(loop))
                         if _res:
                             tex, why = _res
                 except Exception as _e:

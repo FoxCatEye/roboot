@@ -1,3 +1,56 @@
+## [1.5.33] - 2026-12-09
+
+### 修复：HandlerContext 传参错误 → decide_action 永远返回 None（用户 12-09）
+
+#### 根因（决定性发现）
+
+`robot/projects/yaodiren.py` 的 `handle_phase` 里：
+```python
+_res = _h.decide_action(_HCtx(self))     # ❌ self 是 YaodirenHandler 实例
+```
+但 `HandlerContext.__init__(self, loop)` 期望的是 **RobotLoop**：
+```python
+def __init__(self, loop):
+    self.loop = loop                              # ← 传了 handler，这里错
+    self.poco_game = getattr(loop, "poco_game", None)  # ← None
+```
+
+`decide_action` 第一行：
+```python
+poco = ctx.poco_game
+if poco is None:
+    return None      # ← 立刻返回 None！
+```
+
+于是 `handle_phase` 回落到 `pick_operation(btns, hand, is_z, meld, fan_ex, _eaten)`
+——**没传 meld_groups** → 碰牌区按旧算法算 4 坨（应 6 坨）→ 可碰却判不碰。
+
+这解释了此前所有矛盾：
+- 独立调用 `ydr_meld_groups` 稳定返回 `1组 [('sha',6)]` ✅
+- 应用运行时 `groups=0组`（因为走的是回落路径，根本没传）
+- `ydr_meld_groups` 内部诊断一条都没触发（因为它压根没被调用）
+
+#### 修复
+
+```python
+_h.decide_action(_HCtx(self))   →   _h.decide_action(_HCtx(loop))
+_h.decide_discard(_HCtx(self))  →   _h.decide_discard(_HCtx(loop))
+```
+（`robot_main.py` 里的 `_HCtx(self)` 是正确的——那里的 self 就是 RobotLoop）
+
+#### 影响范围
+
+修复后 `decide_action` 正常执行 → 走 `pick_operation(..., meld_groups)`
+→ 碰牌区坨数正确（杀 6 坨）→ 碰判定正确（35/34 可碰）。
+
+同时 `decide_discard`（出牌决策）也恢复正常——之前它也一直被跳过，
+一直走 `pick_discard` 回落路径。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.32 -> 1.5.33（关键 bug 修复）。
+
+---
 ## [1.5.32] - 2026-12-09
 
 ### 诊断：定位 _meld_groups 在哪一步丢失（用户 12-09）
