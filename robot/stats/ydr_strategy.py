@@ -836,6 +836,16 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
         # 例：猫猫×2(8坨碰卯) + 人牌44(3坨吃卯) → 3<8 → 不成型，
         #     人牌44 是散牌（打掉即下叫）。
         _pong_tuo = 8 if C.is_red(u) else 4
+        # **方案B（用户 12-09）**：对子可组多个实际吃卯 B 时，
+        # 坨最优的 B 保留（不算纯单牌），次优的落回纯单牌。
+        # 原因：打掉次优B后剩"2对子+1张配牌"，可视为"1理论碰卯+1单牌"
+        # 或"1实际吃卯"。前者坨数不变，但视为实际吃卯（坨最优B）更容易下叫。
+        # 案例：2梅子+1和牌(1坨)+1板凳(0坨) → 和牌保留，板凳纯单牌该打。
+        # **只有1个候选B时**保持原逻辑（吃卯坨<碰卯坨 → B仍是散牌），
+        # 避免误伤"幺四×2+红九"这类只有单一配牌的牌型。
+        if len(bs) >= 2 and bs[0][0] < _pong_tuo:
+            _formed_b.add(bs[0][1])       # 多候选：坨最优B保留
+            continue
         if bs[0][0] < _pong_tuo:
             continue
         # **0 坨也算吃卯**（用户 11-20：黑九 + 2拐子 = 完整吃卯，
@@ -1185,6 +1195,9 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
             t = _xj_cands[0][5]
             _ln = {0: "纯单牌", 1: "拆理论吃卯", 2: "拆实际吃卯",
                    3: "拆理论碰卯"}
+            _logger.info("[出牌诊断] 下叫导向候选排序: %s",
+                         ["%s(层%d)" % (C.card_name(x[5]), x[0])
+                          for x in _xj_cands[:6]])
             return str(t), ("下叫导向（%s：打%s，坨%d充足，"
                             "等实际化+1理论卯成型 → 下叫）"
                             % (_ln.get(_xj_cands[0][0], ""),
