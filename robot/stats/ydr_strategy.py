@@ -328,6 +328,33 @@ def _chi_ok_ex(hand: List, is_zhuang: bool,
     # 枚举吃法：3 张 = 手中 2 张 + eaten
     from collections import Counter as _CC
     results = []
+    # **7 点 ABC 特吃**（用户 12-09）：7点牌有3种(高脚16/二五25/三四34)，
+    # 手中已有另外2张不同的7点牌时，来任何第三张7点牌都可以吃。
+    # 三张不同7点牌 = 1吃卯，坨 = 红牌数（高脚红/二五黑/三四红 = 2坨）。
+    _7P = (10, 11, 12)
+    if _e in _7P:
+        _others = [t for t in _7P if t != _e and cnt.get(t, 0) >= 1]
+        if len(_others) == 2:
+            _combo7 = [_e] + _others
+            _tuo7 = sum(1 for x in _combo7 if C.is_red(x))
+            _remain7 = list(tex)
+            for _t7 in _others:
+                try:
+                    _remain7.remove(_t7)
+                except ValueError:
+                    pass
+            _s7 = _A.analyze([str(x) for x in _remain7],
+                             is_zhuang=is_zhuang, mode="play")
+            _room7 = max(0, 7 - (_mm + 1))
+            _tot_tuo7 = (_mt + _tuo7
+                         + _theo_top_tuo(_s7.get("melds"), _room7))
+            _tot_mao7 = _mm + 1 + int(_s7["mao"])
+            _ok7 = (_tot_mao7 >= 7 and _tot_tuo7 >= need)
+            _n7 = "+".join(C.card_name(x) for x in _combo7)
+            _desc7 = ("7点ABC特吃（" + _n7 + "）吃后 总卯"
+                      + str(_tot_mao7) + "/7 总坨" + str(_tot_tuo7)
+                      + "/" + str(need))
+            results.append((bool(_ok7), _desc7, _combo7))
     # **红牌 pair 优先枚举**（用户 11-20）：值相同时红牌吃卯坨更高
     # （黑九9/红九9 都配拐子5，红九组合 3坨 > 黑九组合 1坨）
     items = sorted(cnt.items(),
