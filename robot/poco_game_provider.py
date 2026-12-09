@@ -198,8 +198,10 @@ class PocoGameProvider:
         "ydr_playcard1": ["画布", "面板区", "YDRRoomPanel", "内容区", "gameview",
                           "hand", "playcardviews", "loc1", "playcardview",
                           "card"],
+        # **loc2 → loc3**（用户 12-09）：实测 playcardviews 的子节点只有
+        # ['loc1', 'loc0', 'loc3']，**没有 loc2** → 上家出牌的位置是 loc3。
         "ydr_playcard2": ["画布", "面板区", "YDRRoomPanel", "内容区", "gameview",
-                          "hand", "playcardviews", "loc2", "playcardview",
+                          "hand", "playcardviews", "loc3", "playcardview",
                           "card"],
         # **吃二级选择**（用户 11-20）：点【吃】后弹出的组合选择
         "ydr_chowview": ["画布", "面板区", "YDRRoomPanel", "内容区", "gameview",
@@ -1991,11 +1993,14 @@ class PocoGameProvider:
         root = root if root is not None else self._dump()
         if not root:
             return None
+        _diag = []
         for key in ("ydr_playcard0", "ydr_playcard1", "ydr_playcard2"):
             try:
                 nodes = self._find_by_path(root, self.PATHS[key])
+                _found = []
                 for n in nodes or []:
                     t = str((n.get("payload") or {}).get("texture") or "")
+                    _found.append(t)
                     digits = ""
                     for ch in t:
                         if ch.isdigit():
@@ -2004,8 +2009,21 @@ class PocoGameProvider:
                             break
                     if digits:
                         return digits
+                _diag.append("%s:%d个%s" % (key.split("_")[-1],
+                                            len(nodes or []), _found[:3]))
             except Exception:
-                continue
+                _diag.append("%s:异常" % key.split("_")[-1])
+        # **诊断**（用户 12-09）：三个 playcardviews 都读不到牌时记录细节
+        try:
+            _cw = None
+            try:
+                _cw = self.ydr_chowview_eaten(root)
+            except Exception:
+                pass
+            logger.warning("[诊断/被吃牌] playcardviews 全空: %s | chowview=%r",
+                           " ".join(_diag), _cw)
+        except Exception:
+            pass
         return None
 
     def ydr_chowview_eaten(self, root: Optional[dict] = None) -> Optional[str]:

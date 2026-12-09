@@ -1,3 +1,48 @@
+## [1.5.28] - 2026-12-09
+
+### 修复：playcardviews 路径 loc2 → loc3（被吃牌读不到，用户 12-09）
+
+#### 现象
+机器人1、2 同时可吃同一张牌，机器人1（高优先级）选择不吃后轮到机器人3，
+弹窗显示「建议操作：guo，理由：不宜吃（**未提供被吃牌**）」。
+实测机器人3 处于 operate 阶段，需要判断能否吃，但读不到被吃的牌。
+
+#### 根因（现场 Poco dump 实锤）
+
+```
+playcardviews 实际子节点 = ['loc1', 'loc0', 'loc3']   ← 没有 loc2！
+代码路径 ydr_playcard2   = .../playcardviews/**loc2**/playcardview/card
+                                      ↑ 永远匹配不到
+```
+
+三台机器人实测对比：
+```
+PORT 5001(机器人1) phase='wait'    被吃牌='8'    ✅
+PORT 5002(机器人2) phase='wait'    被吃牌='8'    ✅
+PORT 5003(机器人3) phase='operate' 被吃牌=None   ❌
+   诊断：playcard0:0个 playcard1:0个 playcard2:0个 | chowview=None
+```
+
+→ 上家出牌的位置是 **loc3**，不是 loc2。读不到 eaten →
+`_chi_ok_ex` 返回"未提供被吃牌" → 判不宜吃。
+
+#### 修复
+
+`PATHS["ydr_playcard2"]` 的 `loc2` → `loc3`。
+
+#### 新增诊断（保留）
+
+`ydr_playcard_tex` 三个 playcardviews 全空时打印：
+```
+[诊断/被吃牌] playcardviews 全空: playcard0:0个[] playcard1:0个[] playcard2:0个[] | chowview=None
+```
+下次再遇到读不到牌，可直接看到每个 loc 的命中数。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.27 -> 1.5.28（bug 修复）。
+
+---
 ## [1.5.27] - 2026-12-09
 
 ### 修复：_chi_ok_ex 早退分支只返回2个值 → 可吃却不吃（用户 12-09）
