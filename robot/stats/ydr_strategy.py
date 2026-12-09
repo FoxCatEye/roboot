@@ -186,6 +186,14 @@ def _pong_ok(hand: List, is_zhuang: bool,
     cnt = C.counts_of(tex)
     need = _need_tuo(is_zhuang)
     meld_tuo, meld_mao = _meld_tuo_mao(meldzone, meld_groups)
+    # **诊断**（用户 12-09）：groups 是否收到、算出多少坨
+    try:
+        _logger.info("[碰诊断] 碰牌区 groups=%d组 %s => %d卯%d坨",
+                     len(meld_groups or []),
+                     [(g.get("type"), g.get("tuo")) for g in (meld_groups or [])],
+                     meld_mao, meld_tuo)
+    except Exception:
+        pass
 
     best = None
     for t, n in cnt.items():
