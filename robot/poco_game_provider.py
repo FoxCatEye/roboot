@@ -2142,9 +2142,17 @@ class PocoGameProvider:
         try:
             # 限定在 loc0 的 fixed（碰牌区容器，可能有多个实例）内找 bar_N
             # （loc0 子树还有手牌区自己的 bar_N，必须排除）
-            roots = self._find_by_path(root, self.PATHS["ydr_hand"][:5] +
-                                       ["loc0", "fixed"])
+            _p_fixed = self.PATHS["ydr_hand"][:5] + ["loc0", "fixed"]
+            roots = self._find_by_path(root, _p_fixed)
             if not roots:
+                # **诊断**（用户 12-09）：路径没命中时打印，定位读不到原因
+                try:
+                    logger.warning(
+                        "[诊断/meldgroups] fixed 路径未命中: %s | "
+                        "meldzone_cards=%d张",
+                        _p_fixed, len(self.ydr_meldzone_cards(root) or []))
+                except Exception:
+                    pass
                 return out
             bars = []
             stack = list(roots)
@@ -2157,6 +2165,13 @@ class PocoGameProvider:
                     bars.append(n)
                     continue        # bar 内不再找 bar
                 stack.extend(n.get("children") or [])
+            if not bars:
+                try:
+                    logger.warning(
+                        "[诊断/meldgroups] fixed 命中%d个但无 bar_ 节点",
+                        len(roots))
+                except Exception:
+                    pass
             for bar in bars:
                 cards = []
                 icon = None
