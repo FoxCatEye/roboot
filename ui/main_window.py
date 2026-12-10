@@ -440,12 +440,14 @@ class MainWindow(QMainWindow):
                                 _r2_box.done(1)
                         except Exception:
                             pass
-                    # 队列中其余操作型确认移除（已失效）
+                    # 队列中其他机器人的所有确认移除（已失效）
+                    # **含 guo**（用户 12-10）：操作权被上家拿走后，
+                    # 其他机器人的任何确认（含 guo/过）都作废。
+                    # 原来只清 chi/pong/sha/tu，导致抢占放回的 guo 残留
+                    # → 机器人3碰后仍弹机器人1的吃。
                     self._ydr_act_queue = [
                         (r2, ai2) for (r2, ai2) in self._ydr_act_queue
                         if r2 is _robot
-                        or ai2.get("action") not in ("chi", "pong",
-                                                    "sha", "tu")
                     ]
                     logger.info(
                         "[幺地人] %s 执行 %s → 其他机器人操作权失效"
