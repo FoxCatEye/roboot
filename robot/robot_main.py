@@ -5427,7 +5427,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 pass
             return None
 
-        self._emit_log("INFO", "step 开始")
+        # **探测路径的日志**（用户 12-10）：与执行路径（_step_inner 的
+        # "step 开始"）区分开——这里只是**探测首出牌者**，
+        # 探测失败就是什么都没干，不该显示成"step 开始"。
+        self._emit_log("INFO", "探测首出牌者（等轮到我出手）")
         snapshot = None
         self._error_streak = 0
 
@@ -8081,7 +8084,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
     def _step_inner(self) -> Optional[Decision]:
         """单步：识别 → 决策 → 执行。"""
-        self._emit_log("INFO", "step 开始")
+        # **执行路径的日志**（用户 12-10）：与探测路径区分——
+        # 这里是**抢到轮次、真的要动手**了。
+        self._emit_log("INFO", "step 开始（轮到本机出手）")
         self._button_handled = False
         # 步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未结束导致
         # 跨 step 复用陈旧控件树 → 请出牌/碰检测不到。现在每次 dump 取新树。
