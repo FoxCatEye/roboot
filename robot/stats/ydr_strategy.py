@@ -21,7 +21,7 @@
 补充3：下叫 = 6 实际卯 + 1 理论卯（实际卯=碰牌区+手牌实际化部分）
 补充4：2丁丁+1斧头，坨数够时优先当吃卯（为下叫），不当 1理论碰卯+1单
 """
-from typing import List, Tuple, Optional
+from typing import Dict, List, Tuple, Optional
 
 from robot.stats import ydr_cards as C
 from robot.stats import ydr_analyzer as A
@@ -694,15 +694,126 @@ def _xiajiao_after_discard(remain_tex, is_zhuang: bool,
     return False, best_desc or "无可打候选"
 
 
+def _plan_xiajiao_actual(cnt: Dict[int, int]) -> List:
+    """下叫专用拆解（用户 12-10）：尽量多凑**实际吃卯**（AA+B）。
+
+    下叫 = 6 实际卯 + 1 理论卯。普通 analyze 会因"拆碰卯保护"
+    保留对子作理论碰卯，导致凑不出 6 实际卯。
+
+    规则：
+      · 对子 A(2张) + 单张 B，值和14 → 1 实际吃卯（坨 = 3张红牌数）
+      · 单张 B 可以来自散牌，也可以来自**另一个对子拆出的 1 张**
+      · 拆出的对子剩余 1 张回散牌池
+
+    Returns: 拆解出的 Meld 列表（实际吃卯在前）
+    """
+    from robot.stats import ydr_analyzer as _A
+    chows = []
+    pool = []
+    pairs = []
+    for t in sorted(cnt):
+        n = cnt[t]
+        if n >= 3:
+            continue                      # 软杀/软吐不可拆
+        elif n == 2:
+            pairs.append(t)
+        else:
+            pool.append(t)
+
+    used = set()
+    # ① 对子 + 散牌单张
+    for a in list(pairs):
+        if a in used:
+            continue
+        best_b = None
+        best_tuo = -1
+        for b in pool:
+            if b in used or not C.can_chow(a, b):
+                continue
+            _ct = _A._chow_full_of(a, a, b).tuo
+            if _ct > best_tuo:
+                best_tuo = _ct
+                best_b = b
+        if best_b is not None:
+            chows.append(_A._chow_full_of(a, a, best_b))
+            used.add(a)
+            used.add(best_b)
+    # ② 对子 + 另一个对子拆出的 1 张
+    for i, a in enumerate(pairs):
+        if a in used:
+            continue
+        for j, b in enumerate(pairs):
+            if i == j or b in used or a in used:
+                continue
+            if not C.can_chow(a, b):
+                continue
+            chows.append(_A._chow_full_of(a, a, b))
+            used.add(a)
+            used.add(b)
+            break
+    # ③ 剩余对子 = 理论碰卯
+    groups = []
+    for t in pairs:
+        if t in used:
+            continue
+        groups.append(_A._group_of(t, 2))
+    # ④ 剩余散牌（含从对子拆出的剩余张）
+    rest = [x for x in pool if x not in used]
+    for t in pairs:
+        if t in used:
+            rest.append(t)      # 拆出 1 张后剩的 1 张
+    return chows + groups, rest
+
+
+def _xiajiao_eval(melds, cnt, mm, mt, need_tuo):
+    """按给定的拆解评估下叫（用户 12-10）。
+
+    下叫 = **6 实际卯 + 1 理论卯**（碰牌区实际卯 + 手中实际卯 = 6），
+    且理论卯 ≥ 1、散牌 ≤ 1、坨数 ≥ 门槛。
+
+    Returns: (是否下叫, 说明, 实际卯, 理论卯, 坨, 散牌列表)
+    """
+    # 实际卯：手中 n>=3 的组（软杀/软吐/硬吐）各 1 卯
+    _actual_hand = sum(1 for n in cnt.values() if n >= 3)
+    actual = mm + _actual_hand
+    # 理论卯：拆解中非实际化的卯（pong2=碰卯对、chow=吃卯对）
+    theo = sum(1 for m in melds if m.kind in ("pong2", "chow"))
+    # 实际吃卯（chow 3张）也算 1 实际卯
+    _actual_chow = sum(1 for m in melds
+                        if m.kind == "chow" and len(m.cards) == 3)
+    actual += _actual_chow
+    # 散牌（空闲口径）
+    _occ = {}
+    for m in melds:
+        for t in m.cards:
+            _occ[t] = _occ.get(t, 0) + 1
+    _free = {k: v - _occ.get(k, 0) for k, v in cnt.items()}
+    _loose = [k for k, v in _free.items() if v >= 1]
+    # 坨（口径 B）：碰牌区既成 + 手牌最优 (7-碰牌区卯) 个卯
+    _room = max(0, 7 - mm)
+    _tuo = mt + _theo_top_tuo(melds, _room)
+    _ok = (actual == 6 and theo >= 1 and len(_loose) <= 1
+           and _tuo >= need_tuo)
+    _desc = ("实际%d卯+理论%d卯，坨%d/%d%s"
+             % (actual, theo, _tuo, need_tuo,
+                "（含散牌%s，打掉即下叫）"
+                % C.card_name(_loose[0]) if _loose else ""))
+    return _ok, _desc, actual, theo, _tuo, _loose
+
+
 def check_xiajiao(hand: List, is_zhuang: bool,
                   meldzone: Optional[List] = None) -> Tuple[bool, str]:
-    """下叫判定（用户 11-20 终版）。
+    """下叫判定（用户 12-10）。
 
-    下叫 = 手牌恰好分解为：
-      · 实际卯（6 - 碰牌区卯数）个：软杀(3张)/软吐(4张+)=已实际化
-      · 1 个理论卯：碰卯(2张相同) 或 吃卯(值和14 pair)——等来牌实际化
-      · 散牌 leftovers = 空（无其他多余的牌）
-      且 坨数 >= 33（闲）/34（庄）。
+    **下叫 = 6 实际卯 + 1 理论卯**：
+      · 实际卯：碰牌区既成卯 + 手中软杀/软吐(3张以上) + 手中实际吃卯
+      · 理论卯：碰卯(2张相同) 或 吃卯对(值和14 各1张)——等来牌实际化
+      · 散牌 ≤ 1 张（出牌动作本身打掉它）
+      · 坨数 ≥ 33（闲）/34（庄）
+
+    **拆对子只在可下叫时允许**（用户 12-10）：标准拆解（analyze）
+    不能下叫时，才尝试"为下叫拆对子"的拆解（AA+B 实际吃卯）；
+    拆解仍按标准优先级（坨高优先）。
     """
     from robot.stats import ydr_analyzer as _A
     tex = C.hand_to_tex(hand)
@@ -710,56 +821,44 @@ def check_xiajiao(hand: List, is_zhuang: bool,
     _mt, _mm = _meld_tuo_mao(meldzone)
     need_tuo = 34 if is_zhuang else 33
 
+    # ---------- ① 标准拆解优先（用户 12-10）----------
     s = _A.analyze([str(x) for x in tex], is_zhuang=is_zhuang,
                    mode="play")
     melds = s.get("melds") or []
+    _ok, _desc, _act, _theo, _tuo, _loose = _xiajiao_eval(
+        melds, cnt, _mm, _mt, need_tuo)
+    if _ok:
+        return True, _desc + " → 已下叫"
 
-    # 实际卯（手中）：n>=3 的组（软杀/软吐/硬吐）各 1 卯
-    _actual_hand = sum(1 for n in cnt.values() if n >= 3)
-    actual = _mm + _actual_hand
+    # ---------- ② 为下叫拆对子（仅当标准拆解不成立时）----------
+    # 案例（用户 12-10）：斧头56×2+人牌44×2+二红24×2，碰牌区5实际卯。
+    #   打掉二红24 → 剩 人牌44×2+二红24×1 = 实际吃卯(8+6=14)
+    #             + 斧头56×2 = 理论碰卯 → 6实际+1理论 → 下叫。
+    #   标准拆解会因"拆碰卯保护"保留对子作理论碰卯，凑不出 6 实际卯。
+    try:
+        _melds2, _rest2 = _plan_xiajiao_actual(cnt)
+        _ok2, _desc2, _act2, _theo2, _tuo2, _loose2 = _xiajiao_eval(
+            _melds2, cnt, _mm, _mt, need_tuo)
+        if _ok2:
+            return True, _desc2 + " → 已下叫（拆对子成实际吃卯）"
+        # 记录标准拆解的失败原因（用于说明）
+        _std_desc = ("实际%d卯+理论%d卯，坨%d/%d%s"
+                     % (_act, _theo, _tuo, need_tuo,
+                        "（有散牌%s）" % "+".join(
+                            C.card_name(x) for x in _loose[:3])
+                        if _loose else ""))
+    except Exception:
+        _std_desc = ("实际%d+理论%d=不足7卯" % (_act, _theo)
+                     if _act + _theo < 7 else
+                     "实际%d理论%d坨%d（坨需%d）"
+                     % (_act, _theo, _tuo, need_tuo))
 
-    # 理论卯（手中）：拆解中非实际化的卯（pong2=碰卯对、
-    # chow=吃卯对 都算）
-    _theo_melds = [m for m in melds
-                   if m.kind in ("pong2", "chow")]
-    theo = len(_theo_melds)
-
-    # 散牌（无多余牌检查）：空闲口径
-    _occ = {}
-    for m in melds:
-        for t in m.cards:
-            _occ[t] = _occ.get(t, 0) + 1
-    _free = {k: v - _occ.get(k, 0) for k, v in cnt.items()}
-    _loose = [k for k, v in _free.items() if v >= 1]
-
-    total = actual + theo
-    # **理论坨统一口径**（口径 B）：碰牌区既成 + 手牌最优 (7-碰牌区卯) 个卯
-    _room = max(0, 7 - _mm)
-    _tuo = _mt + _theo_top_tuo(melds, _room)
-
-    # **允许至多 1 张散牌**（用户 11-20）：下叫 = 打掉那张散牌后成立
-    # （出牌动作本身就是打掉散牌）。
-    _loose_ok = len(_loose) <= 1
-    # **下叫口径**（用户 11-20）：
-    #   实际卯 + 理论卯 ≥ 7（凑齐 7 卯的能力），理论卯 ≥ 1
-    #   （理论卯等来牌实际化 → 成为实际卯 → 下叫成立）
-    #   例：碰牌区 5 实际 + 手牌 2 理论（猫猫对 + 幺四红九吃卯对）
-    #       → 5+2=7 ✓ → 等猫猫第3张来 → 6实际+1理论 → 下叫
-    if total >= 7 and theo >= 1 and _loose_ok \
-            and _tuo >= need_tuo:
-        _extra = ("（含散牌%s，打掉即下叫）"
-                  % C.card_name(_loose[0])) if _loose else "（无多余牌）"
-        return True, ("实际%d卯+理论%d卯=7，坨%d≥%d%s → 已下叫"
-                      % (actual, theo, _tuo, need_tuo, _extra))
     if _loose:
         return False, ("实际%d理论%d坨%d，有散牌 %s（%d张）"
-                       % (actual, theo, _tuo,
+                       % (_act, _theo, _tuo,
                           "+".join(C.card_name(x) for x in _loose[:3]),
                           len(_loose)))
-    if total < 7:
-        return False, "实际%d+理论%d=不足7卯（需凑齐7卯）" % (actual, theo)
-    return False, "实际%d理论%d坨%d（坨需%d）" % (
-        actual, theo, _tuo, need_tuo)
+    return False, _std_desc
 
 
 def pick_discard(hand: List, meldzone: Optional[List] = None,
@@ -1154,21 +1253,43 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
     # 有散牌（黑散/红散/黑红散）时先打散牌（分支1-4 的正常顺序），
     # 散牌打完（left 为空）才进入"造下叫结构"的下叫导向。
     # （实战 bug：手 21 张有黑散 长三/二五/黑九，却打了斧头单张。）
-    # **"打完即下叫"优先**（用户 11-20）：
-    #   若打掉某张散牌后手牌即满足下叫（check_xiajiao 通过），
-    #   那张散牌就是**唯一正确的出牌**——优先于所有分支。
-    #   例：碰牌区26坨5卯，手 猫猫×2+幺四+红九+人牌44
-    #       → 打人牌44 → 5实际+2理论=7卯，坨37 → 下叫牌 ✓
-    for _t in list(left):
+    # **"打完即下叫"优先**（用户 11-20 / 12-10 修正）：
+    #   若打掉某张牌后手牌即满足下叫（check_xiajiao 通过），
+    #   那张牌就是**唯一正确的出牌**——优先于所有分支。
+    #   **不限散牌**（用户 12-10）：散牌为空时也要检查对子成员——
+    #   案例：斧头56×2+人牌44×2+二红24×2，碰牌区5实际卯
+    #       → 打二红24/人牌44 → 6实际+1理论 → 下叫 ✓
+    #       → 打斧头56 → 5实际+2理论+散牌 → 不是下叫 ✗
+    #   多个候选都成立时按**标准优先级**选：散牌优先 > 对子成员，
+    #   同层按打后坨数高者优先（与下叫导向的排序一致）。
+    _xj_hits = []
+    for _t in sorted(set(tex)):
+        if cnt.get(_t, 0) >= 3:
+            continue                      # 软杀/软吐不可拆
         try:
-            _after = [x for x in tex if x != _t]
+            # **只移除 1 张**（用户 12-10）：`!=` 会移除全部同牌，
+            # 导致打对子时手牌少算。改为只删第一张。
+            _after = list(tex)
+            _after.remove(_t)
             _xj, _xj_w = check_xiajiao([str(x) for x in _after],
                                        is_zhuang, meldzone)
             if _xj:
-                return str(_t), ("打完即下叫（打%s → %s）"
-                                 % (C.card_name(_t), _xj_w[:40]))
+                _is_loose = 0 if _t in left else 1
+                try:
+                    _tuo_after = int(
+                        _A.analyze([str(x) for x in _after],
+                                   is_zhuang=is_zhuang,
+                                   mode="play").get("tuo", 0))
+                except Exception:
+                    _tuo_after = 0
+                _xj_hits.append((_is_loose, -_tuo_after, _t, _xj_w))
         except Exception:
             continue
+    if _xj_hits:
+        _xj_hits.sort(key=lambda x: (x[0], x[1], x[2]))
+        _t, _tuo_after, _xj_w = _xj_hits[0][2], _xj_hits[0][1], _xj_hits[0][3]
+        return str(_t), ("打完即下叫（打%s → %s）"
+                         % (C.card_name(_t), _xj_w[:44]))
 
     if _total_tuo0 >= need_tuo + 8 and not left:
         # 坨卯无忧且无散牌 → 探测下叫导向出牌
