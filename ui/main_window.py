@@ -328,8 +328,32 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_ydr_act_queue"):
             self._ydr_act_queue = []
         self._ydr_act_queue.append((robot, action_info))
-        # 已有弹窗在跑（重入保护）→ 返回，等当前弹窗结束时继续
+        # 已有弹窗在跑（重入保护）
         if getattr(self, "_ydr_act_active", False):
+            # **抢占判定**（用户 12-10）：新确认优先级更高 → 关掉当前弹窗，
+            # 让它重新排队。worker 仍在 _ydr_wait_action_confirm 等待
+            #（我们没答复它），稍后会重新弹窗。
+            try:
+                _box = getattr(self, "_ydr_act_box", None)
+                _cur_ai = getattr(self, "_ydr_act_current_ai", None)
+                _cur_robot = getattr(self, "_ydr_act_current", None)
+                if _box is not None and _cur_ai is not None:
+                    _new_key = self._ydr_act_sort_key((robot, action_info))
+                    _cur_key = self._ydr_act_sort_key((_cur_robot, _cur_ai))
+                    if _new_key < _cur_key:
+                        self._ydr_act_preempted = True
+                        logger.info(
+                            "[幺地人] %s 的 %s(prio=%s) 优先级高于当前 "
+                            "%s 的 %s(prio=%s) → 抢占弹窗",
+                            getattr(robot, "name", ""),
+                            action_info.get("action", ""),
+                            action_info.get("prio", "?"),
+                            getattr(_cur_robot, "name", ""),
+                            _cur_ai.get("action", ""),
+                            _cur_ai.get("prio", "?"))
+                        _box.done(9999)     # 关闭当前弹窗（非取消）
+            except Exception as _e:
+                logger.debug("[幺地人] 抢占判定异常：%s", _e)
             return
         # **收集窗口**（用户 12-09）：第一个确认到达后不立即弹窗，
         # 先等 0.5s 让其他机器人的确认入队，再统一排序。
@@ -364,10 +388,17 @@ class MainWindow(QMainWindow):
                 _robot, _ai = self._ydr_act_queue.pop(0)
                 # **记录当前弹窗机器人**（用户 12-09）：失效通知时跳过它
                 self._ydr_act_current = _robot
+                self._ydr_act_current_ai = _ai
                 _act = _ai.get("action", "")
                 _is_op = _act in ("chi", "pong", "sha", "tu")
                 _loop = getattr(_robot, "_loop", None)
                 _ok = self._ydr_act_show_dialog(_robot, _ai)
+                # **被抢占**（用户 12-10）：当前弹窗被更高优先级顶掉 →
+                # 放回队列重新排序，不改变 worker 等待状态。
+                if getattr(self, "_ydr_act_preempted", False):
+                    self._ydr_act_preempted = False
+                    self._ydr_act_queue.insert(0, (_robot, _ai))
+                    continue
                 if _ok and _is_op:
                     # **通知所有其他机器人操作权失效**（用户 11-20）：
                     # 上家碰/吃成功后，下家的问询作废（系统自动取消
@@ -425,6 +456,8 @@ class MainWindow(QMainWindow):
         finally:
             self._ydr_act_active = False
             self._ydr_act_current = None
+            self._ydr_act_current_ai = None
+            self._ydr_act_box = None
         # **残留队列**（用户 12-09）：循环期间新到的确认可能还在队列里，
         # 重新走一次收集窗口（避免它们一直滞留）。
         if getattr(self, "_ydr_act_queue", None):
@@ -543,7 +576,12 @@ class MainWindow(QMainWindow):
                     _orig(ev)
 
             box.closeEvent = _ce
-            box.exec()
+            # **记录弹窗对象**（用户 12-10）：供高优先级抢占时关闭
+            self._ydr_act_box = box
+            try:
+                box.exec()
+            finally:
+                self._ydr_act_box = None
             if getattr(box, "_closed_by_x", False):
                 # **X 关闭**（用户 11-20）：只关弹窗、本轮不点任何
                 # 按钮、触发机器人区停止按钮（panel._on_stop_all）
@@ -561,13 +599,17 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
                 return False
-            ok = box.clickedButton() is _yes
-            return bool(ok)
+            return bool(box.clickedButton() is _yes)
         except Exception as e:
             logger.warning("[幺地人] 操作确认弹窗异常：%s", e)
             return False
         finally:
-            if loop is not None:
+            # **被抢占**（用户 12-10）：不唤醒 worker（它要继续等重新弹窗）
+            if getattr(self, "_ydr_act_preempted", False):
+                logger.info(
+                    "[幺地人] %s 被抢占，worker 继续等待",
+                    getattr(robot, "name", ""))
+            elif loop is not None:
                 try:
                     loop.apply_ydr_confirm(bool(ok), None)
                 except Exception as e:
