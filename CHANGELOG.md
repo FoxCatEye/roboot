@@ -1,3 +1,43 @@
+## [1.5.50] - 2026-12-10
+
+### 诊断：Poco dump 调用来源追踪（用户 12-10）
+
+#### 根因确认
+```
+17:07:56 [机器人1][庄家] 识别到 0 副露，14 张手牌
+17:07:57 [耗时] _is_my_turn(决策前) 用时 300 ms
+17:07:57 [耗时] 找牌面坐标用时 246 ms
+17:07:58 [耗时] 点击出牌用时 417 ms
+17:07:58 [耗时] 识别→决策→执行 全链路 2022 ms（Poco dump **8 次 / 1544 ms**）
+```
+**一个 step 里 dump 了 8 次控件树**，每次 200KB 网络往返 → 累计 1544ms，
+占了全链路 2022ms 的 **76%**。
+
+#### 设计意图（代码注释原文）
+`PocoGameProvider.detect_action(root)` 文档：
+> root：**可复用已 dump 的控件树**（用户 11-16 方案A）。同一个 step 里
+> detect_screen / detect_action / is_turn_prompt 共用一份 dump，避免重复
+> 200KB 传输和游戏端序列化开销（**实测单 step 3 次 dump → 1 次**）
+
+provider 里 **20+ 个方法都支持传 root**（is_turn_prompt / detect_screen /
+detect_action / get_snapshot / ydr_* 等），但调用处多数**没传**，
+于是各自再 dump 一次。
+
+#### 本版改动：dump 调用来源追踪（纯诊断）
+
+`_dump()` 每次打印调用方（跳过 provider 自身的帧）：
+```
+[诊断/dump来源] 第1次 198ms ← robot_main.py:5712(_is_my_turn)
+[诊断/dump来源] 第2次 191ms ← robot_main.py:8643(_find_tile_center)
+...
+```
+下次跑一局即可列出 8 次 dump 分别来自哪 8 处，然后逐个改成传 root。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.49 -> 1.5.50（诊断日志）。
+
+---
 ## [1.5.49] - 2026-12-10
 
 ### 诊断：Poco dump 次数与耗时统计（用户 12-10）

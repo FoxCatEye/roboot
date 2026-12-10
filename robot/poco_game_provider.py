@@ -458,6 +458,24 @@ class PocoGameProvider:
                 logger.warning(
                     "[耗时] Poco dump 单次 %d ms（累计 %d 次 / %d ms）",
                     _ms, self._dump_count, self._dump_total_ms)
+            # **调用来源追踪**（用户 12-10）：一个 step 里 dump 了 8 次，
+            # 打印调用栈定位是哪几处重复 dump。
+            try:
+                import traceback as _tb
+                _st = _tb.extract_stack()
+                _caller = ""
+                for _fr in reversed(_st[:-1]):
+                    _fn = _fr.filename
+                    if _fn.endswith("poco_game_provider.py"):
+                        continue
+                    _caller = "%s:%d(%s)" % (
+                        _fn.split("\\")[-1].split("/")[-1],
+                        _fr.lineno, _fr.name)
+                    break
+                logger.info("[诊断/dump来源] 第%d次 %dms ← %s",
+                            self._dump_count, _ms, _caller or "?")
+            except Exception:
+                pass
         return self._last_root
 
     # ---------------- 树遍历 / 路径匹配 ----------------
