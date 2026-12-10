@@ -8598,6 +8598,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
     def _decide_and_execute(self, snapshot) -> Optional[Decision]:
         """决策 + 执行（前半段已完成截图）。"""
+        # **计时**（用户 12-10）：覆盖"识别 → 决策 → 执行"全链路
+        _t_all = time.time()
         try:
             # 识图模式 hand 已含摸牌，Poco 模式用 hand_with_drawn()
             if self._use_poco:
@@ -8742,6 +8744,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if _HAS_QT:
             self.decision_signal.emit(decision)
         self._execute(decision, snapshot, my_turn=my_turn)
+        # **计时**（用户 12-10）：全链路总耗时（识别→决策→执行）
+        _all_ms = int((time.time() - _t_all) * 1000)
+        if _all_ms >= 500:
+            self._emit_log(
+                "INFO", "[耗时] 识别→决策→执行 全链路 %d ms" % _all_ms)
         return decision
 
     # ------------------------------------------------------------------
@@ -10617,10 +10624,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     def _execute(self, decision: Decision, snapshot: GameSnapshot,
                  my_turn: Optional[bool] = None) -> None:
         self._acted_this_step = False
+        # **计时**（用户 12-10）：定位"识别到手牌 → 点击"之间的耗时
+        _t_exec = time.time()
         if decision.action == "discard" and decision.recommended is not None:
             # 只有轮到自己出牌（14 张手牌或出现"请出牌"）才真正打出
             if my_turn is None:
+                _t_mt = time.time()
                 my_turn = self._is_my_turn(snapshot)
+                _mt_ms = int((time.time() - _t_mt) * 1000)
+                if _mt_ms >= 200:
+                    self._emit_log(
+                        "INFO", "[耗时] _is_my_turn 用时 %d ms" % _mt_ms)
             if not my_turn:
                 _hn = (len(snapshot.hand_with_drawn()) if self._use_poco
                        else len(snapshot.hand or []))
@@ -10635,7 +10649,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if em_index is None:
                 self._emit_log("WARN", "机器人未绑定模拟器，已跳过点击")
                 return
+            _t_fc = time.time()
             center = self._find_tile_center(snapshot, decision.recommended)
+            _fc_ms = int((time.time() - _t_fc) * 1000)
+            if _fc_ms >= 200:
+                self._emit_log(
+                    "INFO", "[耗时] 找牌面坐标用时 %d ms" % _fc_ms)
             if center is None:
                 self._emit_log("WARN", "未找到 %s 的牌面坐标，无法点击" % name)
                 # 连续 2 次找不到牌面坐标 → 全屏判定当前界面
