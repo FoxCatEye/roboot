@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -434,17 +435,30 @@ class PocoGameProvider:
         步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未结束导致
         跨 step 复用陈旧树 → 请出牌/碰检测不到。
         路径缓存 _fp_cache 仍在（按 root id 失效，真正有效的优化）。
+
+        **计时/计数**（用户 12-10）：dump 是网络往返（200KB 传输 +
+        游戏端序列化），一个 step 里多次 dump 会累积成秒级耗时。
+        这里统计次数与总耗时，超过阈值时打日志。
         """
         if not self._connected:
             return None
+        _t0 = time.time()
         try:
             self._last_root = self.poco.get_root()
             # 新树 → 清空路径缓存（旧树的结果不再有效）
             self._fp_cache = {}
             self._fp_cache_root = self._last_root
-            return self._last_root
         except Exception:
             return None
+        finally:
+            _ms = int((time.time() - _t0) * 1000)
+            self._dump_count = getattr(self, "_dump_count", 0) + 1
+            self._dump_total_ms = getattr(self, "_dump_total_ms", 0) + _ms
+            if _ms >= 200:
+                logger.warning(
+                    "[耗时] Poco dump 单次 %d ms（累计 %d 次 / %d ms）",
+                    _ms, self._dump_count, self._dump_total_ms)
+        return self._last_root
 
     # ---------------- 树遍历 / 路径匹配 ----------------
     def _iter_nodes(self, node: Any) -> List[dict]:

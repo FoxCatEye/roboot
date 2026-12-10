@@ -862,6 +862,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         「请出牌」提示（探测不占轮次），先探测到的那个成为首个出牌者，
         并获得后续的操作优先权。
         """
+        # **Poco dump 计数**（用户 12-10）：dump 是网络往返，一个 step
+        # 里多次 dump 会累积成秒级耗时。step 开头重置、末尾报告。
+        _pg = getattr(self, "poco_game", None)
+        if _pg is not None:
+            try:
+                _pg._dump_count = 0
+                _pg._dump_total_ms = 0
+            except Exception:
+                pass
         # **调查员**（用户 12-01）：只判定不操作，且不参与问询轮转
         try:
             _sch = getattr(self, "scheduler", None)
@@ -8686,10 +8695,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         # 只有轮到我方出牌时才需要决策。
         # 非我方回合直接跳过 —— 不做决策、不弹确认框（否则多个机器人会同时弹框）。
+        _t_mt2 = time.time()
         my_turn = self._is_my_turn(snapshot)
+        _mt2_ms = int((time.time() - _t_mt2) * 1000)
         if not my_turn:
             self._emit_log("INFO", "暂未轮到我出牌（手牌 %d 张），本轮跳过决策" % hand_n)
             return None
+        # **计时**（用户 12-10）：_is_my_turn 在这里也调了一次
+        if _mt2_ms >= 100:
+            self._emit_log(
+                "INFO", "[耗时] _is_my_turn(决策前) 用时 %d ms" % _mt2_ms)
 
         # 检测到的是碰/杠/胡/吃按钮（而非「请出牌」）：
         # 当前决策引擎只处理出牌与胡牌，这里先明确记录，避免误按出牌逻辑处理
@@ -8747,8 +8762,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # **计时**（用户 12-10）：全链路总耗时（识别→决策→执行）
         _all_ms = int((time.time() - _t_all) * 1000)
         if _all_ms >= 500:
+            _pg2 = getattr(self, "poco_game", None)
+            _dc = getattr(_pg2, "_dump_count", 0) if _pg2 else 0
+            _dt = getattr(_pg2, "_dump_total_ms", 0) if _pg2 else 0
             self._emit_log(
-                "INFO", "[耗时] 识别→决策→执行 全链路 %d ms" % _all_ms)
+                "INFO", "[耗时] 识别→决策→执行 全链路 %d ms"
+                "（Poco dump %d 次 / %d ms）" % (_all_ms, _dc, _dt))
         return decision
 
     # ------------------------------------------------------------------
