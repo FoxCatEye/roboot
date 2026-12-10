@@ -1,3 +1,40 @@
+## [1.5.41] - 2026-12-10
+
+### 修复：确认执行却变人工取消（ok 变量未赋值，用户 12-10）
+
+#### 现象
+点「确认执行」，日志却显示「幺地人【出牌】人工取消（稍后重试）」，
+连续多次都是如此。
+
+#### 根因（v1.5.40 重构抢占时引入的低级 bug）
+
+`_ydr_act_show_dialog` 里：
+```python
+ok = False                                    # 函数开头初始化
+...
+return bool(box.clickedButton() is _yes)      # ← 直接 return，没给 ok 赋值
+...
+finally:
+    loop.apply_ydr_confirm(bool(ok), None)    # ← ok 还是 False！
+```
+
+用户点"确认执行" → 函数返回 True 给队列（用于失效通知判断），
+但 `finally` 回传给 worker 的 `ok` **还是初始化的 False**
+→ worker 收到 False → 判定取消 → 点过。
+
+#### 修复
+
+```python
+ok = bool(box.clickedButton() is _yes)   # 先赋值给 ok
+return ok
+```
+这样 `finally` 里的 `apply_ydr_confirm(bool(ok))` 拿到正确值。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.40 -> 1.5.41（bug 修复）。
+
+---
 ## [1.5.40] - 2026-12-10
 
 ### 修复：取消抢占机制，根治"点确认执行却变人工取消"（用户 12-10）

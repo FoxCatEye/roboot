@@ -568,7 +568,8 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
                 return False
-            return bool(box.clickedButton() is _yes)
+            ok = bool(box.clickedButton() is _yes)
+            return ok
         except Exception as e:
             logger.warning("[幺地人] 操作确认弹窗异常：%s", e)
             return False
