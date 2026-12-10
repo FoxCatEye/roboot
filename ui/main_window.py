@@ -338,6 +338,11 @@ class MainWindow(QMainWindow):
                 _cur_ai = getattr(self, "_ydr_act_current_ai", None)
                 _cur_robot = getattr(self, "_ydr_act_current", None)
                 if _box is not None and _cur_ai is not None:
+                    # **排除同一机器人**（用户 12-10）：同一机器人的两个
+                    # 确认属于同一决策链，不能抢占自己（会导致 worker
+                    # 状态混乱、选碰却点过）。
+                    if _cur_robot is robot:
+                        return
                     _new_key = self._ydr_act_sort_key((robot, action_info))
                     _cur_key = self._ydr_act_sort_key((_cur_robot, _cur_ai))
                     if _new_key < _cur_key:
