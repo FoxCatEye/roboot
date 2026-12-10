@@ -1,3 +1,72 @@
+## [1.5.46] - 2026-12-10
+
+### 取消首出牌者探测：改按庄家位置的问询顺序（用户 12-10）
+
+#### 背景
+用户指出：**首出牌者本来就该由庄家位置决定**（`set_default_play_order`
+按庄家身份生成 庄 → 下 → 对 → 上 的问询顺序），为什么又有探测？
+
+现状是**两套机制并存**：
+- ✅ 问询顺序机制（按庄家位置）：`manager.set_default_play_order`
+- ❌ 探测机制：`step()` → `_step_probe()` → `claim_first_actor()`，
+  让"**第一个探测到「请出牌」的机器人**"成为首出牌者
+
+探测在重复做同一件事，且**依据错误**（探测时机 vs 庄家位置）。
+而且探测会被反复触发：碰/杠后 `clear_first_actor()` → 重新探测。
+
+#### 改动
+
+**① `manager.py`**
+```python
+def claim_first_actor(self, robot_id):
+    # 原：谁先探测到谁当首出牌者
+    # 现：首出牌者 = 问询顺序队首（已按庄家位置排好）
+    _head = self._turn_queue[0]
+    if self._first_actor is None:
+        self._first_actor = _head
+        return _head == robot_id
+    return self._first_actor == robot_id
+
+def first_actor(self):
+    # 优先用 _first_actor；否则回落到队首
+    if self._first_actor is not None:
+        return self._first_actor
+    if self._turn_queue:
+        return self._turn_queue[0]
+    return None
+```
+
+**② `robot_main.py` `step()`**：删掉探测分支
+```python
+# 删除：if sch.first_actor() is None: ... return self._step_probe()
+# 改为：统一走 _wait_for_check() → _acquire_turn() → _step_inner()
+```
+
+**③ `robot_main.py` 碰/杠后**：不再 `clear_first_actor()`
+（取消探测后重置会退回探测逻辑），改为只 `notify_check()`。
+
+**④ 新增 `_report_role_for_order()`**：启动时优先收齐身份
+- 只在**问询顺序尚未就绪**（`_default_play_order` 为空）时上报
+- 能识别庄家标记 = 已在对局中 → 立即上报身份
+- 身份收齐后 `set_default_play_order` 自动纠正队列
+
+**顺序未收齐时**：队列仍是 `_exec` 顺序，收齐后自动按庄家位置纠正。
+
+#### 验证
+
+```
+初始: first_actor()='r1' 队首='r1'          ← 身份未收齐
+设顺序后: 队首(庄家r2)='r2'                  ← 按庄家位置重排
+first_actor()='r2'
+claim(r2)=True    ← 队首 True
+claim(r3)=False   ← 非队首 False
+```
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.45 -> 1.5.46（移除冗余机制）。
+
+---
 ## [1.5.45] - 2026-12-10
 
 ### 改进：区分「探测」与「动手」的日志措辞（用户 12-10）

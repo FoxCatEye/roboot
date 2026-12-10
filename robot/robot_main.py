@@ -1044,6 +1044,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             ret = self._pdk_step()
                         self._notify_siblings()
                         return ret
+                # **启动时优先收齐身份**（用户 12-10）：取消探测后，
+                # 首出牌者 = 问询顺序队首（按庄家位置），因此**身份必须
+                # 先收齐**。若启动时已在对局中（跳过换三张/定缺等前置
+                # 阶段），每台都应尽快上报自己的庄家身份。
+                try:
+                    if self._report_role_for_order():
+                        self._notify_siblings()
+                        return None
+                except Exception as e:
+                    logger.debug("[麻将顺序] 启动上报身份异常：%s", e)
                 # **开局前置阶段必须在等待/抢轮次之前处理**（用户 11-11）：
                 # 准备/换三张/定缺是**每台机器人各自的界面**，与"轮到我
                 # 出牌/探测"无关。原来放在 `_step_inner()` 里，只有抢到轮次
@@ -1057,26 +1067,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             return None
                     except Exception as e:
                         logger.debug("[前置阶段] 处理异常：%s", e)
-                if sch.first_actor() is None:
-                    # 还没确定首出牌者：等待通知，且必须轮到自己是探测者才能干活
-                    if not self._wait_for_check():
-                        return None
-                    if not sch.is_probe_turn(self.robot.id):
-                        # 探测权在别人手上，继续等（不空转）。
-                        # 注意必须发通知：这里 return 会绕过末尾的 finally，
-                        # 不 notify 的话队列头上的机器人会一直睡着（实测 34 秒空转）。
-                        self._notify_siblings()
-                        return None
-                    # 探测分支同样是"绕过末尾 finally"的提前 return，
-                    # 无论探测结果如何都要把通知发出去，让下一个机器人接手
-                    try:
-                        return self._step_probe()
-                    finally:
-                        self._notify_siblings()
-                else:
-                    # 已确定首出牌者：通知式调度，阻塞等待"该我检查了"
-                    if not self._wait_for_check():
-                        return None
+                # **取消探测**（用户 12-10）：首出牌者 = 问询顺序队首
+                # （`set_default_play_order` 按庄家位置排好），不再由
+                # 各家轮流探测「请出牌」争抢。
+                # 身份未收齐时队列是 `_exec` 顺序，收齐后自动纠正。
+                if not self._wait_for_check():
+                    return None
             except Exception as e:
                 # 这里以前是静的 pass。探测分支里对 snapshot(None) 取属性
                 # 抛的 AttributeError 就是这样被藏了很久，表现为日志里
@@ -2164,6 +2160,48 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return bool(_ok)
         except Exception as e:
             logger.debug("[麻将顺序] 判定身份异常：%s", e)
+            return False
+
+    def _report_role_for_order(self) -> bool:
+        """**启动时优先收齐身份**（用户 12-10）。
+
+        取消探测后，首出牌者 = 问询顺序队首（按庄家位置排），
+        因此身份必须先收齐。若启动时**已在对局中**（换三张/定缺等
+        前置阶段已过），每台都应尽快上报自己的庄家身份。
+
+        只在**顺序尚未就绪**时上报（避免重复刷日志）；身份收齐后
+        `set_default_play_order` 会自动纠正队列。
+
+        Returns: True 表示本轮已上报身份（调用方应让出本轮）
+        """
+        sch = getattr(self, "scheduler", None)
+        if sch is None:
+            return False
+        if not (self._use_poco and self.poco_game is not None):
+            return False
+        # 顺序已就绪 → 不用再报
+        try:
+            if getattr(sch, "_default_play_order", None):
+                return False
+        except Exception:
+            pass
+        try:
+            _root = self.poco_game._dump()
+            if not _root:
+                return False
+            # **只在牌局界面才报**（能识别庄家标记 = 已在对局中）
+            _role = self.poco_game.mj_banker_side(_root)
+            if not _role:
+                return False
+            _ok = sch.report_mj_role(self.robot.id, _role)
+            if _ok:
+                self._emit_log(
+                    "INFO",
+                    "麻将默认问询顺序已设置（启动时收齐身份，身份=%s）"
+                    % _role)
+            return bool(_ok)
+        except Exception as e:
+            logger.debug("[麻将顺序] 启动上报身份异常：%s", e)
             return False
 
     def _step_exchange(self) -> Optional[Decision]:
@@ -5638,9 +5676,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return None
         self._hand_mismatch_count = 0
         sch = self.scheduler
+        # **取消探测**（用户 12-10）：不再由"第一个探测到的"抢首出牌者，
+        # 首出牌者 = 问询顺序队首（按庄家位置，见 set_default_play_order）。
         try:
             if not sch.claim_first_actor(self.robot.id):
-                # 别的机器人先探测到了，本轮让给它
+                # 不是队首 → 本轮让给它
                 return None
         except Exception:
             pass
@@ -6669,9 +6709,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             self.scheduler.notify_check()
                         except Exception:
                             pass
-                    # 碰/杠之后该玩家重新进入探测状态
+                    # 碰/杠之后**不再重置首出牌者**（用户 12-10）：
+                    # 取消探测后首出牌者 = 问询顺序队首，重置会导致
+                    # 重新按探测逻辑定位首出牌者（探测已取消）。
                     try:
-                        self.scheduler.clear_first_actor()
+                        self.scheduler.notify_check()
                     except Exception:
                         pass
                 return True
@@ -6681,7 +6723,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 "ERROR",
                 "「%s」点击后校验未通过（%s），本轮放弃" % (name, _reason_btn))
             try:
-                self.scheduler.clear_first_actor()
                 self.scheduler.notify_check()
             except Exception:
                 pass

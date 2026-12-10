@@ -2477,28 +2477,41 @@ class RobotManager:
             return self._turn_queue[0] == robot_id
 
     def claim_first_actor(self, robot_id: str) -> bool:
-        """声明"当前画面轮到我出牌"。
+        """首出牌者 = **问询顺序队首**（用户 12-10，取消探测）。
 
-        启动后所有执行区机器人都会各自探测一次画面；
-        第一个探测到「请出牌」的机器人成为首个出牌者，
-        后续问询按它开始轮转。
+        原实现：启动后各家轮流探测「请出牌」，**第一个探测到的**成为
+        首个出牌者（`claim_first_actor` 抢 `_first_actor` 标记）。
+        这与"按庄家位置决定问询顺序"（`set_default_play_order`）重复，
+        且依据错误（探测时机 vs 庄家位置）。
+
+        现实现：首出牌者直接取 `_turn_queue[0]`——该队列已由
+        `set_default_play_order` 按庄家身份排好（庄 → 下 → 对 → 上）。
+        身份未收齐时队列还是 `_exec` 顺序，收齐后自动纠正。
 
         Returns: True 表示本机器人是首个出牌者
         """
         with self._turn_lock:
+            if not self._turn_queue:
+                return False
+            _head = self._turn_queue[0]
             if self._first_actor is None:
-                self._first_actor = robot_id
-                # 首个出牌者排到队首
-                if robot_id in self._turn_queue:
-                    self._turn_queue.remove(robot_id)
-                    self._turn_queue.insert(0, robot_id)
+                self._first_actor = _head
                 self._turn_lock.notify_all()
-                return True
+                return _head == robot_id
             return self._first_actor == robot_id
 
     def first_actor(self) -> Optional[str]:
+        """当前首出牌者。
+
+        **用户 12-10**：取消探测后，首出牌者 = 问询顺序队首
+        （`set_default_play_order` 按庄家位置排好），不再由探测争抢。
+        """
         with self._turn_lock:
-            return self._first_actor
+            if self._first_actor is not None:
+                return self._first_actor
+            if self._turn_queue:
+                return self._turn_queue[0]
+            return None
 
     def clear_first_actor(self) -> None:
         """新一轮（大家都跳过）时清除首出牌者标记。"""
