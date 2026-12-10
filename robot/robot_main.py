@@ -288,6 +288,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             self._use_poco = False
         if self._use_poco:
+            # **Poco 模式探测节流更短**（用户 12-10）：2 秒节流是为
+            # 识图模式设计的——每 800ms 截一次全屏会占满 CPU 导致掉帧。
+            # Poco 模式读控件树（~0.12s 网络往返），不截图、不吃 CPU，
+            # 沿用 2 秒会白白拖慢首出牌者确定和后续轮转。
+            self.probe_interval = 0.3
+        if self._use_poco:
             # Poco 连接由「模拟器连接」统一管理（用户 11-09 需求）：
             # 识别方式切换时必须手动连接，RobotLoop 启动不再自动
             # adb forward + connect（消除启动卡顿）。这里只从模拟器

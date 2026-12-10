@@ -2,47 +2,47 @@
   {
     "id": "robot_1",
     "name": "机器人1",
-    "project_id": "yaodiren",
+    "project_id": "xuezhan_mahjong",
     "emulator_indexes": [
       11
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": true,
+    "confirm_mode": false,
     "zone": "exec"
   },
   {
     "id": "robot_2",
     "name": "机器人2",
-    "project_id": "yaodiren",
+    "project_id": "xuezhan_mahjong",
     "emulator_indexes": [
       14
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": true,
+    "confirm_mode": false,
     "zone": "exec"
   },
   {
     "id": "robot_3",
     "name": "机器人3",
-    "project_id": "yaodiren",
+    "project_id": "xuezhan_mahjong",
     "emulator_indexes": [
       12
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": true,
+    "confirm_mode": false,
     "zone": "exec"
   },
   {
     "id": "robot_4",
     "name": "机器人4",
-    "project_id": "yaodiren",
+    "project_id": "xuezhan_mahjong",
     "emulator_indexes": [],
     "dry_run": false,
     "is_checker_only": true,
-    "confirm_mode": true,
+    "confirm_mode": false,
     "zone": "standby"
   }
 ]
