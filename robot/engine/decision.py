@@ -10,6 +10,7 @@
 对外主要入口：DecisionEngine.decide(snapshot, rules, kb_strategy, ctx)
 """
 import logging
+import time
 from collections import Counter
 from typing import Optional
 
@@ -65,7 +66,11 @@ class DecisionEngine:
         is_draw_phase = ctx.get("is_draw_phase", True)
 
         # 1) 先判断能不能胡
-        if self._can_win(hand, rules, seen, n_melds=n_melds):
+        # **计时**（用户 12-10）：定位 decide 内部耗时
+        _t_win = time.time()
+        _can = self._can_win(hand, rules, seen, n_melds=n_melds)
+        _win_ms = int((time.time() - _t_win) * 1000)
+        if _can:
             return Decision(
                 action="win",
                 recommended=None,
@@ -97,8 +102,14 @@ class DecisionEngine:
                 reasoning="手牌不足，直接打出刚摸牌",
             )
 
+        # **计时**（用户 12-10）：定位 decide 内部耗时
+        _t_rank = time.time()
         top, all_cands = self.t.rank_discards(hand14, rules, seen=seen, top_n=12,
                                               n_melds=n_melds)
+        _rank_ms = int((time.time() - _t_rank) * 1000)
+        if _win_ms >= 300 or _rank_ms >= 300:
+            logger.info("[耗时] 麻将决策 胡牌判定 %d ms | 弃牌排序 %d ms",
+                        _win_ms, _rank_ms)
         # **副露诊断**（用户 11-20）：碰牌区是已成型坎，不参与剩余
         # 手牌的坎组成 → 副露数必须正确，才能算出正确向听。
         try:

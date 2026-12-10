@@ -1097,6 +1097,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             self._keep_turn_after_meld = False
             if not keep:
                 # 本轮结束（无论是否真的操作）都交棒
+                _t_rel = time.time()
                 self._release_turn(acted=acted)
                 # 通知其他机器人：可以开始检查了
                 if sch is not None:
@@ -1104,6 +1105,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         sch.notify_check()
                     except Exception:
                         pass
+                # **计时**（用户 12-10）：交棒耗时（下一台何时能开始）
+                _rel_ms = int((time.time() - _t_rel) * 1000)
+                if _rel_ms >= 300:
+                    self._emit_log(
+                        "INFO", "[耗时] 交棒给下一台用时 %d ms" % _rel_ms)
 
     def _probe_interval_ok(self) -> bool:
         """探测阶段的截图节流：两次探测之间至少间隔 probe_interval 秒。"""
@@ -8697,10 +8703,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 有多张万时随机选一张。
         forced = self._forced_que_discard(snapshot)
         _que_forced = forced is not None
+        # **计时**（用户 12-10）：定位"识别到手牌 → 打出"之间的耗时
+        _t_dec = time.time()
         if _que_forced:
             decision = self._make_que_decision(snapshot, forced)
         else:
             decision = self.decision_engine.decide(snapshot, self.rules, self.kb.strategy)
+        _dec_ms = int((time.time() - _t_dec) * 1000)
+        if _dec_ms >= 300:
+            self._emit_log(
+                "INFO", "[耗时] 决策引擎 decide 用时 %d ms" % _dec_ms)
 
         # 1) 人工决策库命中：直接采用用户曾经指定的出牌
         #    **打缺牌时不走决策库**（用户 11-11）：定缺后"手中有缺牌必须优先
@@ -10644,10 +10656,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                   else (getattr(snapshot, "hand", None) or [])
                                   ).count(decision.recommended),
             }
+            _t_click = time.time()
             _ok, _reason, _retried = self._click_with_verify(
                 "出牌", em_index, x, y, times=2, before=_before,
                 device_coord=bool(self._use_poco
                                   and self.poco_game is not None))
+            _click_ms = int((time.time() - _t_click) * 1000)
+            if _click_ms >= 300:
+                self._emit_log(
+                    "INFO", "[耗时] 点击出牌用时 %d ms" % _click_ms)
             if _ok:
                 self._acted_this_step = True
                 self._mark_activity()
