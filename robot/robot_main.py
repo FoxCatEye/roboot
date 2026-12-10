@@ -869,8 +869,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             try:
                 _pg._dump_count = 0
                 _pg._dump_total_ms = 0
+                # **step 内复用 dump**（用户 12-10）：同一 step 内多处
+                # 各自 dump（实测 8~9 次）→ 复用第一次的树。
+                # step 结束必须 end_step()，否则下一 step 用陈旧树。
+                _pg.begin_step()
             except Exception:
                 pass
+        try:
+            return self._step_body()
+        finally:
+            if _pg is not None:
+                try:
+                    _pg.end_step()
+                except Exception:
+                    pass
+
+    def _step_body(self) -> Optional[Decision]:
+        """step 主体（原 step 方法），拆出来便于包 dump 复用边界。"""
         # **调查员**（用户 12-01）：只判定不操作，且不参与问询轮转
         try:
             _sch = getattr(self, "scheduler", None)
@@ -10506,6 +10521,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         em = self.emulator_manager
         if em is None:
             return False
+        # **点击前失效 step 的 dump 缓存**（用户 12-10）：点击会改变界面，
+        # 缓存的树随即陈旧 → 必须重新 dump（否则后续判断基于旧树）。
+        try:
+            _pgx = getattr(self, "poco_game", None)
+            if _pgx is not None:
+                _pgx.invalidate_step_root()
+        except Exception:
+            pass
         inst = em.instances.get(em_index)
         if inst is None or not inst.connected:
             return False

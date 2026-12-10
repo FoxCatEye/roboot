@@ -1,3 +1,61 @@
+## [1.5.51] - 2026-12-10
+
+### 优化：step 内复用 Poco dump（一个 step 8~9 次 → 1 次）
+
+#### 根因（dump 来源追踪实锤）
+```
+[诊断/dump来源] 第1次 315ms ← robot_main.py:1790(_check_pre_game_phases)
+[诊断/dump来源] 第2次 328ms ← robot_main.py:1582(_check_phase_not_found)
+[诊断/dump来源] 第3次 212ms ← robot_main.py:1803(_check_pre_game_phases)
+[诊断/dump来源] 第8次 119ms ← robot_main.py:10314(_detect_action_opportunity)
+[诊断/dump来源] 第9次 151ms ← robot_main.py:10442(_find_tile_center)
+...
+[耗时] 识别→决策→执行 全链路 2022 ms（Poco dump 8 次 / 1544 ms）
+```
+一个 step 里 dump 了 8~9 次控件树，每次 200KB 网络往返 → **1544ms**，
+占全链路 2022ms 的 **76%**。
+
+而 provider 的文档明确写过设计意图：
+> root：**可复用已 dump 的控件树**（用户 11-16 方案A）。同一个 step 里
+> detect_screen / detect_action / is_turn_prompt 共用一份 dump，避免重复
+> 200KB 传输和游戏端序列化开销（**实测单 step 3 次 dump → 1 次**）
+
+#### 改动
+
+**① `poco_game_provider.py`**
+```python
+def begin_step(self):    # step 边界：开启本 step 的 dump 复用
+def end_step(self):      # step 结束：丢弃缓存（防跨 step 陈旧树）
+def invalidate_step_root(self):  # 点击后失效（界面已变）
+```
+`_dump()` 在 step 内复用第一次取到的树。
+
+**② `robot_main.py`**
+- `step()` 拆为 `step()`（包边界）+ `_step_body()`（原主体）
+  - `step()` 开头 `begin_step()`、计数归零
+  - `finally` 里 `end_step()`（保证异常路径也清理）
+- `_click_at()` 入口 `invalidate_step_root()`——点击改变界面，
+  缓存的树随即陈旧，后续必须重新 dump（否则基于旧树判断，
+  用户 12-04 曾因此导致请出牌检测不到）
+
+#### 安全性
+- 缓存**只在 step 内**有效，跨 step 一定重新取树
+- 点击后立即失效
+- 树在 step 内是"同一时刻的界面"，复用安全
+
+#### 验证（模拟 50ms/dump）
+```
+无 step 边界:  dump 5次 / 260ms
+有 step 边界:  dump 1次 / 53ms      ← 复用生效
+新 step:       dump 1次              ← 缓存正确失效
+点击后 invalidate: 再 dump +1 次     ← 正确重新取树
+```
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.50 -> 1.5.51（性能优化）。
+
+---
 ## [1.5.50] - 2026-12-10
 
 ### 诊断：Poco dump 调用来源追踪（用户 12-10）

@@ -429,8 +429,39 @@ class PocoGameProvider:
         except Exception:
             pass
 
+    def begin_step(self) -> None:
+        """**step 边界：开启本 step 的 dump 复用**（用户 12-10）。
+
+        背景：一个 step 里多处各自调 `_dump()`（实测 8~9 次），
+        每次都是 200KB 树的网络往返 → 累计 1.5 秒。
+
+        优化：同一 step 内 `_dump()` 复用第一次取到的树。
+        - 树在 step 内是"同一时刻的界面"，复用是安全的
+        - **step 结束必须调 `end_step()`**，否则下一 step 会用陈旧树
+          （用户 12-04 曾因跨 step 缓存陈旧树导致请出牌/碰检测不到）
+        """
+        self._step_root = None
+        self._step_root_valid = True
+
+    def end_step(self) -> None:
+        """**step 结束：丢弃本 step 的 dump 缓存**（用户 12-10）。"""
+        self._step_root = None
+        self._step_root_valid = False
+
+    def invalidate_step_root(self) -> None:
+        """**点击后失效 step 缓存**（用户 12-10）。
+
+        点击改变了界面 → 缓存的树已陈旧 → 必须重新 dump，
+        否则后续判断会基于旧树（用户 12-04 曾因此导致请出牌检测不到）。
+        """
+        self._step_root = None
+
     def _dump(self) -> Optional[dict]:
-        """取控件树（每次都重新取，不跨 step 缓存）。
+        """取控件树。
+
+        **step 内复用**（用户 12-10）：同一 step 内多次 dump 复用第一次的树
+        （200KB 网络往返 × N 次 → ×1 次）。step 边界由
+        `begin_step()` / `end_step()` 控制。
 
         步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未结束导致
         跨 step 复用陈旧树 → 请出牌/碰检测不到。
@@ -438,10 +469,13 @@ class PocoGameProvider:
 
         **计时/计数**（用户 12-10）：dump 是网络往返（200KB 传输 +
         游戏端序列化），一个 step 里多次 dump 会累积成秒级耗时。
-        这里统计次数与总耗时，超过阈值时打日志。
         """
         if not self._connected:
             return None
+        # **step 内复用**（用户 12-10）
+        if getattr(self, "_step_root_valid", False):
+            if self._step_root is not None:
+                return self._step_root
         _t0 = time.time()
         try:
             self._last_root = self.poco.get_root()
@@ -476,6 +510,9 @@ class PocoGameProvider:
                             self._dump_count, _ms, _caller or "?")
             except Exception:
                 pass
+        # **缓存到 step 结束**（用户 12-10）
+        if getattr(self, "_step_root_valid", False):
+            self._step_root = self._last_root
         return self._last_root
 
     # ---------------- 树遍历 / 路径匹配 ----------------
