@@ -428,6 +428,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 幺地人统计确认的等待事件与结果（用户 11-18）
         self._ydr_confirm_event = threading.Event()
         self._ydr_confirm_ok = False
+        # **有碰未碰标记**（用户 12-11，本小局持续有效）：
+        # 出现过碰按钮但选择不碰 → 之后手中的对子只能组吃卯，不能碰。
+        self._ydr_skipped_pong = False
         # **人工改选的牌**（用户 12-02 跑得快）：
         # None = 按推荐；list = [(suit, rank), ...] 用户手动选的牌
         self._ydr_confirm_choice = None
@@ -7039,6 +7042,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
             rec = self._ydr_recorder()
             stats_on = self._ydr_stats_enabled()
+            # **有碰未碰标记跨局清除**（用户 12-11）：局号变化 = 新小局
+            try:
+                _rn = int(getattr(rec, "round_no", 1) or 1) if rec else 1
+                if getattr(self, "_ydr_skipped_pong_round", None) != _rn:
+                    self._ydr_skipped_pong_round = _rn
+                    self._ydr_skipped_pong = False
+            except Exception:
+                pass
 
             # **优雅停止判定**（用户 11-19）：点停止后先打完当前局。
             #   条件：已请求优雅停止 且 （本局已全员点过 或 已超时）

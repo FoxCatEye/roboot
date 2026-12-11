@@ -312,10 +312,12 @@ class YaodirenHandler(ProjectHandler):
             return ("again", "大局结算执行者点【再来一局】")
         return ("wait", "等待房间创建完成")
 
-    def _handle_kou(self, ctx, root, poco) -> bool:
-        """扣牌阶段（用户 12-11）。
+    def _handle_kou(self, ctx, root, poco, reason=None) -> bool:
+        """扣牌流程（用户 12-11）。
 
-        触发：碰后手牌只剩杀吐牌 + 无胡按钮 → 点【扣】→ 二次确认【确定】。
+        触发：operate 阶段 act=guo 且理论坨不足（reason 由调用方传入），
+        或 kou 阶段（koupai 按钮单独出现）。
+        点【扣】→ 二次确认【确定】。
         人工确认模式：先弹操作确认（含原因），确定后再点【扣】，
         再弹二次确认确认，确定后才点【确定】。
         """
@@ -323,30 +325,10 @@ class YaodirenHandler(ProjectHandler):
         if loop is None:
             return False
         _hand = poco.ydr_hand_cards(root)
-        _can_kou = False
-        _reason = ""
-        try:
-            from robot.stats import ydr_cards as _C
-            _cnt = _C.counts_of(_C.hand_to_tex(_hand))
-            # 杀吐牌 = 4/5 张相同；只剩杀吐牌 = 每种都 >=4
-            _only_sha_tu = bool(_cnt) and all(n >= 4 for n in _cnt.values())
-            # 无胡按钮：直接查 Poco 的 ydr_hu 路径
-            _no_hu = not bool(poco._find_by_path(root, poco.PATHS["ydr_hu"]))
-            _can_kou = bool(_only_sha_tu and _no_hu)
-            _names = "+".join("%s×%d" % (_C.card_name(t), n)
-                              for t, n in _cnt.items())
-            _reason = ("碰后剩 %s（全为杀吐牌）且无胡按钮，建议扣牌"
-                       % _names) if _can_kou else (
-                       "不满足扣牌条件（手牌 %s，只剩杀吐=%s，无胡=%s）"
-                       % (_names, _only_sha_tu, _no_hu))
-        except Exception as e:
-            _can_kou = False
-            _reason = "扣牌条件判定异常：%s" % e
+        _reason = str(reason or "理论坨不足，建议扣牌")
         loop._emit_log_throttled(
             "INFO", "幺地人【诊断/扣牌】%s" % _reason,
             key="ydr_kou_cond", interval=3.0)
-        if not _can_kou:
-            return False
         # 人工确认模式：先弹操作确认（含原因）
         if loop.confirm_mode:
             _ai = {"action": "kou", "reason": _reason,
@@ -563,6 +545,41 @@ class YaodirenHandler(ProjectHandler):
                         key="ydr_operate_act", interval=3.0)
                 except Exception:
                     pass
+                # **有碰未碰标记**（用户 12-11）：出现碰按钮但选择不碰
+                # → 本小局后续这对只能组吃卯，不能碰（持续有效）。
+                if ("pong" in btns and btns.get("pong")) and act != "pong":
+                    setattr(loop, "_ydr_skipped_pong", True)
+                    loop._emit_log(
+                        "INFO", "幺地人【有碰未碰】出现碰按钮但未碰"
+                        "（act=%s）→ 本局标记：对子只能组吃卯" % act)
+                # **扣牌判定**（用户 12-11）：act=guo 且理论坨不足
+                # → 不点过，直接触发扣牌流程。
+                if act == "guo":
+                    _kp_node = poco._find_by_path(
+                        root, poco.PATHS["ydr_koupai"])
+                    if _kp_node:
+                        try:
+                            from robot.stats.ydr_strategy import check_kou_needed
+                            _vis = list(getattr(poco, "ydr_desk_cards",
+                                                lambda r=None: [])() or [])
+                            try:
+                                _vis = poco.ydr_desk_cards(root) or []
+                            except Exception:
+                                pass
+                            _need_kou, _kwhy = check_kou_needed(
+                                hand, is_z, meld, visible_cards=_vis,
+                                skipped_pong=bool(getattr(
+                                    loop, "_ydr_skipped_pong", False)),
+                                meld_groups=None)
+                            loop._emit_log(
+                                "INFO", "幺地人【诊断/扣牌判定】%s" % _kwhy)
+                            if _need_kou:
+                                # 直接触发扣牌确认（不点过）
+                                return self._handle_kou(ctx, root, poco,
+                                                        reason=_kwhy)
+                        except Exception as e:
+                            loop._emit_log(
+                                "WARN", "幺地人【扣牌判定】异常：%s" % e)
                 # **人工确认**（用户 11-20）：除只有【过】外需确认
                 _only_guo = (list(btns.get(k) for k in btns if btns[k])
                              and all(k == "guo" for k in btns if btns[k]))
@@ -715,7 +732,27 @@ class YaodirenHandler(ProjectHandler):
             # 放在 operate 之后：koupai 不是 hu/pong/chi 按钮，
             # ydr_phase 单独判为 "kou"。
             if phase == "kou":
-                return self._handle_kou(ctx, root, poco)
+                # koupai 按钮单独出现时，也需判定理论坨不足才扣
+                try:
+                    from robot.stats.ydr_strategy import check_kou_needed
+                    _kh = poco.ydr_hand_cards(root)
+                    _km = poco.ydr_meldzone_cards(root)
+                    _kv = poco.ydr_desk_cards(root) or []
+                    _kiz = bool(loop._ydr_is_zhuang(root))
+                    _kneed, _kwhy = check_kou_needed(
+                        _kh, _kiz, _km, visible_cards=_kv,
+                        skipped_pong=bool(getattr(
+                            loop, "_ydr_skipped_pong", False)),
+                        meld_groups=None)
+                    if not _kneed:
+                        loop._emit_log_throttled(
+                            "INFO", "幺地人【扣牌】理论坨达标不扣（%s）" % _kwhy,
+                            key="ydr_kou_skip", interval=5.0)
+                        return False
+                    return self._handle_kou(ctx, root, poco, reason=_kwhy)
+                except Exception as e:
+                    loop._emit_log("WARN", "幺地人【扣牌阶段】判定异常：%s" % e)
+                    return False
 
             # ---------- 小局结算（幺地人：YdrOverPanel）----------
             # **幺地人流程与麻将不同**（用户 11-20）：各机器人各自

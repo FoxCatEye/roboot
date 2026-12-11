@@ -1616,3 +1616,84 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
         best = min(set(all_tex), key=lambda t: C.card_value(t))
         return str(best), ("兜底值最小（%s）" % C.card_name(best))
     return None, "无法决策"
+
+
+# =====================================================================
+# 扣牌判定（用户 12-11）
+# =====================================================================
+def check_kou_needed(hand, is_zhuang, meldzone=None, visible_cards=None,
+                     skipped_pong=False, meld_groups=None):
+    """理论坨是否不足（需扣牌把理论杀/吐实际化）。
+
+    理论坨 = 碰牌区坨 + Σ(各理论卯的坨)
+      · 理论杀/吐卯(3张+相同)：按坨计入
+      · 理论碰卯(2张相同)：按碰卯坨；有碰未碰时只能按吃卯坨
+      · 理论吃卯(2张不同值和14)：按吃卯坨；成员绝张则不计(变散牌)
+    理论坨 < 门槛(33/34) → 需扣牌
+    """
+    from robot.stats import ydr_analyzer as _A
+    tex = C.hand_to_tex(hand)
+    cnt = C.counts_of(tex)
+    need = _need_tuo(is_zhuang)
+    mt, mm = _meld_tuo_mao(meldzone, meld_groups)
+
+    _vis = {}
+    for v in (visible_cards or []):
+        _n = C.normalize(v)
+        if _n:
+            _vis[_n] = _vis.get(_n, 0) + 1
+
+    def _remain(t):
+        return max(0, 5 - _vis.get(t, 0) - cnt.get(t, 0))
+
+    s = _A.analyze([str(x) for x in tex], is_zhuang=is_zhuang, mode="play")
+    melds = s.get("melds") or []
+
+    parts = ["碰区%d" % mt]
+    theo_tuo = mt
+    for m in melds:
+        cards = list(m.cards or [])
+        kind = m.kind or ""
+        # ① 理论杀/吐（3张+相同）
+        if len(cards) >= 3 and len(set(cards)) == 1:
+            t = cards[0]
+            tuo = int(m.tuo)
+            theo_tuo += tuo
+            parts.append("%s杀吐%d坨" % (C.card_name(t), tuo))
+            continue
+        # ② 理论碰卯（2张相同）
+        if kind == "pong2" and len(cards) == 2 and cards[0] == cards[1]:
+            t = cards[0]
+            if skipped_pong:
+                # 有碰未碰：只能按吃卯（配牌最高坨）
+                best = 0
+                best_desc = "无配牌"
+                for u in C.CARDS:
+                    if u == t or C.card_value(u) + C.card_value(t) != 14:
+                        continue
+                    if _remain(u) <= 0:
+                        continue
+                    ct = sum(1 for x in (t, t, u) if C.is_red(x))
+                    if ct > best:
+                        best = ct
+                        best_desc = "%s配%s" % (C.card_name(t), C.card_name(u))
+                theo_tuo += best
+                parts.append("%s只能吃(%s)%d坨" % (C.card_name(t), best_desc, best))
+            else:
+                theo_tuo += int(m.tuo)
+                parts.append("%s碰卯%d坨" % (C.card_name(t), int(m.tuo)))
+            continue
+        # ③ 理论吃卯（2张不同）
+        if kind == "chow" and len(cards) == 2 and cards[0] != cards[1]:
+            if any(_remain(t) <= 0 for t in cards):
+                parts.append("%s绝张不计坨" % "+".join(C.card_name(t) for t in cards))
+                continue
+            tuo = int(m.tuo)
+            theo_tuo += tuo
+            parts.append("%s吃卯%d坨" % ("+".join(C.card_name(t) for t in cards), tuo))
+            continue
+
+    detail = "理论坨=%d/%d（%s）" % (theo_tuo, need, " + ".join(parts))
+    if theo_tuo < need:
+        return True, detail + " → 不足，需扣牌"
+    return False, detail + " → 达标，不扣"
