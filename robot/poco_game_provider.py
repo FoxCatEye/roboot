@@ -214,6 +214,11 @@ class PocoGameProvider:
         # 出牌标志：游戏中等玩家出牌时，手牌区出现 text_info
         "ydr_play_tip": ["画布", "面板区", "YDRRoomPanel", "内容区", "gameview",
                          "hand", "loc0", "text_info"],
+        # **扣牌按钮**（用户 12-11）：碰后手牌只剩杀吐牌、无胡按钮时，
+        # 点右下角【扣】→ 二次确认弹窗（黄色按钮/Text=确 定）。
+        "ydr_koupai": ["画布", "面板区", "YDRRoomPanel", "内容区", "gameview",
+                       "koupai"],
+        "ydr_alert_confirm": ["画布", "Alert", "面板", "黄色按钮"],
         # 闲1 / 闲2 的庄家标记（判断谁是庄）
         "ydr_banker_left": ["画布", "面板区", "YDRRoomPanel", "内容区",
                             "gameview", "identity", "left", "button",
@@ -1829,6 +1834,9 @@ class PocoGameProvider:
                            "ydr_pong", "ydr_chi"):
                     if self._find_by_path(root, self.PATHS[_k]):
                         return "operate"
+                # **扣牌阶段**（用户 12-11）：gameview/koupai（右下角【扣】）
+                if self._find_by_path(root, self.PATHS["ydr_koupai"]):
+                    return "kou"
             # ④ 出牌标志（手牌区 text_info = 该我出牌）
             if self._find_by_path(root, self.PATHS["ydr_play_tip"]):
                 return "play"

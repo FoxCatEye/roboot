@@ -312,6 +312,100 @@ class YaodirenHandler(ProjectHandler):
             return ("again", "大局结算执行者点【再来一局】")
         return ("wait", "等待房间创建完成")
 
+    def _handle_kou(self, ctx, root, poco) -> bool:
+        """扣牌阶段（用户 12-11）。
+
+        触发：碰后手牌只剩杀吐牌 + 无胡按钮 → 点【扣】→ 二次确认【确定】。
+        人工确认模式：先弹操作确认（含原因），确定后再点【扣】，
+        再弹二次确认确认，确定后才点【确定】。
+        """
+        loop = ctx.loop
+        if loop is None:
+            return False
+        _hand = poco.ydr_hand_cards(root)
+        _can_kou = False
+        _reason = ""
+        try:
+            from robot.stats import ydr_cards as _C
+            _cnt = _C.counts_of(_C.hand_to_tex(_hand))
+            # 杀吐牌 = 4/5 张相同；只剩杀吐牌 = 每种都 >=4
+            _only_sha_tu = bool(_cnt) and all(n >= 4 for n in _cnt.values())
+            # 无胡按钮：直接查 Poco 的 ydr_hu 路径
+            _no_hu = not bool(poco._find_by_path(root, poco.PATHS["ydr_hu"]))
+            _can_kou = bool(_only_sha_tu and _no_hu)
+            _names = "+".join("%s×%d" % (_C.card_name(t), n)
+                              for t, n in _cnt.items())
+            _reason = ("碰后剩 %s（全为杀吐牌）且无胡按钮，建议扣牌"
+                       % _names) if _can_kou else (
+                       "不满足扣牌条件（手牌 %s，只剩杀吐=%s，无胡=%s）"
+                       % (_names, _only_sha_tu, _no_hu))
+        except Exception as e:
+            _can_kou = False
+            _reason = "扣牌条件判定异常：%s" % e
+        loop._emit_log_throttled(
+            "INFO", "幺地人【诊断/扣牌】%s" % _reason,
+            key="ydr_kou_cond", interval=3.0)
+        if not _can_kou:
+            return False
+        # 人工确认模式：先弹操作确认（含原因）
+        if loop.confirm_mode:
+            _ai = {"action": "kou", "reason": _reason,
+                   "hand": _hand, "phase": "kou", "prio": 2,
+                   "from_draw": False, "buttons": {}}
+            _ok = loop._ydr_wait_action_confirm(_ai)
+            if not _ok:
+                if getattr(loop, "ydr_x_closed", False):
+                    return True
+                loop._emit_log("INFO", "幺地人【扣牌】人工取消 → 不扣")
+                return True
+        # 点【扣】
+        _kp = poco._find_by_path(root, poco.PATHS["ydr_koupai"])
+        if not _kp or not loop._ydr_click(poco._node_center(_kp[0]), "扣"):
+            loop._emit_log("WARN", "幺地人【扣牌】点击【扣】失败")
+            return True
+        loop._emit_log("INFO", "幺地人【扣牌】已点击【扣】，等待二次确认")
+        # 二次确认弹窗：黄色按钮下的 Text = 「确 定」（用户 12-11）
+        import time as _t
+        for _ in range(10):
+            _t.sleep(0.1)
+            _r2 = poco._dump()
+            _qd = poco._find_by_path(_r2, poco.PATHS["ydr_alert_confirm"])
+            if not _qd:
+                continue
+            _btn = _qd[0]
+            _txt = ""
+            for _ch in poco._iter_nodes(_btn):
+                _tt = str((_ch.get("payload") or {}).get("text") or "")
+                if _tt:
+                    _txt += _tt
+            _txt_clean = _txt.replace(" ", "").replace("\u3000", "")
+            if "确定" not in _txt_clean:
+                loop._emit_log(
+                    "WARN", "幺地人【扣牌】二次确认按钮文本非确定（%r），不点"
+                    % _txt)
+                return True
+            # 人工确认模式：二次确认弹窗也要人工确认
+            if loop.confirm_mode:
+                _ai2 = {"action": "kou_confirm",
+                        "reason": "二次确认：确定执行扣牌？",
+                        "hand": _hand, "phase": "kou", "prio": 2,
+                        "from_draw": False, "buttons": {}}
+                _ok2 = loop._ydr_wait_action_confirm(_ai2)
+                if not _ok2:
+                    if getattr(loop, "ydr_x_closed", False):
+                        return True
+                    loop._emit_log("INFO", "幺地人【扣牌】二次确认取消 → 不扣")
+                    return True
+            _c = poco._node_center(_btn)
+            if _c and loop._ydr_click(_c, "确定"):
+                loop._emit_log("INFO", "幺地人【扣牌】已点击【确定】→ 扣牌完成")
+            else:
+                loop._emit_log("WARN", "幺地人【扣牌】点击【确定】失败")
+            return True
+        loop._emit_log("WARN", "幺地人【扣牌】二次确认弹窗未出现")
+        return True
+
+
     def handle_phase(self, ctx: HandlerContext, phase: str,
                     root, poco, rec, stats_on: bool) -> bool:
         """按阶段执行动作（用户 11-20 流程图）。
@@ -615,6 +709,13 @@ class YaodirenHandler(ProjectHandler):
                     "WARN", "幺地人【操作】点击【%s】失败（%s）" % (act, why),
                     key="ydr_operate_clickfail", interval=5.0)
                 return True
+
+            # ---------- 扣牌阶段（用户 12-11）----------
+            # 碰后手牌只剩杀吐牌、且无胡按钮 → 点【扣】→ 二次确认【确定】。
+            # 放在 operate 之后：koupai 不是 hu/pong/chi 按钮，
+            # ydr_phase 单独判为 "kou"。
+            if phase == "kou":
+                return self._handle_kou(ctx, root, poco)
 
             # ---------- 小局结算（幺地人：YdrOverPanel）----------
             # **幺地人流程与麻将不同**（用户 11-20）：各机器人各自
