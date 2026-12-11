@@ -341,7 +341,72 @@ class PocoGameProvider:
         self._connected = bool(ok)
         if ok:
             self._load_screen_size()
+            # **屏幕尺寸兜底**（用户 12-11）：尺寸取不到 → 坐标换算会点偏
+            # → 点到别的控件 → 牌打不出去 → 无限重复出牌。
+            if self._screen_w <= 0 or self._screen_h <= 0:
+                self._load_screen_size_fallback()
+            if self._screen_w <= 0 or self._screen_h <= 0:
+                logger.warning(
+                    "[Poco] 屏幕尺寸仍未取到（%dx%d），坐标换算将用默认"
+                    "2340x1080 —— 非该分辨率的设备会点偏",
+                    self._screen_w, self._screen_h)
+            else:
+                logger.info("[Poco] 屏幕尺寸 %dx%d（坐标换算基准）",
+                            self._screen_w, self._screen_h)
         return (bool(ok), err)
+
+    def _load_screen_size_fallback(self) -> None:
+        """**屏幕尺寸兜底**（用户 12-11）：用 `wm size` 取，横屏取 宽>高。
+
+        真实设备分辨率（真机 1212x2616 竖屏 → 游戏渲染 2616x1212），
+        与 `screencap` 的 PNG 头一致。
+
+        **不依赖 screenshot_service**（可能为 None）：直接用 adb 路径，
+        从 `adb_path` + serial 调 `wm size`。
+        """
+        _adb = None
+        try:
+            ss = getattr(self, "screenshot_service", None)
+            _adb = getattr(ss, "adb", None) if ss else None
+        except Exception:
+            _adb = None
+        # ① 优先用已注入的 adb（走长驻通道，快）
+        if _adb is not None:
+            try:
+                _run = getattr(_adb, "_run", None)
+                if callable(_run):
+                    _res = _run("-s %s shell wm size" % self.serial)
+                    _out = (str(_res[0] or "") if isinstance(_res, (tuple, list))
+                            else str(_res or ""))
+                    import re as _re
+                    _m = _re.search(r"(\d+)\s*x\s*(\d+)", _out)
+                    if _m:
+                        _a, _b = int(_m.group(1)), int(_m.group(2))
+                        self._screen_w = max(_a, _b)
+                        self._screen_h = min(_a, _b)
+                        logger.info("[Poco] 屏幕尺寸（wm size）：%dx%d",
+                                    self._screen_w, self._screen_h)
+                        return
+            except Exception as e:
+                logger.debug("[Poco] wm size（adb通道）失败：%s", e)
+        # ② 兜底：直接用 adb 可执行文件（screenshot_service 为 None 时）
+        try:
+            _adb_path = getattr(_adb, "adb_path", None) or "adb"
+            import subprocess as _sp
+            _out = _sp.run(
+                [_adb_path, "-s", self.serial, "shell", "wm size"],
+                capture_output=True, text=True, timeout=8,
+                creationflags=_NO_WINDOW).stdout or ""
+            import re as _re
+            _m = _re.search(r"(\d+)\s*x\s*(\d+)", _out)
+            if _m:
+                _a, _b = int(_m.group(1)), int(_m.group(2))
+                self._screen_w = max(_a, _b)
+                self._screen_h = min(_a, _b)
+                logger.info("[Poco] 屏幕尺寸（wm size 直调）：%dx%d",
+                            self._screen_w, self._screen_h)
+        except Exception as e:
+            logger.debug("[Poco] wm size（直调）失败：%s", e)
 
     def close(self) -> None:
         try:
@@ -408,8 +473,7 @@ class PocoGameProvider:
                 w, h, _, _ = raw
                 if w and h:
                     self._screen_w, self._screen_h = int(w), int(h)
-                    return
-            # 3) 最后兜底：wm size（横屏取 宽=max 高=min）
+                    return            # 3) 最后兜底：wm size（横屏取 宽=max 高=min）
             try:
                 _r = getattr(adb, "_run", None)
                 _out = ""
@@ -2009,8 +2073,18 @@ class PocoGameProvider:
                     stack.append((c, col_x, col_y))
             if best is None:
                 return None
-            # 相对坐标 → 设备像素（2340x1080）
-            return (int(best[0] * 2340), int(best[1] * 1080))
+            # 相对坐标 → 设备像素（**真实屏幕尺寸**，用户 12-11）
+            # 原来硬编码 2340x1080（MuMu 模拟器），真机是 2616x1212
+            # → 坐标偏 → 点到别的控件 → 牌打不出去 → 无限重复出牌。
+            _sw = int(getattr(self, "_screen_w", 0) or 0)
+            _sh = int(getattr(self, "_screen_h", 0) or 0)
+            if _sw <= 0 or _sh <= 0:
+                # 兜底：横屏取 宽>高（游戏都是横屏渲染）
+                _sw, _sh = 2340, 1080
+                logger.warning(
+                    "[Poco] 屏幕尺寸未知，坐标换算用默认 %dx%d"
+                    "（真机/非 2340x1080 会点偏）", _sw, _sh)
+            return (int(best[0] * _sw), int(best[1] * _sh))
         except Exception:
             return None
 

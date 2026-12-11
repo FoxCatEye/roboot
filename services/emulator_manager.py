@@ -734,17 +734,29 @@ class EmulatorManager:
             return None
         return inst.poco_game
 
-    def get_display_id(self, index, package="com.zs.spotred"):
+    def get_display_id(self, index, package=None):
+        """取 app 所在 display id。
+
+        **不传包名**（用户 12-11）：`adb.get_app_display_id` 在 package 为 None 时
+        会走「取当前前台 app 的 display（排除 launcher）」的兜底分支 —— 这与
+        包名无关，**任何项目/任何游戏都适用**。
+
+        之前硬编码麻将包名 `com.zs.spotred`，对幺地人（`com.ykgame.hlqp`）
+        查不到 → 返回 0（桌面）→ 点击落到桌面 → 牌打不出去
+        → **无限重复出牌**。
+        """
         inst = self.instances.get(index)
         if not inst or not inst.connected:
             return 0
-        if inst.display_id is not None:
+        # **缓存为 0 时不复用**（用户 12-11）：0 表示"查不到"（不是有效
+        # display），复用它会让点击一直落到桌面。
+        if inst.display_id is not None and inst.display_id != 0:
             return inst.display_id
         did = self.adb.get_app_display_id(inst.serial, package)
         inst.display_id = did
         return did
 
-    def refresh_display_id(self, index, package="com.zs.spotred", ttl=30):
+    def refresh_display_id(self, index, package=None, ttl=30):
         """获取 app 所在 display id。dumpsys activity 较慢，缓存 30 秒避免每次 touch 前重复查询。"""
         import time
         inst = self.instances.get(index)
@@ -752,7 +764,9 @@ class EmulatorManager:
             return 0
         now = time.time()
         cached = self._display_cache.get(index)
-        if cached and (now - cached[1]) < ttl:
+        # **缓存为 0 时不复用**（用户 12-11）：0 = 查不到，复用会让
+        # 点击一直落到桌面。
+        if cached and (now - cached[1]) < ttl and cached[0] != 0:
             return cached[0]
         try:
             did = self.adb.get_app_display_id(inst.serial, package)
