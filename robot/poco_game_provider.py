@@ -2103,25 +2103,63 @@ class PocoGameProvider:
             cw = self._find_by_path(root, self.PATHS["ydr_chowview"])
             if not cw:
                 return out          # 没有弹窗
+            # **按 bar_N 分组**（用户 12-11）：实测结构
+            #   chowview/left  → bar_0, bar_1   （左边可有 2 组）
+            #   chowview/right → bar_0          （右边 1 组）
+            # 原来用 `_collect_card_tex(left节点)` 把整个 left 的牌一起收，
+            # → left 的 2 组合并成 1 组，只能读到 2 组（实际 3 组）。
             for side, key in (("left", "ydr_chow_left"),
                               ("right", "ydr_chow_right")):
                 nodes = self._find_by_path(root, self.PATHS[key])
                 if not nodes:
                     continue
-                cards = self._collect_card_tex(nodes)
-                if not cards:
-                    continue
-                center = self._node_center(nodes[0])
-                if center is None:
-                    continue
-                # 预期坨：红牌个数（吃卯坨数规则，用户 11-20）
-                tuo = sum(1 for x in cards
-                          if x.isdigit() and _ydrC.is_red(int(x)))
-                out.append({"side": side, "center": center,
-                            "cards": cards, "tuo": tuo})
+                for _bar in self._chow_bars(nodes[0]):
+                    cards = self._collect_card_tex([_bar])
+                    if not cards:
+                        continue
+                    center = self._node_center(_bar)
+                    if center is None:
+                        continue
+                    # 预期坨：红牌个数（吃卯坨数规则，用户 11-20）
+                    tuo = sum(1 for x in cards
+                              if x.isdigit() and _ydrC.is_red(int(x)))
+                    out.append({"side": side, "center": center,
+                                "cards": cards, "tuo": tuo})
         except Exception:
             pass
         return out
+
+    def _chow_bars(self, side_node) -> List[dict]:
+        """取出 side 节点下每个 **bar_N**（一组吃法）（用户 12-11）。
+
+        实测：chowview/left 下有 bar_0、bar_1 两个（2 组吃法），
+        chowview/right 下有 bar_0 一个（1 组）。
+        兼容旧结构（side 节点直接挂 card1/card2，没有 bar_N）：
+        此时把 side 节点本身当作唯一一组。
+        """
+        bars = []
+        stack = [side_node]
+        while stack:
+            n = stack.pop()
+            if not isinstance(n, dict):
+                continue
+            nm = str(n.get("name") or "")
+            if nm.startswith("bar_"):
+                bars.append(n)
+                continue        # bar 内不再找 bar
+            stack.extend(n.get("children") or [])
+        if bars:
+            # 按 bar 序号排序（bar_0, bar_1, …）→ 稳定顺序
+            def _k(b):
+                nm2 = str(b.get("name") or "")
+                try:
+                    return int(nm2.split("_")[-1])
+                except Exception:
+                    return 999
+            bars.sort(key=_k)
+            return bars
+        # 旧结构：side 节点本身就是一组
+        return [side_node]
 
     def ydr_playcard_with_loc(self, root: Optional[dict] = None
                               ) -> Tuple[Optional[str], Optional[str]]:

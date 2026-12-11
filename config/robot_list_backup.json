@@ -4,11 +4,11 @@
     "name": "机器人1",
     "project_id": "yaodiren",
     "emulator_indexes": [
-      -2
+      11
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "exec"
   },
   {
@@ -16,11 +16,11 @@
     "name": "机器人2",
     "project_id": "yaodiren",
     "emulator_indexes": [
-      -1
+      14
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "exec"
   },
   {
@@ -30,7 +30,7 @@
     "emulator_indexes": [],
     "dry_run": false,
     "is_checker_only": true,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "standby"
   },
   {
@@ -40,7 +40,7 @@
     "emulator_indexes": [],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": false,
+    "confirm_mode": true,
     "zone": "standby"
   }
 ]

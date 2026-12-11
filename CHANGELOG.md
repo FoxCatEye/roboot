@@ -1,3 +1,58 @@
+## [1.5.54] - 2026-12-11
+
+### 修复：吃组合只读到 2 组（left 的 2 组合并成 1 组，用户 12-11）
+
+#### 现象
+机器人2 吃牌组合选择，实际有 **3 种吃法**（左边 2 组 + 右边 1 组），
+但人工确认弹窗只显示 **2 组**（左边 2 组合并成 1 组）。
+
+#### 根因（现场 dump 实锤）
+
+真实控件结构：
+```
+chowview
+  ├─ left
+  │   ├─ bar_0 → card1=9,  card2=14   ← 第1组
+  │   └─ bar_1 → card1=16, card2=16   ← 第2组
+  └─ right
+      └─ bar_0 → card1=9,  card2=16   ← 第3组
+```
+
+`ydr_chow_options` 原实现：
+```python
+for side, key in (("left", ...), ("right", ...)):
+    nodes = self._find_by_path(root, self.PATHS[key])
+    cards = self._collect_card_tex(nodes)    # ← 把整个 left 的牌一起收！
+    ...
+```
+→ left 下的 bar_0+bar_1 **所有牌一起收**（4 张）→ 合并成 1 组
+→ 总共只读到 2 组（实际 3 组）。
+
+#### 修复
+
+`ydr_chow_options` 改为**按 bar_N 分组**：
+```python
+for side, key in (...):
+    nodes = self._find_by_path(root, self.PATHS[key])
+    for _bar in self._chow_bars(nodes[0]):       # ← 每个 bar_N 一组
+        cards = self._collect_card_tex([_bar])
+        center = self._node_center(_bar)
+        ...
+        out.append(...)
+```
+
+新增 `_chow_bars(side_node)`：
+- 递归找 side 下所有 `bar_*` 节点，按序号排序（bar_0, bar_1…）
+- 兼容旧结构（side 直接挂 card1/card2，无 bar_N）→ side 本身当一组
+
+**一致性保证**：弹窗显示和 worker 点击都用同一份 `ydr_chow_options` 的
+opts（同一顺序），所以修复后索引对应正确。
+
+#### 测试 22 文件 / 149 项断言全 PASS
+
+版本号：1.5.53 -> 1.5.54（bug 修复）。
+
+---
 ## [1.5.53] - 2026-12-11
 
 ### 修复：偷牌阶段未校验理论坨卯（不可打却偷牌，用户 12-11）
