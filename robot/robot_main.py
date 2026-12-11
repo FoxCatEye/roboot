@@ -7346,9 +7346,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False, "判定异常：%s" % e
 
     def _ydr_can_tou(self, root, poco):
-        """算法判定是否可以偷牌（用户 11-20）。
+        """算法判定是否可以偷牌（用户 11-20 / 12-11）。
 
-        规则：手上有 **4 张或 5 张相同** 的牌 → 可偷。
+        规则：
+          · 手上有 **4 张或 5 张相同** 的牌 → 有偷牌候选
+          · **且理论坨卯达标**（用户 12-11：不可打 → 不能偷，只能过）
+            口径与起牌一致：`analyze` 的 `can_play`
+            （卯≥7 且 坨≥闲33/庄34 且 番≥1）
 
         Returns: (can_tou: bool, detail: str)
         """
@@ -7359,11 +7363,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             from robot.stats import ydr_cards as _C
             cnt = _C.counts_of(_C.hand_to_tex(hand))
             hits = [(t, n) for t, n in cnt.items() if n >= 4]
-            if hits:
-                desc = ", ".join("%s×%d" % (_C.card_name(t), n)
-                                 for t, n in hits)
-                return True, "可偷：%s" % desc
-            return False, "无可偷（需≥4张相同）"
+            if not hits:
+                return False, "无可偷（需≥4张相同）"
+            desc = ", ".join("%s×%d" % (_C.card_name(t), n)
+                             for t, n in hits)
+            # **理论坨卯达标校验**（用户 12-11）
+            try:
+                is_zhuang = bool(self._ydr_is_zhuang(root))
+                from robot.stats import ydr_analyzer as _A
+                s = _A.analyze(hand, is_zhuang=is_zhuang)
+                if not s.get("can_play", 0):
+                    return False, ("有%s，但不可打（%s 卯%d/7 坨%d/%d 番%d/1）"
+                                   "→ 不能偷，只能过"
+                                   % (desc, "庄" if is_zhuang else "闲",
+                                      int(s.get("mao", 0) or 0),
+                                      int(s.get("tuo", 0) or 0),
+                                      int(s.get("need_tuo", 33) or 33),
+                                      int(s.get("fan", 0) or 0)))
+            except Exception as e:
+                logger.debug("[偷牌] 坨卯判定异常，按可偷处理：%s", e)
+            return True, "可偷：%s" % desc
         except Exception as e:
             return False, "判定异常：%s" % e
 

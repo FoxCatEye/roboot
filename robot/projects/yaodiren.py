@@ -167,11 +167,18 @@ class YaodirenHandler(ProjectHandler):
             return (False, "判定异常：%s" % e)
 
     def can_tou(self, ctx: HandlerContext) -> Optional[tuple]:
-        """是否可以偷牌（手上有 4 或 5 张相同）。
+        """是否可以偷牌（手上有 4 或 5 张相同 **且理论坨卯达标**）。
+
+        **用户 12-11 规则**：如果玩家不可打（理论坨卯不足），
+        那么就不能偷牌，只能过。
+
+        判定口径与起牌一致：`analyze` 的 `can_play`
+        （卯≥7 且 坨≥闲33/庄34 且 番≥1）。
 
         Returns: (can_tou: bool, detail: str)
         """
         poco = ctx.poco_game
+        loop = ctx.loop
         if poco is None:
             return None
         try:
@@ -182,11 +189,33 @@ class YaodirenHandler(ProjectHandler):
             from robot.stats import ydr_cards as _C
             cnt = _C.counts_of(_C.hand_to_tex(hand))
             hits = [(t, n) for t, n in cnt.items() if n >= 4]
-            if hits:
-                desc = ", ".join("%s×%d" % (_C.card_name(t), n)
-                                 for t, n in hits)
+            if not hits:
+                return (False, "无可偷（需≥4张相同）")
+            desc = ", ".join("%s×%d" % (_C.card_name(t), n)
+                             for t, n in hits)
+            # **理论坨卯达标校验**（用户 12-11）：不可打 → 不能偷，只能过
+            try:
+                is_zhuang = bool(loop._ydr_is_zhuang(root))
+                from robot.stats import ydr_analyzer as _A
+                s = _A.analyze(hand, is_zhuang=is_zhuang)
+                if not s.get("can_play", 0):
+                    _d = ("不可打（%s 卯%d/7 坨%d/%d 番%d/1）→ 不能偷，只能过"
+                          % ("庄" if is_zhuang else "闲",
+                             int(s.get("mao", 0) or 0),
+                             int(s.get("tuo", 0) or 0),
+                             int(s.get("need_tuo", 33) or 33),
+                             int(s.get("fan", 0) or 0)))
+                    return (False, "有%s，但%s" % (desc, _d))
+                _d = "可偷：%s（%s 卯%d/7 坨%d/%d 番%d/1）" % (
+                    desc, "庄" if is_zhuang else "闲",
+                    int(s.get("mao", 0) or 0),
+                    int(s.get("tuo", 0) or 0),
+                    int(s.get("need_tuo", 33) or 33),
+                    int(s.get("fan", 0) or 0))
+                return (True, _d)
+            except Exception as e:
+                logger.debug("[偷牌] 坨卯判定异常，按可偷处理：%s", e)
                 return (True, "可偷：%s" % desc)
-            return (False, "无可偷（需≥4张相同）")
         except Exception as e:
             return (False, "判定异常：%s" % e)
 
