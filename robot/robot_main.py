@@ -7048,6 +7048,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 if getattr(self, "_ydr_skipped_pong_round", None) != _rn:
                     self._ydr_skipped_pong_round = _rn
                     self._ydr_skipped_pong = False
+                    self._ydr_kou_declined = False   # 新局重置扣牌拒绝标记
             except Exception:
                 pass
 

@@ -338,7 +338,13 @@ class YaodirenHandler(ProjectHandler):
             if not _ok:
                 if getattr(loop, "ydr_x_closed", False):
                     return True
-                loop._emit_log("INFO", "幺地人【扣牌】人工取消 → 不扣")
+                loop._emit_log("INFO", "幺地人【扣牌】人工取消 → 不扣，改点过")
+                # **标记本局已拒绝扣牌**（用户 12-14）：阻止下一轮再弹
+                setattr(loop, "_ydr_kou_declined", True)
+                # **取消扣牌后必须点过释放 operate**，否则问询不释放 → 反复弹
+                _gc = poco.ydr_guo_center(root)
+                if _gc and loop._ydr_click(_gc, "过"):
+                    loop._emit_log("INFO", "幺地人【扣牌】取消后已点过")
                 return True
         # 点【扣】
         _kp = poco._find_by_path(root, poco.PATHS["ydr_koupai"])
@@ -365,6 +371,10 @@ class YaodirenHandler(ProjectHandler):
                 loop._emit_log(
                     "WARN", "幺地人【扣牌】二次确认按钮文本非确定（%r），不点"
                     % _txt)
+                setattr(loop, "_ydr_kou_declined", True)
+                _gc4 = poco.ydr_guo_center(root)
+                if _gc4 and loop._ydr_click(_gc4, "过"):
+                    loop._emit_log("INFO", "幺地人【扣牌】文本不符后已点过")
                 return True
             # 人工确认模式：二次确认弹窗也要人工确认
             if loop.confirm_mode:
@@ -376,7 +386,11 @@ class YaodirenHandler(ProjectHandler):
                 if not _ok2:
                     if getattr(loop, "ydr_x_closed", False):
                         return True
-                    loop._emit_log("INFO", "幺地人【扣牌】二次确认取消 → 不扣")
+                    loop._emit_log("INFO", "幺地人【扣牌】二次确认取消 → 不扣，改点过")
+                    setattr(loop, "_ydr_kou_declined", True)
+                    _gc2 = poco.ydr_guo_center(root)
+                    if _gc2 and loop._ydr_click(_gc2, "过"):
+                        loop._emit_log("INFO", "幺地人【扣牌】二次取消后已点过")
                     return True
             _c = poco._node_center(_btn)
             if _c and loop._ydr_click(_c, "确定"):
@@ -384,7 +398,11 @@ class YaodirenHandler(ProjectHandler):
             else:
                 loop._emit_log("WARN", "幺地人【扣牌】点击【确定】失败")
             return True
-        loop._emit_log("WARN", "幺地人【扣牌】二次确认弹窗未出现")
+        loop._emit_log("WARN", "幺地人【扣牌】二次确认弹窗未出现 → 放弃扣牌并点过")
+        setattr(loop, "_ydr_kou_declined", True)
+        _gc3 = poco.ydr_guo_center(root)
+        if _gc3 and loop._ydr_click(_gc3, "过"):
+            loop._emit_log("INFO", "幺地人【扣牌】弹窗未出现后已点过")
         return True
 
 
@@ -554,7 +572,12 @@ class YaodirenHandler(ProjectHandler):
                         "（act=%s）→ 本局标记：对子只能组吃卯" % act)
                 # **扣牌判定**（用户 12-11）：act=guo 且理论坨不足
                 # → 不点过，直接触发扣牌流程。
-                if act == "guo":
+                # **本局已拒绝扣牌 → 跳过扣牌判定**（用户 12-14）：
+                # 取消扣牌后若不拦，下一轮又判 guo+不足 → 又弹，
+                # 形成 8 秒内反复弹窗。
+                _kou_declined = bool(getattr(
+                    loop, "_ydr_kou_declined", False))
+                if act == "guo" and not _kou_declined:
                     _kp_node = poco._find_by_path(
                         root, poco.PATHS["ydr_koupai"])
                     if _kp_node:
