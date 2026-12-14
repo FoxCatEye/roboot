@@ -566,11 +566,18 @@ class YaodirenHandler(ProjectHandler):
                                 _vis = poco.ydr_desk_cards(root) or []
                             except Exception:
                                 pass
+                            # **必须用 ydr_meld_groups**（用户 12-14）：
+                            # 碰牌区牌在 tex 列表里是打散的，按 tex 顺序猜
+                            # 会把 8坨3卯 误算成 3坨2卯 → 误弹扣牌。
+                            try:
+                                _mg = poco.ydr_meld_groups(root)
+                            except Exception:
+                                _mg = None
                             _need_kou, _kwhy = check_kou_needed(
                                 hand, is_z, meld, visible_cards=_vis,
                                 skipped_pong=bool(getattr(
                                     loop, "_ydr_skipped_pong", False)),
-                                meld_groups=None)
+                                meld_groups=_mg)
                             loop._emit_log(
                                 "INFO", "幺地人【诊断/扣牌判定】%s" % _kwhy)
                             if _need_kou:
@@ -739,11 +746,15 @@ class YaodirenHandler(ProjectHandler):
                     _km = poco.ydr_meldzone_cards(root)
                     _kv = poco.ydr_desk_cards(root) or []
                     _kiz = bool(loop._ydr_is_zhuang(root))
+                    try:
+                        _kmg = poco.ydr_meld_groups(root)
+                    except Exception:
+                        _kmg = None
                     _kneed, _kwhy = check_kou_needed(
                         _kh, _kiz, _km, visible_cards=_kv,
                         skipped_pong=bool(getattr(
                             loop, "_ydr_skipped_pong", False)),
-                        meld_groups=None)
+                        meld_groups=_kmg)
                     if not _kneed:
                         loop._emit_log_throttled(
                             "INFO", "幺地人【扣牌】理论坨达标不扣（%s）" % _kwhy,
