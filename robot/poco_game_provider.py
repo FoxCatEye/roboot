@@ -2832,12 +2832,27 @@ class PocoGameProvider:
         # 用**出现最多的 y** 作为"未提起"基准（多数牌是平放的）
         ys = [it[3][1] for it in items]
         from collections import Counter
-        base_y = Counter(round(y, 3) for y in ys).most_common(1)[0][0]
-        # **提起的牌 y 值变小**（不是变大！）——实测修正：
-        #   未提起: y = 0.838467（全部一致）
-        #   已提起: y = 0.805133（牌面上移，数值变小 0.033）
-        # 所以判据是 y < base_y - 阈值。
-        # 只有 1~2 张牌时无法用"多数"判断 → 退化为不检测（返回空）。
+        # **未提起基准 = y 的最大值（并缓存历史最大值）**（用户 12-16 修复）
+        #
+        # 原实现用「出现最多的 y」→ 当**提起的牌数 ≥ 一半**时，出现最多的
+        # 反而是"已提起"的 y → 判定完全反转：
+        #   · 已提起的被当成未提起 → 再点一次 → 又放回去
+        #   · 未提起的被当成"多余" → 点回 → 反而提起来
+        # 实测表现（跑得快 6 张顺子）：同一张 3♦ 同时被判"多余"和"缺失"
+        # → 无限循环。
+        #
+        # 提起的牌 y **变小**（牌面上移）：未提起 0.8385 / 已提起 0.8051。
+        # 所以未提起的牌 y 是**较大的那批** → 基准取 max(y)。
+        # 再缓存历史 max：即使某一刻全部牌都提起了，历史基线仍然正确。
+        _cur_max = max(ys)
+        _key = (int(getattr(self, "_screen_w", 0) or 0),
+                int(getattr(self, "_screen_h", 0) or 0))
+        _cached_key, _cached_y = getattr(self, "_pdk_base_y", (None, 0.0))
+        if _cached_key != _key:
+            _cached_y = 0.0          # 分辨率变了 → 旧基线作废
+        base_y = max(_cur_max, _cached_y)
+        self._pdk_base_y = (_key, base_y)
+        # 只有 1~2 张牌时无法判断 → 退化为不检测（返回空）。
         if len(items) < 3:
             return []
         out = []
