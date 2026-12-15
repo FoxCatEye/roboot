@@ -56,3 +56,8 @@ advisor/shots/
 r[0-9]_now.png
 d2.png
 advisor/runs/
+
+# 调试/监控临时脚本
+_mon*.py
+_rate*.py
+_
