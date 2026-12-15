@@ -1,4 +1,0 @@
-=== 机器人1 PORT 16736 connect=False ===
-  err=Poco 响应头不完整（对端无响应）：请确认该模拟器上游戏已运行、且是集成了 Poco SDK 的测试包
-=== 机器人2 PORT 16832 connect=False ===
-  err=Poco 响应头不完整（对端无响应）：请确认该模拟器上游戏已运行、且是集成了 Poco SDK 的测试包
