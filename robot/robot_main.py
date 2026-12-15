@@ -7850,9 +7850,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 root = poco._dump()
             if not root:
                 return None
-            # 人数：优先取本机在局玩家数
+            # 人数：取**实际参与对局的机器人**（绑定了模拟器的那些）（用户 12-16）
+            #   · 原来取 scheduler._exec 长度 —— 那是"执行区机器人"数，
+            #     不等于对局人数（待命区/调查员也会混进来）→
+            #     2人局被当成3人局 → 读 left 空 → 误判首出。
             try:
-                _pc = len(list(getattr(self.scheduler, "_exec", []) or []))
+                _mgr = getattr(self.scheduler, "manager", None) or \
+                    getattr(self, "manager", None)
+                _pc = 0
+                if _mgr is not None:
+                    for _r in (getattr(_mgr, "_robots", {}) or {}).values():
+                        if getattr(_r, "emulator_indexes", None):
+                            _pc += 1
+                if not _pc:
+                    _pc = len(list(getattr(self.scheduler, "_exec", []) or []))
             except Exception:
                 _pc = 3
             side, cards = poco.pdk_last_play_on_desk(

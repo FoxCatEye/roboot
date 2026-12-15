@@ -3244,18 +3244,26 @@ class PocoGameProvider:
 
     def pdk_last_play_on_desk(self, root: Optional[dict] = None,
                               player_count: int = 3):
-        """读**当前上家的出牌**（用户指定的判断顺序）。
+        """读**当前上家的出牌**（用户 12-16 修正位置定义）。
 
-        顺序：
-          · 3 人局：先看**左家**，左家没出再看**右家**
-          · 2 人局：看**对家**（down）
+        跑得快的位置定义（用户确认）：
+          · left  = 上家
+          · right = 下家
+          · down  = 本家
 
-        Returns: (side, [(suit, rank, tex), ...]) 或 (None, [])
+        判断顺序：
+          · 3 人局：先看 left（上家）；left 没牌再看 right（下家）
+          · 2 人局：看 right（下家）—— 本机对面只有下家
+        两个方向都没牌 → 本机真首出。
+
+        **修复（用户 12-16）**：原来 2 人局读 `down`（本家自己的
+        出牌区）→ 读到空 → 误判「桌面无上家出牌 → 本机首出」；
+        而真实牌在下家（right）。
         """
         root = root if root is not None else self._dump()
         if not root:
             return (None, [])
-        order = ["down"] if int(player_count or 3) <= 2 else ["left", "right"]
+        order = ["right"] if int(player_count or 3) <= 2 else ["left", "right"]
         for side in order:
             cards = self.pdk_desk_cards(side, root=root)
             if cards:
