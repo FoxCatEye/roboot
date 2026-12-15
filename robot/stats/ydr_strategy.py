@@ -1275,6 +1275,9 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
                                        is_zhuang, meldzone)
             if _xj:
                 _is_loose = 0 if _t in left else 1
+                # **散牌颜色优先级**（用户 12-15）：黑散 > 红散
+                # 同层先按颜色（黑0红1），再按打后坨高优先
+                _color_key = 1 if C.is_red(_t) else 0
                 try:
                     _tuo_after = int(
                         _A.analyze([str(x) for x in _after],
@@ -1282,12 +1285,15 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
                                    mode="play").get("tuo", 0))
                 except Exception:
                     _tuo_after = 0
-                _xj_hits.append((_is_loose, -_tuo_after, _t, _xj_w))
+                # **坨高优先**（用户 12-15）：原来是 -_tuo_after（坨低优先），
+                # 与注释"坨数高者优先"相反 → 误选红散/坨低的牌。
+                _xj_hits.append((_is_loose, _color_key, -_tuo_after,
+                                 _t, _xj_w))
         except Exception:
             continue
     if _xj_hits:
-        _xj_hits.sort(key=lambda x: (x[0], x[1], x[2]))
-        _t, _tuo_after, _xj_w = _xj_hits[0][2], _xj_hits[0][1], _xj_hits[0][3]
+        _xj_hits.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
+        _t, _xj_w = _xj_hits[0][3], _xj_hits[0][4]
         return str(_t), ("打完即下叫（打%s → %s）"
                          % (C.card_name(_t), _xj_w[:44]))
 
