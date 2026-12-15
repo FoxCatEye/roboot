@@ -1,0 +1,28 @@
+统计窗口: 18:17 之后，共 193 条
+
+=== 高频重复（>=8 次，疑似死循环）===
+  [ 71 次] [INFO] robot.poco_game_provider: [诊断/dump来源] 第N次 Nms ← robot_main.py:N(_ydr_in_table)
+  [ 54 次] [WARNING] robot.poco_game_provider: [耗时] Poco dump 单次 N ms（累计 N 次 / N ms）
+
+=== 未识别 : 6 条 ===
+  2026-12-15 18:17:26,287 [INFO] robot.robot_main: [机器人1][庄家] 启动检测：当前界面 = 未识别
+  2026-12-15 18:17:26,288 [INFO] robot.robot_main: [机器人1][庄家] 已上报启动界面状态（未识别）给调查员，等待统一判定
+  2026-12-15 18:17:27,326 [INFO] robot.robot_main: [机器人2][庄上] 启动检测：当前界面 = 未识别
+  2026-12-15 18:17:27,327 [INFO] robot.robot_main: [机器人2][庄上] 已上报启动界面状态（未识别）给调查员，等待统一判定
+
+=== 已双击打出 : 1 条 ===
+  2026-12-15 18:17:38,905 [INFO] robot.robot_main: [机器人3][庄下] 幺地人【出牌】已双击打出 19（下叫导向（纯单牌：打梅子55，坨43充足，等实际化+1理论卯成型 → 下叫））
+
+=== 最近 12 条 ===
+  2026-12-15 18:17:57,371 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 293ms ← robot_main.py:6982(_ydr_in_table)
+  2026-12-15 18:17:58,119 [WARNING] robot.poco_game_provider: [耗时] Poco dump 单次 309 ms（累计 1 次 / 309 ms）
+  2026-12-15 18:17:58,121 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 309ms ← robot_main.py:6982(_ydr_in_table)
+  2026-12-15 18:17:58,539 [WARNING] robot.poco_game_provider: [耗时] Poco dump 单次 462 ms（累计 1 次 / 462 ms）
+  2026-12-15 18:17:58,539 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 462ms ← robot_main.py:6982(_ydr_in_table)
+  2026-12-15 18:17:58,874 [WARNING] robot.poco_game_provider: [耗时] Poco dump 单次 692 ms（累计 1 次 / 692 ms）
+  2026-12-15 18:17:58,875 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 692ms ← robot_main.py:6982(_ydr_in_table)
+  2026-12-15 18:17:58,937 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 6ms ← robot_main.py:6982(_ydr_in_table)
+  2026-12-15 18:17:59,577 [WARNING] robot.poco_game_provider: [耗时] Poco dump 单次 226 ms（累计 1 次 / 226 ms）
+  2026-12-15 18:17:59,579 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 226ms ← robot_main.py:6982(_ydr_in_table)
+  2026-12-15 18:17:59,965 [WARNING] robot.poco_game_provider: [耗时] Poco dump 单次 279 ms（累计 1 次 / 279 ms）
+  2026-12-15 18:17:59,966 [INFO] robot.poco_game_provider: [诊断/dump来源] 第1次 279ms ← robot_main.py:6982(_ydr_in_table)

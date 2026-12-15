@@ -1,3 +1,0 @@
-模拟一轮3组dump调用: 29.36 秒
-get_snapshot 又一次: 10.05 秒
-detect_screen(重新dump): 9.46 秒

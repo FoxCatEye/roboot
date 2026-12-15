@@ -1028,15 +1028,42 @@ class YaodirenHandler(ProjectHandler):
                 em_index = loop._primary_emulator_index()
                 if em_index is None:
                     return True
-                okc = bool(loop._click_at(em_index, pos[0], pos[1],
-                                          times=2, device_coord=True))
-                if okc:
+                # **双击出牌 + 验证是否生效**（用户 12-16）
+                # 原来双击后**不验证**，直接记「已双击打出」→ 游戏若还没
+                # 处理（动画/延迟）或双击没生效，下一轮又读到同一张牌 →
+                # 反复双击同一坐标。实测机器人2：1707 次出牌里 1516 次
+                # 是「1~2 秒内重复打出同一张」，占 89%。
+                _n_before = len(hand)
+                _cnt_before = list(hand).count(tex)
+                _played = False
+                for _try in range(2):
+                    okc = bool(loop._click_at(em_index, pos[0], pos[1],
+                                              times=2, device_coord=True))
+                    if not okc:
+                        break
+                    # 等游戏处理，最多 ~1.6 秒
+                    for _ in range(8):
+                        time.sleep(0.2)
+                        try:
+                            _r2 = poco._dump()
+                            _h2 = poco.ydr_hand_cards(_r2) or []
+                        except Exception:
+                            continue
+                        # 生效判据：手牌变少，或该牌张数变少
+                        if (len(_h2) < _n_before
+                                or list(_h2).count(tex) < _cnt_before):
+                            _played = True
+                            break
+                    if _played:
+                        break
+                if _played:
                     loop._emit_log(
                         "INFO", "幺地人【出牌】已双击打出 %s（%s）" % (tex, why))
                 else:
                     loop._emit_log_throttled(
-                        "WARN", "幺地人【出牌】双击失败（%s）" % why,
-                        key="ydr_play_clickfail", interval=5.0)
+                        "WARN", "幺地人【出牌】双击 %d 次未生效（%s，坐标=%s）"
+                        "→ 交给下一轮重新决策" % (3, why, pos),
+                        key="ydr_play_ineffective", interval=5.0)
                 return True
 
             return False

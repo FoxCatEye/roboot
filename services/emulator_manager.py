@@ -849,6 +849,21 @@ class EmulatorManager:
             except Exception as e:
                 logger.warning("真机双击失败，退回 input swipe：%s", e)
 
+        # ①-2 **模拟器双击也要用 motionevent 连发**（用户 12-16）
+        #   原来模拟器双击走下面 ③ 的循环 = 两次**独立** `input swipe`，
+        #   每次 0.3~0.5 秒 → 间隔远超安卓双击阈值 0.3 秒
+        #   → **游戏根本不认双击** → 出牌无效 → 反复双击同一张牌
+        #   （实测机器人2：1707 次出牌里 1516 次是 1~2 秒内重复同一张，
+        #    占 89%）。
+        #   `input_double_click` 把两组 DOWN/UP 放进**同一条 shell 命令**，
+        #   进程启动开销只付一次 → 间隔 < 0.3 秒，游戏能识别。
+        if not is_phone and int(times) >= 2 and not use_sendevent:
+            try:
+                self.adb.input_double_click(inst.serial, x, y, display_id)
+                return True
+            except Exception as e:
+                logger.warning("模拟器双击失败，退回 swipe 循环：%s", e)
+
         # ② sendevent 通道（模拟器多屏场景；真机上会因权限失败）
         if use_sendevent and not is_phone:
             dev = self.get_touch_device(index)
