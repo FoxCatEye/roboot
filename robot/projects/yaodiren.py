@@ -312,6 +312,40 @@ class YaodirenHandler(ProjectHandler):
             return ("again", "大局结算执行者点【再来一局】")
         return ("wait", "等待房间创建完成")
 
+    @staticmethod
+    def _skipped_pong_of(loop, cur_hand=None) -> bool:
+        """读取"有碰未碰"标记，**校验是否同一局**（用户 12-15）。
+
+        统计关闭时 `rec=None`、`round_no` 恒为 1，无法靠局号区分 →
+        改用**碰牌区快照**：设置标记时记录碰牌区 tex 列表，判定时
+        若碰牌区已变化（新局发牌/碰牌），标记失效。
+
+        否则上局残留标记会让同一副牌出现"只能吃"/"碰卯"两种判断。
+        """
+        if not getattr(loop, "_ydr_skipped_pong", False):
+            return False
+        # 碰牌区快照校验（优先，统计关闭时也有效）
+        _set_meld = getattr(loop, "_ydr_skipped_pong_set_meld", None)
+        if _set_meld is not None and cur_hand is not None:
+            # cur_hand 这里实际传的是当前 meldzone（见调用处）
+            try:
+                _cur_meld = list(cur_hand)
+                if sorted(str(x) for x in _set_meld) != \
+                        sorted(str(x) for x in _cur_meld):
+                    return False
+            except Exception:
+                pass
+        # 局号校验（统计开启时）
+        try:
+            _rec = loop._ydr_recorder()
+            _cur = int(getattr(_rec, "round_no", 0) or 0) if _rec else 0
+            _set = int(getattr(loop, "_ydr_skipped_pong_set_round", 0) or 0)
+            if _set and _cur and _set != _cur:
+                return False
+        except Exception:
+            pass
+        return True
+
     def _handle_kou(self, ctx, root, poco, reason=None) -> bool:
         """扣牌流程（用户 12-11）。
 
@@ -567,9 +601,23 @@ class YaodirenHandler(ProjectHandler):
                 # → 本小局后续这对只能组吃卯，不能碰（持续有效）。
                 if ("pong" in btns and btns.get("pong")) and act != "pong":
                     setattr(loop, "_ydr_skipped_pong", True)
+                    # **记录设置时的局号**（用户 12-15）：判定时校验，
+                    # 防止上局残留标记污染本局。
+                    try:
+                        _rec = loop._ydr_recorder()
+                        setattr(loop, "_ydr_skipped_pong_set_round",
+                                int(getattr(_rec, "round_no", 0) or 0)
+                                if _rec else 0)
+                        # 碰牌区快照（统计关闭时靠它判定新局）
+                        setattr(loop, "_ydr_skipped_pong_set_meld",
+                                list(poco.ydr_meldzone_cards(root)))
+                    except Exception:
+                        setattr(loop, "_ydr_skipped_pong_set_round", 0)
+                        setattr(loop, "_ydr_skipped_pong_set_meld", None)
                     loop._emit_log(
                         "INFO", "幺地人【有碰未碰】出现碰按钮但未碰"
-                        "（act=%s）→ 本局标记：对子只能组吃卯" % act)
+                        "（act=%s，局号=%s）→ 本局标记：对子只能组吃卯"
+                        % (act, getattr(loop, "_ydr_skipped_pong_set_round", "?")))
                 # **扣牌判定**（用户 12-11）：act=guo 且理论坨不足
                 # → 不点过，直接触发扣牌流程。
                 # **本局已拒绝扣牌 → 跳过扣牌判定**（用户 12-14）：
@@ -598,8 +646,7 @@ class YaodirenHandler(ProjectHandler):
                                 _mg = None
                             _need_kou, _kwhy = check_kou_needed(
                                 hand, is_z, meld, visible_cards=_vis,
-                                skipped_pong=bool(getattr(
-                                    loop, "_ydr_skipped_pong", False)),
+                                skipped_pong=self._skipped_pong_of(loop, meld),
                                 meld_groups=_mg)
                             loop._emit_log(
                                 "INFO", "幺地人【诊断/扣牌判定】%s" % _kwhy)
@@ -775,8 +822,7 @@ class YaodirenHandler(ProjectHandler):
                         _kmg = None
                     _kneed, _kwhy = check_kou_needed(
                         _kh, _kiz, _km, visible_cards=_kv,
-                        skipped_pong=bool(getattr(
-                            loop, "_ydr_skipped_pong", False)),
+                        skipped_pong=self._skipped_pong_of(loop, _km),
                         meld_groups=_kmg)
                     if not _kneed:
                         loop._emit_log_throttled(
