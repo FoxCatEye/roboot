@@ -369,19 +369,44 @@ class YaodirenHandler(ProjectHandler):
         # 组吃卯），导致永远差 1 坨；而扣牌只把"理论杀/吐"实际化，
         # 手里没有 3 张相同牌时扣牌根本改变不了手牌 → 坨数恒定。
         # 同一局扣 2 次仍判不足 → 停止扣牌，改点过（交回正常流程）。
+        # **按「理论坨数值」判重**（用户 12-16）：同一坨数已经扣过 →
+        # 再扣也改变不了（按规则理论杀/吐未实际化前就计入坨数）
+        # → 直接点过，不再浪费两次点击 + 两次弹窗确认。
+        _tuo_key = ""
+        try:
+            import re as _re2
+            _m = _re2.search(r"理论坨=(\d+)/", _reason)
+            if _m:
+                _tuo_key = _m.group(1)
+        except Exception:
+            _tuo_key = ""
+        _last_key = getattr(loop, "_ydr_kou_last_key", None)
+        if _tuo_key and _last_key == _tuo_key:
+            loop._emit_log_throttled(
+                "WARN",
+                "幺地人【扣牌】理论坨=%s 已扣过且未改善 → 直接点过"
+                "（扣牌改变不了坨数）" % _tuo_key,
+                key="ydr_kou_loop", interval=5.0)
+            setattr(loop, "_ydr_kou_declined", True)
+            _gc = poco.ydr_guo_center(root)
+            if _gc and loop._ydr_click(_gc, "过"):
+                loop._emit_log("INFO", "幺地人【扣牌】跳过扣牌后已点过")
+            return True
+        # 兜底：同一局最多扣 3 次（防止坨数在几个值之间来回跳）
         _retry = int(getattr(loop, "_ydr_kou_retry", 0) or 0)
-        if _retry >= 2:
+        if _retry >= 3:
             loop._emit_log_throttled(
                 "WARN",
                 "幺地人【扣牌】本局已扣 %d 次仍判不足 → 停止扣牌改点过"
-                "（理论坨计算可能偏低）" % _retry,
-                key="ydr_kou_loop", interval=5.0)
+                % _retry,
+                key="ydr_kou_loop2", interval=5.0)
             setattr(loop, "_ydr_kou_declined", True)
             _gc = poco.ydr_guo_center(root)
             if _gc and loop._ydr_click(_gc, "过"):
                 loop._emit_log("INFO", "幺地人【扣牌】停止扣牌后已点过")
             return True
         setattr(loop, "_ydr_kou_retry", _retry + 1)
+        setattr(loop, "_ydr_kou_last_key", _tuo_key)
         # 人工确认模式：先弹操作确认（含原因）
         if loop.confirm_mode:
             _ai = {"action": "kou", "reason": _reason,

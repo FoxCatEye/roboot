@@ -7069,6 +7069,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self._ydr_skipped_pong = False
                     self._ydr_kou_declined = False   # 新局重置扣牌拒绝标记
                     self._ydr_kou_retry = 0          # 新局重置扣牌重试计数
+                    self._ydr_kou_last_key = None    # 新局重置扣牌坨数判重
             except Exception:
                 pass
 
