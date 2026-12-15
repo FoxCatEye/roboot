@@ -147,6 +147,22 @@ class PdkHandler(ProjectHandler):
             root = poco._dump()
             if not root:
                 return None
+            # **GPS「距离显示」弹窗 → 先关掉**（用户 12-16）
+            # 它盖住牌桌 → 界面未识别、点击全部落到弹窗上 → 机器人卡死
+            # （实测两台同时卡住，日志刷「未识别」）。
+            # 控件路径：画布/面板区/IPGPSPanel/4/Content/Close
+            try:
+                _gc = poco.gps_popup_close_center(root)
+            except Exception:
+                _gc = None
+            if _gc is not None:
+                _em = loop._primary_emulator_index()
+                if _em is not None and loop._click_at(
+                        _em, _gc[0], _gc[1], times=1, device_coord=True):
+                    loop._emit_log_throttled(
+                        "INFO", "跑得快：关闭 GPS「距离显示」弹窗",
+                        key="pdk_gps_close", interval=5.0)
+                return None
             if not poco.pdk_is_card_game(root):
                 return None
             # ① 是否轮到本机

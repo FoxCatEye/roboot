@@ -219,6 +219,12 @@ class PocoGameProvider:
         "ydr_koupai": ["画布", "面板区", "YDRRoomPanel", "内容区", "gameview",
                        "koupai"],
         "ydr_alert_confirm": ["画布", "Alert", "面板", "黄色按钮"],
+        # **GPS「距离显示」弹窗**（用户 12-16）：跑得快/幺地人都会弹，
+        # 盖住牌桌 → 界面未识别、点击落到弹窗上 → 机器人卡死。
+        # 实测控件树：画布/面板区/IPGPSPanel/4/Content/Close
+        #   Close tex=关闭按钮(通用）  pos=(0.756,0.162)
+        "gps_panel": ["画布", "面板区", "IPGPSPanel"],
+        "gps_close": ["画布", "面板区", "IPGPSPanel", "4", "Content", "Close"],
         # 闲1 / 闲2 的庄家标记（判断谁是庄）
         "ydr_banker_left": ["画布", "面板区", "YDRRoomPanel", "内容区",
                             "gameview", "identity", "left", "button",
@@ -1316,6 +1322,30 @@ class PocoGameProvider:
                 for sub in self._iter_nodes(n):
                     if str(sub.get("name") or "") == want:
                         return self._node_center(sub)
+        return None
+
+    def gps_popup_close_center(self,
+                               root: Optional[dict] = None
+                               ) -> Optional[Tuple[int, int]]:
+        """GPS「距离显示」弹窗的**关闭按钮**中心坐标（用户 12-16）。
+
+        这个弹窗（`IPGPSPanel`）会盖住牌桌 → 界面识别失败、
+        点击全部落到弹窗上 → 机器人卡死（实测两台同时卡住）。
+
+        Returns: 弹窗存在且找到 Close 按钮 → (x, y)；否则 None。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return None
+        try:
+            if not self._find_by_path(root, self.PATHS["gps_panel"]):
+                return None
+        except Exception:
+            return None
+        for n in self._find_by_path(root, self.PATHS["gps_close"]):
+            c = self._node_center(n)
+            if c is not None:
+                return c
         return None
 
     def button_center(self, name: str,

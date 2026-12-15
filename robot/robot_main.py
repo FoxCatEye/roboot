@@ -7044,6 +7044,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if not root:
                 return None
 
+            # **GPS「距离显示」弹窗 → 先关掉**（用户 12-16）
+            # 它盖住牌桌 → 界面未识别、点击全部落到弹窗上 → 机器人卡死。
+            try:
+                _gc = poco.gps_popup_close_center(root)
+            except Exception:
+                _gc = None
+            if _gc is not None:
+                _em = self._primary_emulator_index()
+                if _em is not None and self._click_at(
+                        _em, _gc[0], _gc[1], times=1, device_coord=True):
+                    self._emit_log_throttled(
+                        "INFO", "幺地人：关闭 GPS「距离显示」弹窗",
+                        key="ydr_gps_close", interval=5.0)
+                return None
+
             rec = self._ydr_recorder()
             stats_on = self._ydr_stats_enabled()
             # **有碰未碰标记跨局清除**（用户 12-11）：局号变化 = 新小局
