@@ -363,6 +363,25 @@ class YaodirenHandler(ProjectHandler):
         loop._emit_log_throttled(
             "INFO", "幺地人【诊断/扣牌】%s" % _reason,
             key="ydr_kou_cond", interval=3.0)
+        # **扣牌死循环保护**（用户 12-16）：实测「理论坨=33/34 不足」
+        # 时点扣→确定→下一轮又判 33/34 → 又扣，无限循环（20:47 卡住）。
+        # 原因：理论坨计算漏算了散牌能组成的吃卯（二五25+三四34 本可
+        # 组吃卯），导致永远差 1 坨；而扣牌只把"理论杀/吐"实际化，
+        # 手里没有 3 张相同牌时扣牌根本改变不了手牌 → 坨数恒定。
+        # 同一局扣 2 次仍判不足 → 停止扣牌，改点过（交回正常流程）。
+        _retry = int(getattr(loop, "_ydr_kou_retry", 0) or 0)
+        if _retry >= 2:
+            loop._emit_log_throttled(
+                "WARN",
+                "幺地人【扣牌】本局已扣 %d 次仍判不足 → 停止扣牌改点过"
+                "（理论坨计算可能偏低）" % _retry,
+                key="ydr_kou_loop", interval=5.0)
+            setattr(loop, "_ydr_kou_declined", True)
+            _gc = poco.ydr_guo_center(root)
+            if _gc and loop._ydr_click(_gc, "过"):
+                loop._emit_log("INFO", "幺地人【扣牌】停止扣牌后已点过")
+            return True
+        setattr(loop, "_ydr_kou_retry", _retry + 1)
         # 人工确认模式：先弹操作确认（含原因）
         if loop.confirm_mode:
             _ai = {"action": "kou", "reason": _reason,

@@ -132,6 +132,24 @@ def test_discard_keeps_threshold():
     assert why, "应给出出牌理由"
 
 
+def test_kou_counts_chow_abc():
+    """**扣牌判定必须计入 7 点 ABC 特吃（`chow_abc`）**（用户 12-16）。
+
+    实测 bug：手牌 `红九45×2 + 幺四14 + 二红24×2 + 高脚16 + 二五25 + 三四34`，
+    碰牌区 17 坨。`analyze` 拆出了 `chow_abc`（高脚16+二五25+三四34，
+    7+7+7 的 7 点特吃，2 坨），但 `check_kou_needed` 只认 `kind == "chow"`
+    → 漏掉这 2 坨 → 理论坨恒定 33/34「不足」→ **无限扣牌**（20:47 卡死）。
+    修复后手牌部分应为 8+8+2 = 18 坨（真实场景 +碰区17 = 35 ≥ 34 达标）。
+    """
+    from robot.stats.ydr_strategy import check_kou_needed
+    hand = ["17", "17", "5", "8", "8", "10", "11", "12"]
+    _need, why = check_kou_needed(hand, True, [], visible_cards=[],
+                                  skipped_pong=False)
+    assert "吃卯2坨" in why, \
+        "chow_abc（高脚16+二五25+三四34）应计入 2 坨，实际: %s" % why
+    assert "理论坨=18/" in why, "手牌部分应为 18 坨，实际: %s" % why
+
+
 def main():
     tests = [
         test_black_single_first,
@@ -141,6 +159,7 @@ def main():
         test_formed_meld_b_not_loose,
         test_loose_free_accounting,
         test_discard_keeps_threshold,
+        test_kou_counts_chow_abc,
     ]
     failed = 0
     for t in tests:

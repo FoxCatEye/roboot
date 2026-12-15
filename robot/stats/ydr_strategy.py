@@ -1689,8 +1689,11 @@ def check_kou_needed(hand, is_zhuang, meldzone=None, visible_cards=None,
                 theo_tuo += int(m.tuo)
                 parts.append("%s碰卯%d坨" % (C.card_name(t), int(m.tuo)))
             continue
-        # ③ 理论吃卯（2张不同）
-        if kind == "chow" and len(cards) == 2 and cards[0] != cards[1]:
+        # ③ 理论吃卯（含 **7 点 ABC 特吃 `chow_abc`**）（用户 12-16）
+        # 原来只认 kind == "chow"，把 chow_abc（3 张不同、值和 21 的
+        # 7 点吃卯，如 高脚16+二五25+三四34）整个漏掉 → 理论坨少算 2 坨
+        # → 实测恒定 33/34「不足」→ 无限扣牌（20:47 卡死）。
+        if kind.startswith("chow") and len(set(cards)) > 1:
             if any(_remain(t) <= 0 for t in cards):
                 parts.append("%s绝张不计坨" % "+".join(C.card_name(t) for t in cards))
                 continue
@@ -1698,6 +1701,41 @@ def check_kou_needed(hand, is_zhuang, meldzone=None, visible_cards=None,
             theo_tuo += tuo
             parts.append("%s吃卯%d坨" % ("+".join(C.card_name(t) for t in cards), tuo))
             continue
+
+    # **散牌还能组成吃卯的坨**（用户 12-16）
+    # analyze 的拆解优先级（先碰后吃）可能把**本可配对**的散牌留下
+    # → 理论坨被低估 → 永远判"不足" → 无限扣牌（实测 20:47 卡死：
+    # 手牌 二五25+三四34 明明值和14 可组吃卯，却没被计入，恒定 33/34）。
+    try:
+        from collections import Counter as _Cnt
+        _used = _Cnt()
+        for m in melds:
+            for c in (list(m.cards or [])):
+                _used[c] += 1
+        _loose = []
+        for t in tex:
+            if _used.get(t, 0) > 0:
+                _used[t] -= 1
+            else:
+                _loose.append(t)
+        _loose.sort()
+        _pair_tuo = 0
+        while len(_loose) >= 2:
+            t = _loose.pop()            # 取最后一张
+            _hit = -1
+            for i in range(len(_loose) - 1, -1, -1):
+                if C.card_value(_loose[i]) + C.card_value(t) == 14:
+                    _hit = i
+                    break
+            if _hit < 0:
+                continue                # 配不上 → 这张丢弃
+            u = _loose.pop(_hit)
+            _pair_tuo += sum(1 for x in (t, u) if C.is_red(x))
+        if _pair_tuo:
+            theo_tuo += _pair_tuo
+            parts.append("散牌可组吃卯%d坨" % _pair_tuo)
+    except Exception:
+        pass
 
     detail = "理论坨=%d/%d（%s）" % (theo_tuo, need, " + ".join(parts))
     if theo_tuo < need:
