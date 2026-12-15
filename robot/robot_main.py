@@ -10731,35 +10731,41 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     "双击" if times >= 2 else "单击", em_index, display_id,
                     channel, x, y)
         # 截图分辨率（scrcpy 会缩放画面，截图坐标 != 设备坐标）
+        # **device_coord=True 时不需要**（用户 12-16）：Poco 控件定位已经
+        # 返回设备像素，不做截图→设备换算 → 这里白读截图（还刷屏
+        # "使用默认截图分辨率 1920x888"，实测 40 秒 153 条）。
         sw, sh = 0, 0
-        try:
-            getter = getattr(self.snapshot_provider, "get_last_size", None)
-            if callable(getter):
-                size = getter() or (0, 0)
-                if size and size[0] > 0 and size[1] > 0:
-                    sw, sh = int(size[0]), int(size[1])
-        except Exception:
-            pass
-
-        # 如果 get_last_size 失败，从截图文件获取分辨率
-        if sw <= 0 or sh <= 0:
+        if not device_coord:
             try:
-                getter = getattr(self.snapshot_provider, "get_last_screenshot", None)
+                getter = getattr(self.snapshot_provider, "get_last_size", None)
                 if callable(getter):
-                    shot = getter() or ""
-                    if shot:
-                        import cv2
-                        img = cv2.imread(shot)
-                        if img is not None:
-                            sh, sw = img.shape[:2]
-                            logger.info("从截图文件获取分辨率: %dx%d", sw, sh)
+                    size = getter() or (0, 0)
+                    if size and size[0] > 0 and size[1] > 0:
+                        sw, sh = int(size[0]), int(size[1])
             except Exception:
                 pass
 
-        # 如果仍然获取不到，使用默认分辨率 1920x888
-        if sw <= 0 or sh <= 0:
-            sw, sh = 1920, 888
-            logger.warning("使用默认截图分辨率 1920x888")
+            # 如果 get_last_size 失败，从截图文件获取分辨率
+            if sw <= 0 or sh <= 0:
+                try:
+                    getter = getattr(self.snapshot_provider,
+                                     "get_last_screenshot", None)
+                    if callable(getter):
+                        shot = getter() or ""
+                        if shot:
+                            import cv2
+                            img = cv2.imread(shot)
+                            if img is not None:
+                                sh, sw = img.shape[:2]
+                                logger.info("从截图文件获取分辨率: %dx%d",
+                                            sw, sh)
+                except Exception:
+                    pass
+
+            # 如果仍然获取不到，使用默认分辨率 1920x888
+            if sw <= 0 or sh <= 0:
+                sw, sh = 1920, 888
+                logger.warning("使用默认截图分辨率 1920x888")
 
         # 坐标换算：截图坐标系 -> 设备物理坐标系
         dx, dy = x, y
@@ -10814,8 +10820,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 一次性把 times 交给 em.click：
             # 真机双击它内部用 input motionevent 连发（input tap 太慢，
             # 两次间隔 0.529 秒 > 安卓双击阈值 0.3 秒 → 不认双击）。
+            # device_coord=True 时 sw/sh 未探测（保持 0）→ 传设备分辨率兜底，
+            # 避免下游拿 0 当缩放基准。
             em.click(em_index, dx, dy, display_id, use_sendevent,
-                     screen_w=sw, screen_h=sh, times=times)
+                     screen_w=sw or dev_w, screen_h=sh or dev_h,
+                     times=times)
         except Exception as e:
             logger.warning("点击失败：%s", e)
             return False
