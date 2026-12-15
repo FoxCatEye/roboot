@@ -431,6 +431,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # **有碰未碰标记**（用户 12-11，本小局持续有效）：
         # 出现过碰按钮但选择不碰 → 之后手中的对子只能组吃卯，不能碰。
         self._ydr_skipped_pong = False
+        # **跑得快出牌连续失败计数**（用户 12-16）：同一组牌连续失败 3 次
+        # 就停止重试，避免"提不起→补点→还提不起"的无日志死循环。
+        self._pdk_fail_key = None
+        self._pdk_fail_key_cnt = 0
         # **人工改选的牌**（用户 12-02 跑得快）：
         # None = 按推荐；list = [(suit, rank), ...] 用户手动选的牌
         self._ydr_confirm_choice = None
@@ -7766,6 +7770,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # ④ 点【出牌】并验证
             ok = self._pdk_click_play()
             if ok:
+                # 出牌成功 → 清空连续失败计数（用户 12-16 死循环保护）
+                self._pdk_fail_key = None
+                self._pdk_fail_key_cnt = 0
                 self._emit_log("INFO", "跑得快：出牌成功，问询下家")
                 self._acted_this_step = True
                 self._pdk_record_play(picks)
@@ -7833,6 +7840,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception as e:
             logger.debug("[跑得快] 结束判定异常：%s", e)
 
+    def _pdk_player_count(self) -> int:
+        """本局**实际参与对局**的人数（用户 12-16）。
+
+        = 绑定了模拟器的机器人数（不含待命区/调查员）。
+        原来用 `scheduler._exec` 长度 —— 那是"执行区机器人数"，
+        调查员/待命区会混进来 → 2 人局被当成 3 人局。
+        """
+        try:
+            _mgr = getattr(self.scheduler, "manager", None) or \
+                getattr(self, "manager", None)
+            _pc = 0
+            if _mgr is not None:
+                for _r in (getattr(_mgr, "_robots", {}) or {}).values():
+                    if getattr(_r, "emulator_indexes", None):
+                        _pc += 1
+            if not _pc:
+                _pc = len(list(getattr(self.scheduler, "_exec", []) or []))
+            return int(_pc) or 3
+        except Exception:
+            return 3
+
     def _pdk_last_from_desk(self, root=None):
         """从**桌面控件**读取上家出的牌，返回 Play 对象；无则 None（首出）。
 
@@ -7850,22 +7878,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 root = poco._dump()
             if not root:
                 return None
-            # 人数：取**实际参与对局的机器人**（绑定了模拟器的那些）（用户 12-16）
-            #   · 原来取 scheduler._exec 长度 —— 那是"执行区机器人"数，
-            #     不等于对局人数（待命区/调查员也会混进来）→
-            #     2人局被当成3人局 → 读 left 空 → 误判首出。
-            try:
-                _mgr = getattr(self.scheduler, "manager", None) or \
-                    getattr(self, "manager", None)
-                _pc = 0
-                if _mgr is not None:
-                    for _r in (getattr(_mgr, "_robots", {}) or {}).values():
-                        if getattr(_r, "emulator_indexes", None):
-                            _pc += 1
-                if not _pc:
-                    _pc = len(list(getattr(self.scheduler, "_exec", []) or []))
-            except Exception:
-                _pc = 3
+            # 人数：实际参与对局的机器人数（用户 12-16）
+            _pc = self._pdk_player_count()
             side, cards = poco.pdk_last_play_on_desk(
                 root, player_count=max(2, _pc))
             if not cards:
@@ -7940,9 +7954,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     if opp:
                         ctx["opp_min_count"] = min(opp)
                     # 下家剩牌数（用户 12-02）：下家 = right
+                    # **2 人局回退**（用户 12-16）：2 人局时下家同时也是
+                    # 上家（唯一对手），其剩牌数可能只显示在 left 上 →
+                    # 原来只读 right，取不到就不设 next_count →
+                    # 「下家剩1张必出最大」硬规则失效 → 打出小牌放对手走。
                     try:
-                        if "right" in cnt:
-                            ctx["next_count"] = int(cnt["right"])
+                        _n_right = cnt.get("right")
+                        _n_left = cnt.get("left")
+                        _pc_n = self._pdk_player_count()
+                        if _n_right is not None and int(_n_right) > 0:
+                            ctx["next_count"] = int(_n_right)
+                        elif _pc_n <= 2 and _n_left is not None:
+                            ctx["next_count"] = int(_n_left)
+                            if int(_n_left) <= 1:
+                                self._emit_log_throttled(
+                                    "INFO",
+                                    "跑得快：2人局下家(=上家)剩%d张 "
+                                    "→ 按硬规则必须出最大"
+                                    % int(_n_left),
+                                    key="pdk_next_bidan", interval=3.0)
+                        elif _n_right is not None:
+                            ctx["next_count"] = int(_n_right)
                     except Exception:
                         pass
                     # 记牌器 = 另外两家的手牌分布（各自视角）
@@ -7954,9 +7986,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 describe_recorder, game_phase, PHASE_NAMES)
                             ph = game_phase(len(hand), ctx.get("opp_min_count"))
                             self._emit_log(
-                                "INFO", "跑得快：阶段=%s 我方%d张 对手最少%d张 记牌器[%s]"
+                                "INFO", "跑得快：阶段=%s 我方%d张 对手最少%d张 "
+                                "剩牌数[l=%s r=%s d=%s] 下家next_count=%s 记牌器[%s]"
                                 % (PHASE_NAMES.get(ph, ph), len(hand),
                                    ctx.get("opp_min_count", -1),
+                                   cnt.get("left"), cnt.get("right"),
+                                   cnt.get("down"),
+                                   ctx.get("next_count", "未设"),
                                    describe_recorder(rec)))
                         except Exception:
                             pass
@@ -7984,21 +8020,42 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[跑得快] 选牌异常：%s", e)
             return []
 
-    def _pdk_toggle_cards(self, picks, cards, raise_up=True) -> None:
-        """点击牌面以提起/放回（提起=点一下，再点一下取消）。"""
+    def _pdk_toggle_cards(self, picks, cards, raise_up=True) -> int:
+        """点击牌面以提起/放回（提起=点一下，再点一下取消）。
+
+        **返回成功点击的张数**（用户 12-16）：原来返回 None 且
+        `pos is None` 时静默 `continue` → 调用方无法判断"到底点没点"，
+        导致「提不起 → 补点 → 还提不起」的无日志死循环。
+        """
+        n_ok = 0
         try:
             em_index = self._primary_emulator_index()
             if em_index is None:
-                return
+                self._emit_log_throttled(
+                    "ERROR", "跑得快：无可用模拟器索引，无法提牌",
+                    key="pdk_no_em", interval=8.0)
+                return 0
             want = {(s, r) for s, r in picks}
+            n_pos_none = 0
             for suit, rank, _tex, pos in cards:
-                if (suit, rank) not in want or pos is None:
+                if (suit, rank) not in want:
                     continue
-                self._click_at(em_index, pos[0], pos[1], times=1,
-                               device_coord=True)
+                if pos is None:
+                    n_pos_none += 1
+                    continue
+                if self._click_at(em_index, pos[0], pos[1], times=1,
+                                  device_coord=True):
+                    n_ok += 1
                 time.sleep(0.12)
+            if n_pos_none:
+                self._emit_log_throttled(
+                    "WARN",
+                    "跑得快：%d 张候选牌无坐标（屏幕尺寸未知/控件未渲染）"
+                    % n_pos_none,
+                    key="pdk_pos_none", interval=8.0)
         except Exception as e:
             logger.debug("[跑得快] 提牌异常：%s", e)
+        return n_ok
 
     def _pdk_diagnose_raised(self, picks, cards) -> None:
         """出牌未生效时，检查**当前实际提起了哪些牌**（用户 11-13）。
@@ -8032,12 +8089,57 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             extra = got - want          # 提起了不该提的
             missing = want - got        # 该提的没提
             nm = self._pdk_card_name
+
+            # **死循环保护**（用户 12-16）：同一组候选牌连续失败 N 次
+            # 说明点击/检测本身坏了（如模拟器没连 adb → 点击静默失败，
+            # 或"提起状态正确但出牌未生效"），再重试也只会刷屏。
+            # 放在所有分支之前 —— 保证任何一种失败路径都会被拦住。
+            _key = tuple(sorted(want))
+            _cnt = int(getattr(self, "_pdk_fail_key_cnt", 0) or 0)
+            if getattr(self, "_pdk_fail_key", None) == _key:
+                _cnt += 1
+            else:
+                _cnt = 1
+            self._pdk_fail_key = _key
+            self._pdk_fail_key_cnt = _cnt
+            if _cnt >= 3:
+                self._emit_log(
+                    "ERROR",
+                    "跑得快：同一组牌 %s 连续 %d 次出牌失败（提起状态=%s，"
+                    "缺失=%s），停止重试——请检查模拟器是否已连接 adb / "
+                    "点击是否生效 / 该牌型是否被规则拒绝"
+                    % (" ".join(nm(s, r) for s, r in picks), _cnt,
+                       " ".join(nm(s, r) for s, r, _t, _c in raised) or "无",
+                       " ".join(nm(s, r) for s, r in missing) or "无"))
+                self._pdk_fail_key = None
+                self._pdk_fail_key_cnt = 0
+                # 取消所有提起，避免残留
+                self._pdk_toggle_cards(
+                    [(s, r) for s, r, _t, _c in raised], cards,
+                    raise_up=False)
+                # **恢复动作**：点「要不起/不要」让回合推进，
+                # 否则下一轮还会重复同一组牌 → 只是把死循环放慢。
+                try:
+                    _pb = poco.pdk_cannot_button(root) or \
+                        poco.pdk_pass_button(root)
+                    if _pb is not None and self._click_at(
+                            em_index, _pb[0], _pb[1], times=1,
+                            device_coord=True):
+                        self._emit_log(
+                            "INFO", "跑得快：已点「要不起」释放本轮")
+                        self._pdk_clear_pending()
+                        self.scheduler.notify_check()
+                except Exception:
+                    pass
+                return
+
             if not extra and not missing:
                 # 提起状态完全正确，但仍出不去 → 多半是牌型不被游戏接受
                 self._emit_log(
                     "WARN", "跑得快：提起状态正确但出牌未生效，"
                             "可能牌型不符合规则（%s），取消提起后重新决策"
-                    % " ".join(nm(s, r) for s, r in picks))
+                            "（第 %d 次）"
+                    % (" ".join(nm(s, r) for s, r in picks), _cnt))
                 self._pdk_toggle_cards(picks, cards, raise_up=False)
                 return
 
@@ -8047,8 +8149,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     % " ".join(nm(s, r) for s, r in extra))
             if missing:
                 self._emit_log(
-                    "WARN", "跑得快：候选牌 %s 未提起，补点提起"
-                    % " ".join(nm(s, r) for s, r in missing))
+                    "WARN", "跑得快：候选牌 %s 未提起，补点提起（第 %d 次）"
+                    % (" ".join(nm(s, r) for s, r in missing), _cnt))
 
             # 坐标索引：从出牌前快照里取
             pos_map = {}
@@ -10573,6 +10675,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             pass
         inst = em.instances.get(em_index)
         if inst is None or not inst.connected:
+            # **静默失败改为告警**（用户 12-16）：原来这里直接 return False
+            # 没有任何日志 → 模拟器没连 adb（只连了 Poco）时，所有点击
+            # 静默失败，调用方以为"点过了"→ 反复重试形成无日志死循环
+            # （实测：跑得快 5♥ 提不起，115 次「补点提起」刷屏）。
+            try:
+                self._emit_log_throttled(
+                    "ERROR",
+                    "点击失败：模拟器 %s 未连接 adb（inst=%s connected=%s）"
+                    "→ 请先在模拟器列表点「连接」" % (
+                        em_index, inst is not None,
+                        bool(getattr(inst, "connected", False))),
+                    key="click_no_inst_%s" % em_index, interval=8.0)
+            except Exception:
+                pass
             return False
 
         # 关键：先解析游戏所在 display，避免点击落到 display 0（桌面）

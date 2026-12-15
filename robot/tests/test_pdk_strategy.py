@@ -271,6 +271,35 @@ def test_shangjia_bidan_no_effect():
     assert best.rank < 13,         "上家剩1张不应触发顶牌，应出小牌，实际 %s" % C.describe(best)
 
 
+def test_bidan_hard_rule_max_single_2p():
+    """**2 人局下家(=上家)剩 1 张 → 必须出最大单张**（用户 12-16）。
+
+    实测 bug：手牌 QQQ 9♥ 888 55 4，桌面单张(6)，下家剩 1 张，
+    机器人打出 9♥ 而不是最大的 Q → 被对手压过跑掉。
+    根因：next_count 只读 right，2 人局取不到 → 硬规则失效。
+
+    现在 next_count 正确传入时，choose_move 必须**硬性过滤**掉非最大单张。
+    """
+    h = [("S", 12), ("H", 12), ("D", 12), ("H", 9),
+         ("S", 8), ("C", 8), ("D", 8), ("S", 5), ("D", 5), ("C", 4)]
+    last = C.identify([("C", 6)])          # 桌面单张(6)
+    p = S.choose_move(h, last, {"my_count": len(h), "next_count": 1})
+    assert p is not None, "应有建议"
+    assert p.kind == "single", "只能出同型单张，实际 %s" % C.describe(p)
+    assert p.rank == 12, \
+        "下家剩1张必须出最大单张Q，实际 %s" % C.describe(p)
+
+
+def test_bidan_hard_rule_prefers_multi_on_lead():
+    """下家剩 1 张 + 首出 → 多张牌型优先（一次走更多牌，用户 12-02）。"""
+    h = [("S", 12), ("H", 12), ("D", 12), ("H", 9),
+         ("S", 8), ("C", 8), ("D", 8)]
+    p = S.choose_move(h, None, {"my_count": len(h), "next_count": 1})
+    assert p is not None, "应有建议"
+    assert len(p.cards) >= 2, \
+        "首出应优先多张牌型，实际 %s" % C.describe(p)
+
+
 # ---------------- 决策明细（用户 12-02 弹窗显示）----------------
 
 def test_explain_move_fields():
@@ -352,6 +381,8 @@ def main():
     tests = [
         test_dingpai_when_opp_bidan,
         test_shangjia_bidan_no_effect,
+        test_bidan_hard_rule_max_single_2p,
+        test_bidan_hard_rule_prefers_multi_on_lead,
         test_keep_big_when_safe,
         test_opening_prefers_long_run,
         test_hinge_7_not_broken,

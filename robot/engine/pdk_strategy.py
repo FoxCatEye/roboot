@@ -661,6 +661,25 @@ def choose_move(hand, last: Optional[Play],
     if not moves:
         return None
     ctx = dict(ctx or {})
+
+    # **系统硬规则：下家剩 1 张（报单）**（用户 12-02 / 12-16 确认）
+    #   2 人局时下家同时也是上家（唯一对手），这条尤其关键：
+    #   打出小牌会被对手直接压过跑掉。
+    #   优先级（用户 12-02）：多张牌型存在时只从多张里选（一次走更多牌）；
+    #   只能出单张时必须出**最大单张**。
+    #   **实现为候选过滤**（不是打分）：避免被其它权重（拆组合惩罚、
+    #   保留牌型等）盖过 → 真正保证「必须出最大」。
+    try:
+        _nn = ctx.get("next_count")
+        if _nn is not None and int(_nn) <= 1:
+            _multi = [m for m in moves if len(m.cards) >= 2]
+            if _multi:
+                moves = _multi
+            else:
+                _mx = max(m.rank for m in moves)
+                moves = [m for m in moves if m.rank == _mx]
+    except Exception:
+        pass
     if "my_count" not in ctx:
         ctx["my_count"] = len(parse_cards(hand))
     ctx["is_lead"] = last is None
