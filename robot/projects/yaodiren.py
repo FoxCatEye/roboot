@@ -152,6 +152,11 @@ class YaodirenHandler(ProjectHandler):
             hand = poco.ydr_hand_cards(root)
             if not hand:
                 return (False, "读不到手牌")
+            # **新小局发牌未完成 → 这一拍不决策**（用户 12-16）：
+            #   发牌动画期间手牌是半副、庄家标记还是上一局的，
+            #   此时算出的「坨N/34或33」不可信，不能据此点「过」放弃起牌。
+            if not loop._ydr_deal_settled(hand):
+                return (None, "发牌中（%d 张）" % len(hand))
             is_zhuang = bool(loop._ydr_is_zhuang(root))
             from robot.stats import ydr_analyzer as _A
             s = _A.analyze(hand, is_zhuang=is_zhuang)
@@ -197,6 +202,8 @@ class YaodirenHandler(ProjectHandler):
             try:
                 is_zhuang = bool(loop._ydr_is_zhuang(root))
                 from robot.stats import ydr_analyzer as _A
+                if not loop._ydr_deal_settled(hand):
+                    return (None, "发牌中（%d 张）" % len(hand))
                 s = _A.analyze(hand, is_zhuang=is_zhuang)
                 if not s.get("can_play", 0):
                     _d = ("不可打（%s 卯%d/7 坨%d/%d 番%d/1）→ 不能偷，只能过"
@@ -506,6 +513,12 @@ class YaodirenHandler(ProjectHandler):
                     _can, _detail = _hq
                 else:
                     _can, _detail = loop._ydr_can_qi(root, poco)
+                # _can is None：发牌未完成 → 不点「起」也不点「过」，等下一拍
+                if _can is None:
+                    loop._emit_log_throttled(
+                        "DEBUG", "幺地人【起牌】等待（%s）" % _detail,
+                        key="ydr_qi_wait", interval=2.0)
+                    return True
                 if _can:
                     if c and loop._ydr_click(c, "起"):
                         loop._emit_log(
@@ -532,6 +545,11 @@ class YaodirenHandler(ProjectHandler):
                     _can_tou, _tou_detail = _ht
                 else:
                     _can_tou, _tou_detail = loop._ydr_can_tou(root, poco)
+                if _can_tou is None:
+                    loop._emit_log_throttled(
+                        "DEBUG", "幺地人【偷牌】等待（%s）" % _tou_detail,
+                        key="ydr_tou_wait", interval=2.0)
+                    return True
                 if _can_tou:
                     if c and loop._ydr_click(c, "偷"):
                         loop._emit_log(

@@ -7293,6 +7293,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self._ydr_kou_declined = False   # 新局重置扣牌拒绝标记
                     self._ydr_kou_retry = 0          # 新局重置扣牌重试计数
                     self._ydr_kou_last_key = None    # 新局重置扣牌坨数判重
+                    # **新局清身份/发牌缓存**（用户 12-16）：上一局庄家标记会滞留
+                    #   到新局发牌完成，日志前缀与决策都要重新判，不能沿用
+                    self._ydr_reset_deal_state()
             except Exception:
                 pass
 
@@ -7680,20 +7683,81 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         数据来源：`.../gameview/identity/down/button/banker/normal`
         有节点即庄家。读不到时回退到内部标记 `_ydr_zhuang`（默认闲家）。
+
+        **新小局发牌期间不可信**（用户 12-16）：小局结算→新局发牌动画期间，
+        该节点仍是**上一局**的庄家标记，发牌完成后才更新（实测滞后 5~9 秒）。
+        调用方应先用 `_ydr_deal_settled()` 确认发牌已完成，再据此决策。
         """
         try:
             poco = getattr(self, "poco_game", None)
             if poco is not None and getattr(self, "_use_poco", False):
                 if hasattr(poco, "ydr_is_banker"):
                     if root is not None:
-                        return bool(poco.ydr_is_banker(root))
-                    return bool(poco.ydr_is_banker())
+                        _v = bool(poco.ydr_is_banker(root))
+                    else:
+                        _v = bool(poco.ydr_is_banker())
+                    # 记录最近一次**真读**结果，读取失败时才有意义的兜底值
+                    self._ydr_zhuang = _v
+                    return _v
         except Exception:
             pass
         try:
             return bool(getattr(self, "_ydr_zhuang", False))
         except Exception:
             return False
+
+    #: 手牌「稳定」判定窗口（秒）——发牌动画期间手牌每拍都在变
+    YDR_DEAL_STABLE_SEC = 1.0
+    #: 发牌等待上限（秒）——超过就放行，避免手牌读数抖动导致永不决策
+    YDR_DEAL_MAX_WAIT = 8.0
+
+    def _ydr_deal_settled(self, hand) -> bool:
+        """新小局发牌是否已完成（手牌连续 YDR_DEAL_STABLE_SEC 秒不再变化）。
+
+        **背景（用户 12-16 实测）**：小局结算→新局起牌之间有一段发牌动画，
+        这期间 Poco 读到的是**半副手牌**，且庄家标记仍是**上一局**的。
+
+        实测日志（机器人2）：
+            17:36:09 起牌 不可起（庄 卯9/7 坨35/34 番0/1 散牌3）→ 已点过
+            17:36:17 起牌 可起  （闲 卯8/7 坨46/33 番1/1 散牌5）→ 已点起
+        7 秒内手牌（散牌3→5、卯9→8）和庄家（庄→闲）同时变了——
+        17:36:09 那次用的是半副牌 + 上一局庄家，门槛 34 也是错的。
+
+        发牌没完成就决策「起/过」，会拿错牌、错门槛做出错误决策。
+        Returns: True 表示手牌已稳定，可以决策。
+        """
+        try:
+            sig = tuple(sorted(hand or []))
+        except Exception:
+            try:
+                sig = tuple(sorted(str(x) for x in (hand or [])))
+            except Exception:
+                sig = None
+        if not sig:
+            return False
+        now = time.time()
+        old = getattr(self, "_ydr_deal_sig", None)
+        old_ts = float(getattr(self, "_ydr_deal_sig_ts", 0.0) or 0.0)
+        first_ts = float(getattr(self, "_ydr_deal_first_ts", 0.0) or 0.0)
+        if not first_ts:
+            self._ydr_deal_first_ts = now
+            first_ts = now
+        if sig != old:
+            self._ydr_deal_sig = sig
+            self._ydr_deal_sig_ts = now
+            return False
+        if (now - old_ts) >= self.YDR_DEAL_STABLE_SEC:
+            return True
+        # 安全阀：等太久还没稳定（读数抖动/动画卡住）→ 放行，避免全程不敢决策
+        return (now - first_ts) >= self.YDR_DEAL_MAX_WAIT
+
+    def _ydr_reset_deal_state(self) -> None:
+        """新小局：清掉发牌稳定判定 + 身份标签缓存（局号变化时调用）。"""
+        self._ydr_deal_sig = None
+        self._ydr_deal_sig_ts = 0.0
+        self._ydr_deal_first_ts = 0.0
+        self._pos_label_cache = None
+        self._pos_label_ts = 0.0
 
     def _ydr_click(self, center, label: str) -> bool:
         """点击幺地人按钮（设备坐标直点）。"""
