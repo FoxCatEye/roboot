@@ -196,6 +196,26 @@ def test_pdk_step_handles_settle_screen():
     assert "settle_jiesuan" in src,         "pdk.step 必须识别结算类界面"
 
 
+def test_step_body_closes_gps_before_restart():
+    """`_step_body` 必须在**重开局流程之前**关 GPS「距离显示」弹窗（用户 12-16）。
+
+    故障：弹窗盖住整块牌桌。原来只有 `pdk.step()` / 麻将前置阶段里关它，
+    而重开局模式下走 `_step_restart()`，**根本到不了那些地方**
+    → 弹窗一直挡着 → 两台都判「等待结算方点结算/再来一局」→ 卡死
+    （实测新房间 504220 第 0/12 局，X 按钮就在右上角却没人点）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._step_body)
+    assert "gps_popup_close_center" in src,         "_step_body 必须关 GPS 弹窗（否则重开局流程被弹窗卡死）"
+    i_gps = src.find("gps_popup_close_center")
+    # 注意：_step_body 里 "is_restart_mode()" 有多处，
+    # 真正分流的是 "if sch.is_restart_mode():"
+    i_restart = src.find("if sch.is_restart_mode():")
+    assert i_gps > 0 and i_restart > 0, "未找到关键语句"
+    assert i_gps < i_restart,         "关 GPS 弹窗必须在重开局分流 if sch.is_restart_mode() 之前执行"
+
+
 def main():
     tests = [
         test_registered,
@@ -209,6 +229,7 @@ def main():
         test_step_no_poco_still_warns,
         test_other_projects_do_not_implement,
         test_pdk_step_handles_settle_screen,
+        test_step_body_closes_gps_before_restart,
     ]
     failed = 0
     for t in tests:

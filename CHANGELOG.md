@@ -1,3 +1,43 @@
+## [1.5.78] - 2026-12-16
+
+### 修复：重开局模式下不关 GPS「距离显示」弹窗 → 结算流程卡死
+
+#### 现象（实机 15:54，跑得快新房间 504220 第 0/12 局）
+两台同时卡在「重开局流程：阶段=settle」：
+```
+[机器人1] 等待结算方点「结算/再来一局」（本机静默等待）
+[机器人2] 重开局流程：阶段=settle（本机负责点结算/再来一局）
+```
+画面：「距离显示」弹窗盖住整块牌桌，**X 关闭按钮就在右上角却没人点**。
+
+#### 根因
+GPS 弹窗的关闭逻辑只在两处：
+- `pdk.step()`（跑得快出牌流程）
+- 麻将的开局前置阶段
+
+而**重开局模式下 `_step_body` 直接走 `_step_restart()`**，
+这两处都到不了 → 弹窗一直挡着 → 结算按钮点不到 → 卡死。
+
+#### 修复
+在 `_step_body()` 里、**重开局分流之前**加一次 GPS 弹窗检查：
+```python
+_gr = self.poco_game._dump()
+_gc = self.poco_game.gps_popup_close_center(_gr) if _gr else None
+if _gc is not None:
+    self._click_at(em, _gc[0], _gc[1], times=1, device_coord=True)
+    log「关闭 GPS「距离显示」弹窗（重开局流程）」
+    return None
+```
+
+#### 测试
+- 22 文件全 PASS
+- `test_pdk_project` 11 → **12 项**（新增
+  `test_step_body_closes_gps_before_restart`：断言
+  `gps_popup_close_center` 出现在 `if sch.is_restart_mode():` **之前**）
+
+版本号：1.5.77 -> 1.5.78。
+
+---
 ## [1.5.77] - 2026-12-16
 
 ### 修复：跑得快结算界面不处理 → 大局结算卡死

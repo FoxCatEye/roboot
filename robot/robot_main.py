@@ -1048,6 +1048,30 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     finally:
                         self._notify_siblings()
                     return ret
+                # **GPS「距离显示」弹窗必须先关**（用户 12-16 实测 15:54）
+                #
+                # 弹窗会盖住整块牌桌。原来只有 `pdk.step()` / 麻将前置阶段
+                # 里关它，而**重开局模式下走 `_step_restart()`，
+                # 根本到不了那些地方** → 弹窗一直挡着 → 两台都判
+                # 「等待结算方点结算/再来一局」→ 卡死（实测新房间 504220
+                # 第 0/12 局，X 按钮就在右上角却没人点）。
+                try:
+                    if self._use_poco and self.poco_game is not None:
+                        _gr = self.poco_game._dump()
+                        _gc = (self.poco_game.gps_popup_close_center(_gr)
+                               if _gr else None)
+                        if _gc is not None:
+                            _em = self._primary_emulator_index()
+                            if _em is not None and self._click_at(
+                                    _em, _gc[0], _gc[1], times=1,
+                                    device_coord=True):
+                                self._emit_log_throttled(
+                                    "INFO", "关闭 GPS「距离显示」弹窗（重开局流程）",
+                                    key="gps_close_restart", interval=5.0)
+                                self._notify_siblings()
+                                return None
+                except Exception as _e:
+                    logger.debug("[GPS] 关闭弹窗异常：%s", _e)
                 # 重开局模式：停止问询，按阶段推进（继续游戏/结算/同意/准备）
                 if sch.is_restart_mode():
                     try:
