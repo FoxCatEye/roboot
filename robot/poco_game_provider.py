@@ -1222,6 +1222,79 @@ class PocoGameProvider:
                 _add(tile)
         return out
 
+    def mj_exchange_plan(self, root: Optional[dict] = None,
+                         count: int = 3, threshold: int = 25):
+        """换三张：算出**需要点击哪些手牌**来选中 count 张同花色牌。
+
+        **为什么需要**（用户 12-16 实测）：荣昌麻将换三张面板要求
+        先选 count 张同花色牌，「确定」按钮才生效。原实现假设
+        "游戏已预选好三张牌，只需点确定"，但实测（庄家）面板上
+        **没有预选** → 点确定毫无反应（只有按下动画）→ 每秒重试一次，
+        76 秒点了 66 次，把游戏状态机打乱 → 两台死锁
+        （一台停在换三张面板、一台停在「换牌中」10 分钟）。
+
+        判定「已提起」：提起的牌 y 明显偏小（牌面上移）。
+        实测 1080 高下 未提起 y≈869 / 已提起 y≈755。
+
+        Returns: (clicks, detail)
+            clicks: [(x, y), ...] 按顺序点击的牌中心坐标
+            detail: 可读说明（日志用）
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return [], "读不到控件树"
+        try:
+            tiles = self._self_hand_tiles(root) or []
+        except Exception as e:
+            return [], "取手牌异常：%s" % e
+        if len(tiles) < count:
+            return [], "手牌不足 %d 张（%d 张）" % (count, len(tiles))
+        # 收集 (code, center)
+        items = []
+        for n in tiles:
+            code = self._hand_code(n)
+            c = self._node_center(n)
+            if not code or not c:
+                continue
+            items.append((code, c))
+        if len(items) < count:
+            return [], "可解析手牌不足 %d 张（%d 张）" % (count, len(items))
+        base_y = max(c[1] for _code, c in items)      # 未提起 = y 最大
+        raised = [(code, c) for code, c in items
+                  if base_y - c[1] > threshold]
+        # ① 已经选好 count 张同花色 → 不用动
+        if len(raised) == count and len({cd[-1] for cd, _c in raised}) == 1:
+            return [], "已选好 %d 张同花色（%s）" % (
+                count, "".join(sorted({cd[-1] for cd, _c in raised})))
+        clicks = []
+        by_suit = {}
+        for code, c in items:
+            by_suit.setdefault(code[-1], []).append((code, c))
+        _raised_suits = {cd[-1] for cd, _c in raised}
+        _raised_centers = {c for _cd, c in raised}
+        # ② 已提起的都是**同一门**且不足 count → 只补选缺的（不点回）
+        if raised and len(_raised_suits) == 1:
+            _suit = next(iter(_raised_suits))
+            _group = by_suit.get(_suit, [])
+            _need = count - len(raised)
+            _rest = [c for _cd, c in _group if c not in _raised_centers]
+            if _need > 0 and len(_rest) >= _need:
+                return (_rest[:_need],
+                        "补选 %s 花色 %d 张（已有 %d 张）"
+                        % (_suit, _need, len(raised)))
+        # ③ 花色混杂或该门不够 → 先把已提起的全部点回去
+        for _code, c in raised:
+            clicks.append(c)
+        suit, group = max(by_suit.items(), key=lambda kv: len(kv[1]))
+        if len(group) < count:
+            detail = "无同花色 %d 张（最多 %s 只有 %d 张）" % (
+                count, suit, len(group))
+        else:
+            detail = "选 %s 花色 %d 张" % (suit, count)
+        for _code, c in group[:count]:
+            clicks.append(c)
+        return clicks, detail
+
     def get_snapshot(self, root: Optional[dict] = None):
         """用 Poco 控件构造 GameSnapshot（手牌/坐标）。
 

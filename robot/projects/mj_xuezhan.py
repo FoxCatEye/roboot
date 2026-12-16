@@ -225,6 +225,33 @@ class XuezhanMahjongHandler(ProjectHandler):
         except Exception as e:
             logger.debug("[换三张] Ok 按钮判断异常：%s", e)
 
+        # **先选中 3 张同花色牌**（用户 12-16）：确定按钮要求先选中才生效。
+        # 原实现假设「游戏已预选好三张牌，只需点确定」→ 实测（庄家）面板
+        # 上**没有预选**，点确定只有按下动画、毫无反应 → 每秒重试 →
+        # 76 秒连点 66 次把游戏状态机打乱 → 两台死锁。
+        # mj_exchange_plan 幂等：已选好时返回空 → 直接走下面的点击确定。
+        try:
+            if loop._use_poco and loop.poco_game is not None:
+                _clicks, _det = loop.poco_game.mj_exchange_plan()
+                if _clicks:
+                    _em = loop._primary_emulator_index()
+                    if _em is not None:
+                        import time as _t2
+                        for _c in _clicks:
+                            loop._click_at(_em, _c[0], _c[1], times=1,
+                                           device_coord=True)
+                            _t2.sleep(0.15)
+                        loop._emit_log(
+                            "INFO", "换三张：%s（点击 %d 张牌）"
+                            % (_det, len(_clicks)))
+                        try:
+                            loop._release_turn(acted=True)
+                        except Exception:
+                            pass
+                        return None      # 选完牌，下一步再点确定
+        except Exception as _ex:
+            logger.debug("[换三张] 选牌异常：%s", _ex)
+
         try:
             if not loop._click_other_button("huansanzhang_queding", "换三张确定"):
                 # 没找到按钮：可能界面还没出来，或已经过了这一步

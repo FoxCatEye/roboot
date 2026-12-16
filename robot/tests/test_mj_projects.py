@@ -221,6 +221,62 @@ def test_yaodiren_has_no_rule_flag():
         "幺地人不应实现麻将的 rule_flag"
 
 
+def _fake_provider(hand, raised_idx):
+    """构造一个不连设备的 provider，手牌/坐标由参数给出。"""
+    from robot.poco_game_provider import PocoGameProvider
+    p = PocoGameProvider.__new__(PocoGameProvider)
+    p._screen_w, p._screen_h = 2340, 1080
+    BASE, UP = 869, 755      # 未提起 / 已提起 的 y（实测）
+    nodes = [{"code": c, "center": (x, UP if i in raised_idx else BASE)}
+             for i, (c, x) in enumerate(hand)]
+    p._self_hand_tiles = lambda root=None: nodes
+    p._hand_code = lambda n: n["code"]
+    p._node_center = lambda n: n["center"]
+    p._dump = lambda root=None: {"fake": True}
+    return p
+
+
+_HAND = [("1筒", 200), ("2筒", 380), ("5筒", 570), ("9筒", 760),
+         ("1条", 950), ("3条", 1140), ("7条", 1330), ("2万", 1520),
+         ("5万", 1710), ("8万", 1900), ("6筒", 2090), ("4条", 2280),
+         ("9万", 2470)]
+
+
+def test_exchange_plan_selects_three_same_suit():
+    """换三张：没选牌时要选 3 张**同花色**（用户 12-16）。
+
+    实测死循环根因：换三张面板要求先选 3 张同花色牌，确定才生效；
+    原实现假设「游戏已预选好」，点确定只有按下动画 → 76 秒连点 66 次
+    → 打乱游戏状态机 → 两台死锁。
+    """
+    p = _fake_provider(_HAND, set())
+    clicks, _det = p.mj_exchange_plan(root={"fake": True})
+    assert len(clicks) == 3, "应选 3 张，实际 %d" % len(clicks)
+
+
+def test_exchange_plan_noop_when_ready():
+    """已选好 3 张同花色 → 不应再点击（否则会把选中的点掉）。"""
+    p = _fake_provider(_HAND, {0, 1, 2})
+    clicks, det = p.mj_exchange_plan(root={"fake": True})
+    assert len(clicks) == 0, "已选好不该再点，实际 %d 次（%s）" % (
+        len(clicks), det)
+
+
+def test_exchange_plan_fills_missing():
+    """已提起 2 张同花色 → 只补选 1 张，不把已选的 2 张点掉。"""
+    p = _fake_provider(_HAND, {0, 1})
+    clicks, det = p.mj_exchange_plan(root={"fake": True})
+    assert len(clicks) == 1, "应只补选 1 张，实际 %d 次（%s）" % (
+        len(clicks), det)
+
+
+def test_exchange_plan_clears_mixed_suits():
+    """已提起的牌花色混杂 → 全部点回后重选 3 张同花色。"""
+    p = _fake_provider(_HAND, {0, 4})       # 筒 + 条
+    clicks, _det = p.mj_exchange_plan(root={"fake": True})
+    assert len(clicks) == 5, "2 张点回 + 3 张重选 = 5，实际 %d" % len(clicks)
+
+
 def main():
     tests = [
         test_all_projects_registered,
@@ -239,6 +295,10 @@ def main():
         test_dingque_only_xuezhan,
         test_mahjong_flow_mixin,
         test_yaodiren_has_no_rule_flag,
+        test_exchange_plan_selects_three_same_suit,
+        test_exchange_plan_noop_when_ready,
+        test_exchange_plan_fills_missing,
+        test_exchange_plan_clears_mixed_suits,
     ]
     failed = 0
     for t in tests:
