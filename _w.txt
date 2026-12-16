@@ -1,2 +1,0 @@
-winning_tiles(13张): 0.042 秒, 0 个和牌张
-improving_draws(13张): 0.002 秒, 3 个进张

@@ -1,2 +1,0 @@
-import pdk 后 麻将 冷: 0.291 秒
-import pdk 后 麻将 热: 0.005 秒
