@@ -8446,6 +8446,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return None
         self._error_streak = 0
 
+        # **报听（报叫）——本小局还没报听就点掉**（用户 12-16 修复）
+        #
+        # 12-10 取消 `_step_probe` 后，点「报叫」的逻辑**只留在那个死方法里**
+        # （`_step_probe` 生产代码中从未被调用），而真实流程 `_step_inner`
+        # 只处理"已报听则不主动出牌"，**从不点报叫**。
+        # → 实测 12:55/13:20 两台卡在「等待玩家报听中 / 报叫」界面，
+        #   5.5 分钟刷 11.5 万条「暂未轮到我出牌」，只能等游戏超时
+        #   「无人报听，进入对局」，白白丢掉听牌报听的机会。
+        if self._need_baoting() and not getattr(self, "_baoting", False):
+            try:
+                if self._try_baoting():
+                    self._turn_prompt_fail_count = 0
+                    try:
+                        self._release_turn(acted=True)
+                        self.scheduler.notify_check()
+                    except Exception:
+                        pass
+                    return None
+            except Exception as _e:
+                logger.debug("[报听] 点击异常：%s", _e)
+
         # 报听状态（荣昌麻将系列）：不主动出牌，由游戏自动出牌。
         # 操作区的杠/胡由 _try_action_button 负责，不在此处。
         if self._baoting_skip_discard():

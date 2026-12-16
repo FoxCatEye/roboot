@@ -277,6 +277,23 @@ def test_exchange_plan_clears_mixed_suits():
     assert len(clicks) == 5, "2 张点回 + 3 张重选 = 5，实际 %d" % len(clicks)
 
 
+def test_step_inner_calls_try_baoting():
+    """真实流程 `_step_inner` 必须调用 `_try_baoting`（用户 12-16）。
+
+    故障：12-10 取消 `_step_probe` 后，点「报叫」的逻辑只留在那个死方法里
+    （生产代码从未调用它），而 `_step_inner` 只处理"已报听则不出牌"，
+    **从不点报叫** → 实测 12:55 / 13:20 两台卡在「等待玩家报听中 / 报叫」
+    界面，5.5 分钟刷 11.5 万条「暂未轮到我出牌」。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._step_inner)
+    assert "_try_baoting" in src, \
+        "_step_inner 必须调用 _try_baoting，否则报听（报叫）界面会卡死"
+    assert "_need_baoting" in src, \
+        "_step_inner 里应先用 _need_baoting() 判断项目是否启用报听"
+
+
 def main():
     tests = [
         test_all_projects_registered,
@@ -299,6 +316,7 @@ def main():
         test_exchange_plan_noop_when_ready,
         test_exchange_plan_fills_missing,
         test_exchange_plan_clears_mixed_suits,
+        test_step_inner_calls_try_baoting,
     ]
     failed = 0
     for t in tests:

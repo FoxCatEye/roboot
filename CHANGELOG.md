@@ -1,3 +1,52 @@
+## [1.5.74] - 2026-12-16
+
+### 修复（根因）：点「报叫」的代码在死方法里 → 报听界面卡死
+
+#### 现象
+两台卡在报听界面，5.5 分钟刷 **11.5 万条**日志：
+```
+[机器人1] 暂未轮到我出牌（手牌 14 张），本轮跳过决策   × 344
+[机器人2] 暂未轮到我出牌（手牌 13 张），本轮跳过决策   × 344
+```
+画面：机器人1 =「报听中..／等待玩家报听中」；
+机器人2 = 有「**报叫**」「过」按钮（`Operate/BaoJiao2`，clickable=True）。
+最终只能等游戏超时「**无人报听，进入对局**」——白白丢掉报听机会。
+
+#### 根因
+`_step_probe()` 里有完整的报听处理（⓪.5 分支），但——
+**`_step_probe` 在生产代码中从未被调用**（全项目只有测试引用它）。
+12-10 的改动「取消探测，首出牌者 = 问询顺序队首」把它绕过了，
+真实流程变成 `_acquire_turn() → _step_inner()`。
+
+而 `_step_inner()` 只处理**已报听**的情况：
+```python
+if self._baoting_skip_discard():      # 已报听 → 不主动出牌
+    return None
+```
+**从不调用 `_try_baoting()` 去点「报叫」** → 报听永远点不上。
+
+诊断佐证：v1.5.72/v1.5.73 加的探针全部零输出，
+因为探针在 `_try_baoting()` 里，而它只被死代码 `_step_probe` 调用。
+
+#### 修复
+在 `_step_inner()` 拿到快照后、`_baoting_skip_discard()` 之前补上：
+```python
+if self._need_baoting() and not getattr(self, "_baoting", False):
+    if self._try_baoting():
+        self._turn_prompt_fail_count = 0
+        self._release_turn(acted=True); self.scheduler.notify_check()
+        return None
+```
+
+#### 测试
+- 22 文件全 PASS
+- `test_mj_projects` 20 → **21 项**（新增
+  `test_step_inner_calls_try_baoting`：用 `inspect.getsource` 断言
+  `_step_inner` 必须调用 `_try_baoting`，防止再被绕过）
+
+版本号：1.5.73 -> 1.5.74。
+
+---
 ## [1.5.73] - 2026-12-16
 
 ### 诊断加强：打印 `_need_baoting()` 判定链
