@@ -120,9 +120,24 @@ class RongchangYaojibianHandler(ProjectHandler):
             except Exception:
                 _recheck = None
             if _recheck is not None:
+                # **连续点击保护**（用户 12-16 实测死循环）
+                # 面板被游戏逻辑阻塞时（换牌动画中 / 状态机已推进但界面残留），
+                # 每步都走「按钮还在 → 重置标志 → 再点」→ 约 1 秒点一次。
+                # 实测 76 秒点了 66 次，把游戏状态机打乱：两台同时卡死
+                # （一台停在换三张面板、另一台停在「换牌中」10 分钟不动）。
+                _cnt = int(getattr(loop, "_exchange_click_count", 0) or 0)
+                if _cnt >= 3:
+                    loop._emit_log_throttled(
+                        "WARN",
+                        "换三张：已点击 %d 次「确定」但面板仍在 → 停止点击，"
+                        "等游戏推进（避免连点打乱状态机）" % _cnt,
+                        key="exchange_click_limit", interval=10.0)
+                    loop._wait_for_check()
+                    return None
                 loop._emit_log(
                     "INFO",
-                    "换三张：本机标记已换牌但仍有「确定」按钮 → 重置并点击")
+                    "换三张：本机标记已换牌但仍有「确定」按钮 → 重置并点击"
+                    "（第 %d 次）" % (_cnt + 1))
                 loop._exchange_done_flag = False
             else:
                 loop._wait_for_check()
@@ -171,6 +186,9 @@ class RongchangYaojibianHandler(ProjectHandler):
 
             loop._reset_fail("exchange")
             loop._exchange_done_flag = True
+            # 点击计数（用户 12-16）：连续点击保护用
+            loop._exchange_click_count = int(
+                getattr(loop, "_exchange_click_count", 0) or 0) + 1
             loop._mark_activity()
 
             # 计数：所有机器人都点完确定才进入下一阶段（定缺）

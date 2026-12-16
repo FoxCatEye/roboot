@@ -374,6 +374,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 前置阶段完成标记（自己是否已完成该阶段）
         self._ready_done_flag = False
         self._exchange_done_flag = False
+        # 换三张「确定」已点击次数（用户 12-16）：防连点打乱游戏状态机
+        self._exchange_click_count = 0
         # 报听状态（荣昌麻将系列专属）：已点过「报听」，本小局内不再主动出牌
         # （游戏会自动出牌），只检查杠/胡；有人胡牌后重置。
         self._baoting = False
@@ -1745,6 +1747,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         pass
                     self._ready_done_flag = False
                     self._exchange_done_flag = False
+                    self._exchange_click_count = 0
         except Exception as e:
             logger.debug("[阶段检查] 回退判定异常：%s", e)
 
@@ -9407,6 +9410,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._dingque_suit = None
         self._ready_done_flag = False
         self._exchange_done_flag = False
+        self._exchange_click_count = 0
         # 跑得快：新一局开始 → 清除「本局结束」标记 + 上一手牌 + 不要计数
         try:
             if self.scheduler is not None:

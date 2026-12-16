@@ -60,4 +60,5 @@ advisor/runs/
 # 调试/监控临时脚本
 _mon*.py
 _rate*.py
-_
+__s/
+_m5.py
