@@ -163,6 +163,41 @@ class PdkHandler(ProjectHandler):
                         "INFO", "跑得快：关闭 GPS「距离显示」弹窗",
                         key="pdk_gps_close", interval=5.0)
                 return None
+            # **结算界面必须点按钮**（用户 12-16 实测 15:45 卡死）
+            # 「胜利/失败」面板 + 【返回】/【继续游戏】/【再来一局】：
+            # 原来直接走到下面的 `pdk_is_card_game` → False → return None
+            # → 两台都判「等待其他玩家出牌」→ 大局结算卡死 5 分钟以上。
+            try:
+                _scr = poco.detect_screen(root)
+            except Exception:
+                _scr = ""
+            if _scr in ("settle_continue", "settle_jiesuan",
+                        "bigsettle_invite", "bigsettle_noinvite"):
+                _act, _c = poco.pdk_settle_action(root)
+                _em = loop._primary_emulator_index()
+                if _act and _c and _em is not None:
+                    if loop._click_at(_em, _c[0], _c[1], times=1,
+                                      device_coord=True):
+                        loop._emit_log_throttled(
+                            "INFO", "跑得快：结算界面 → 点击「%s」"
+                            % {"continue": "继续游戏", "back": "返回",
+                               "again": "再来一局"}.get(_act, _act),
+                            key="pdk_settle_click", interval=5.0)
+                        try:
+                            _sch = getattr(loop, "scheduler", None)
+                            if _sch is not None:
+                                _sch.report_screen(loop.robot.id, _scr)
+                        except Exception:
+                            pass
+                else:
+                    loop._emit_log_throttled(
+                        "WARN",
+                        "跑得快：检测到结算界面（%s）但没定位到按钮 → 本轮跳过"
+                        % _scr,
+                        key="pdk_settle_nobtn", interval=8.0)
+                loop._release_turn(acted=False)
+                loop._notify_siblings()
+                return None
             if not poco.pdk_is_card_game(root):
                 return None
             # ① 是否轮到本机

@@ -23,9 +23,11 @@ NOISE = ("Poco dump 单次", "dump来源", "handle_phase未处理", "已点击�
          "暂未轮到我出牌", "识别到", "前置阶段", "报听检查", "问询顺序已设置",
          "Screenshot (scrcpy)", "阶段检查", "等待结算方", "已准备，等待",
          "麻将 决策", "决策/discard", "耗时", "兜底点过",
-         "[跑得快] 最近一手牌", "重开局流程", "等待结算方", "已点确定")
+         "[跑得快] 最近一手牌", "重开局流程", "等待结算方", "已点确定",
+         "等待其他玩家出牌", "本机接不上", "本机[不要]", "轮到我", "桌面无上家出牌")
 PROGRESS = ("打出", "碰", "杠", "胡", "换三张确定", "结算", "再来一局",
-            "报听", "进入对局", "同意", "准备", "进入下一阶段")
+            "报听", "进入对局", "同意", "准备", "进入下一阶段",
+            "出牌成功", "本机出牌", "要不起", "接不上", "提问", "轮空")
 
 
 def norm(line):
@@ -74,9 +76,12 @@ while True:
     errs = [ln for _t, ln in buf if "[ERROR]" in ln]
     warns = sum(1 for _t, ln in buf if "[WARN" in ln)
     prog = sum(1 for _t, ln in buf if any(k in ln for k in PROGRESS))
+    # **进展类日志本身就是正常高频**（跑得快每次出牌都打一条），
+    # 不能当死循环，必须排除（用户 12-16 实测误报 42 次/90 秒）
     cnt = Counter(norm(ln) for _t, ln in buf
                   if ("[INFO]" in ln or "[WARN" in ln or "[ERROR]" in ln)
-                  and not any(k in ln for k in NOISE))
+                  and not any(k in ln for k in NOISE)
+                  and not any(k in ln for k in PROGRESS))
 
     def once(key, kind, detail):
         if now - last_alert.get(key, 0) < 60:

@@ -1,3 +1,60 @@
+## [1.5.77] - 2026-12-16
+
+### 修复：跑得快结算界面不处理 → 大局结算卡死
+
+#### 现象（实机 15:45，跑得快第 12/12 局大局结算）
+两台同时卡在「胜利」结算界面（总记分 +12 / -12，按钮
+【分享一下】【返回】），99 秒以上无人点击，日志每 6 秒刷：
+```
+[机器人2] 跑得快：等待其他玩家出牌（本机未被问询）
+```
+
+#### 根因
+跑得快 `step()`（`robot/projects/pdk.py`）流程是：
+```python
+if not poco.pdk_is_card_game(root):
+    return None            # ← 结算界面在这里直接返回，什么都不做
+if not poco.pdk_is_my_turn(root):
+    ...「等待其他玩家出牌」...
+```
+结算面板不是牌局界面 → `pdk_is_card_game` 为 False →
+`return None` → **没人点【返回】** → 两台互相等 → 卡死。
+
+`detect_screen()` 其实**已经能识别**跑得快结算
+（`PDKOverSinglePanel` + `Back` → `settle_jiesuan`；
+`PKAllOverPanel` → `bigsettle_*`），
+只是 `step()` 从来没用它，也没人去点。
+麻将的 `_step_settle` 只认麻将模板（结算/继续游戏），
+跑得快的 `Next / Back / OneGame` 节点完全不同，覆盖不到。
+
+#### 修复
+
+**① `PocoGameProvider.pdk_settle_action(root)`**
+按顺序定位并返回 `(动作名, 中心坐标)`：
+```
+pdk_continue → continue（继续游戏 / Next）
+pdk_back     → back    （返回 / Back）
+pdk_again    → again   （再来一局 / OneGame）
+```
+
+**② `pdk.py step()` 里处理结算界面**（在 `pdk_is_card_game` 之前）
+```python
+if _scr in ("settle_continue", "settle_jiesuan",
+            "bigsettle_invite", "bigsettle_noinvite"):
+    _act, _c = poco.pdk_settle_action(root)
+    if _act and _c: 点击 → 日志「结算界面 → 点击「返回」」
+    else: WARN「检测到结算界面但没定位到按钮」
+    loop._release_turn(acted=False); return None
+```
+
+#### 测试
+- 22 文件全 PASS
+- `test_pdk_project` 10 → **11 项**（新增
+  `test_pdk_step_handles_settle_screen`）
+
+版本号：1.5.76 -> 1.5.77。
+
+---
 ## [1.5.76] - 2026-12-16
 
 ### 修复：兜底保护漏了「结算」按钮 → 大局结算界面被当牌局死循环

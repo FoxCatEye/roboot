@@ -179,6 +179,23 @@ def test_other_projects_do_not_implement():
             "%s 不应实现跑得快的 choose_play" % pid
 
 
+def test_pdk_step_handles_settle_screen():
+    """跑得快 `step()` 必须处理结算界面（用户 12-16）。
+
+    故障：`step()` 遇到「胜利/失败」结算面板时直接走到
+    `pdk_is_card_game(root)` → False → `return None`，
+    没人点【返回】→ 两台都判「等待其他玩家出牌」
+    → 大局结算卡死 5 分钟以上（实测 15:45，第 12/12 局）。
+    麻将的 `_step_settle` 只认麻将模板，跑得快的
+    `Next/Back/OneGame` 完全不同，必须单独处理。
+    """
+    import inspect
+    from robot.projects.pdk import PdkHandler
+    src = inspect.getsource(PdkHandler.step)
+    assert "pdk_settle_action" in src,         "pdk.step 必须调用 pdk_settle_action 点结算按钮"
+    assert "settle_jiesuan" in src,         "pdk.step 必须识别结算类界面"
+
+
 def main():
     tests = [
         test_registered,
@@ -191,6 +208,7 @@ def main():
         test_step_uses_loop_not_self,
         test_step_no_poco_still_warns,
         test_other_projects_do_not_implement,
+        test_pdk_step_handles_settle_screen,
     ]
     failed = 0
     for t in tests:

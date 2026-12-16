@@ -1295,6 +1295,33 @@ class PocoGameProvider:
             clicks.append(c)
         return clicks, detail
 
+    def pdk_settle_action(self, root: Optional[dict] = None):
+        """跑得快结算界面：返回 (动作名, 中心坐标)。
+
+        动作：continue=继续游戏(Next) / back=返回(Back) / again=再来一局(OneGame)
+
+        **为什么需要**（用户 12-16 实测 15:45）：跑得快 `step()` 遇到结算界面
+        直接 `return None`（`pdk_is_card_game` 为 False），没人点【返回】，
+        两台都判「等待其他玩家出牌」→ 大局结算卡死 5 分钟以上。
+        麻将的 `_step_settle` 只认麻将模板（结算/继续游戏），
+        跑得快的 `Next/Back/OneGame` 完全不同，必须单独处理。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return None, None
+        for key, act in (("pdk_continue", "continue"),
+                         ("pdk_back", "back"),
+                         ("pdk_again", "again")):
+            try:
+                nodes = self._find_by_path(root, self.PATHS.get(key) or [])
+            except Exception:
+                nodes = []
+            for n in nodes:
+                c = self._node_center(n)
+                if c:
+                    return act, c
+        return None, None
+
     def get_snapshot(self, root: Optional[dict] = None):
         """用 Poco 控件构造 GameSnapshot（手牌/坐标）。
 
