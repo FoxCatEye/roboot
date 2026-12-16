@@ -1,0 +1,12 @@
+connect=True
+detect_screen() = 'ready'
+pdk_is_card_game = True
+pdk_is_my_turn    = False
+PATHS[pdk_ready] 命中 1
+PATHS[pdk_ready_text] 命中 1
+
+=== 含 ready/Ready/wait/Wait 的节点 ===
+  wait                   click=False pos=[0.5, 0.5]
+  WaitCommon             click=False pos=[0.5, 0.5]
+  ready                  click=True pos=[0.5, 0.780000031]
+  uReady                 click=False pos=[0.86966145, 0.335199982]

@@ -258,6 +258,21 @@ def test_card_game_skips_mahjong_only_checks():
     assert "card_game" in src_role,         "_report_role_for_order 必须为扑克项目跳过（无庄家位置）"
 
 
+def test_card_game_ready_phase_enabled():
+    """跑得快准备界面必须能走前置阶段处理（用户 12-16）。
+
+    故障：`_has_pre_game_phase()` 只认 `_need_dingque()` / `_need_exchange()`，
+    跑得快两者都 False → `_check_pre_game_phases()` **从不被调用** →
+    准备界面无人点【准备】→ 卡在「445秒后玩家未准备将被踢出房间」。
+    （`detect_screen()` 现场验证能正确返回 `ready`。）
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._has_pre_game_phase)
+    assert "card_game" in src,         "_has_pre_game_phase 必须为扑克项目放行准备界面"
+    assert "ready" in src,         "_has_pre_game_phase 必须识别 ready/ready_done 界面"
+
+
 def main():
     tests = [
         test_registered,
@@ -274,6 +289,7 @@ def main():
         test_step_body_closes_gps_before_restart,
         test_step_body_handles_pdk_settle_buttons,
         test_card_game_skips_mahjong_only_checks,
+        test_card_game_ready_phase_enabled,
     ]
     failed = 0
     for t in tests:

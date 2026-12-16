@@ -1,3 +1,46 @@
+## [1.5.80] - 2026-12-16
+
+### 修复：跑得快准备界面无人点【准备】（前置阶段被项目类型挡住）
+
+#### 现象（实机 16:25，跑得快新房间 147168 第 0/12 局）
+两台停在准备界面 88 秒不动，画面提示：
+```
+445秒后玩家小米十三未准备将被踢出房间
+```
+机器人1 已点准备（检查员通知驱动），**机器人2 一直不点**，
+它每步刷「跑得快：等待其他玩家出牌（本机未被问询）」。
+
+#### 根因
+`_has_pre_game_phase()` 只认两种前置阶段：
+```python
+if self._need_dingque():  return True   # 定缺
+if self._need_exchange(): return True   # 换三张
+return False                            # ← 跑得快两者都 False
+```
+而 `_check_pre_game_phases()`（里面才有「点准备」的逻辑，1940 行）
+**只在 `_has_pre_game_phase()` 为 True 时才会被调用**。
+
+跑得快既没有定缺也没有换三张 → 准备界面**根本没人处理**。
+`detect_screen()` 现场验证能正确返回 `'ready'`，只是没被用上。
+
+#### 修复
+`_has_pre_game_phase()` 为**扑克项目**放行准备界面：
+```python
+if (self._effective_rules() or {}).get("card_game"):
+    if self._use_poco and self.poco_game is not None:
+        if self.poco_game.detect_screen() in ("ready", "ready_done"):
+            return True
+```
+只对扑克项目生效，避免给麻将每步多一次 dump。
+
+#### 测试
+- 22 文件全 PASS
+- `test_pdk_project` 14 → **15 项**（新增
+  `test_card_game_ready_phase_enabled`）
+
+版本号：1.5.79 -> 1.5.80。
+
+---
 ## [1.5.79] - 2026-12-16
 
 ### 优化：跑得快模式跳过麻将专属检测（消除无效 Poco dump）

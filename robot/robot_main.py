@@ -1847,6 +1847,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 return True
             if self._need_exchange():
                 return True
+            # **跑得快**：准备界面也必须走前置阶段处理（用户 12-16 实测）
+            #
+            # 跑得快没有定缺/换三张，上面两条都返回 False →
+            # `_check_pre_game_phases()` **从不被调用** → 准备界面无人点【准备】
+            # → 卡在「445秒后玩家未准备将被踢出房间」。
+            # `detect_screen()` 已能正确返回 `ready`（现场验证），
+            # 这里据此放行。只对扑克项目做，避免给麻将每步多一次 dump。
+            try:
+                if (self._effective_rules() or {}).get("card_game"):
+                    if self._use_poco and self.poco_game is not None:
+                        if self.poco_game.detect_screen() in ("ready",
+                                                              "ready_done"):
+                            return True
+            except Exception:
+                pass
             # 准备阶段所有项目都有，但只有"当前确实不在牌局中"才值得检查。
             # 这里用 _dingque_suit 是否已确定作为"本局已进入出牌阶段"的标记：
             # 若项目需要定缺且尚未定缺，说明还在前置阶段。
