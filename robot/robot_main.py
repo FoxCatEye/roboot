@@ -7710,6 +7710,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     YDR_DEAL_STABLE_SEC = 1.0
     #: 发牌等待上限（秒）——超过就放行，避免手牌读数抖动导致永不决策
     YDR_DEAL_MAX_WAIT = 8.0
+    #: 同一按钮连续点击无反应的上限——达到就判定「游戏置灰」并改点【过】
+    YDR_BTN_MAX_TRY = 3
 
     def _ydr_deal_settled(self, hand) -> bool:
         """新小局发牌是否已完成（手牌连续 YDR_DEAL_STABLE_SEC 秒不再变化）。
@@ -7758,6 +7760,39 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._ydr_deal_first_ts = 0.0
         self._pos_label_cache = None
         self._pos_label_ts = 0.0
+        self._ydr_retry = {}
+
+    def _ydr_retry_note(self, key: str, sig: str) -> int:
+        """记录「同一动作 + 同一状态」被重复触发的次数（用户 12-16）。
+
+        **背景**：Poco 读不出按钮的置灰态（`_ydr_btn_state` 只能靠 texture
+        猜，实测恒返回 enabled=True），于是「算法判定可起」+「游戏里【起】是
+        灰的」会让机器人每秒点一次【起】。实测 17:38:48→18:20:32 连点 42 分钟，
+        手牌一张没动、小局彻底卡死。
+
+        改为行为闭环：点完界面没变化就会以同一个 sig 再进来一次，据此计数；
+        达到 YDR_BTN_MAX_TRY 即判定该按钮被游戏置灰，调用方改点【过】破局。
+        """
+        try:
+            st = getattr(self, "_ydr_retry", None)
+            if not isinstance(st, dict):
+                st = {}
+                self._ydr_retry = st
+            old = st.get(key)
+            n = (old[1] + 1) if (old and old[0] == sig) else 1
+            st[key] = (sig, n)
+            return int(n)
+        except Exception:
+            return 1
+
+    def _ydr_retry_clear(self, key: str) -> None:
+        """清掉某个动作的重试计数（已改点其它按钮 / 界面已推进）。"""
+        try:
+            st = getattr(self, "_ydr_retry", None)
+            if isinstance(st, dict):
+                st.pop(key, None)
+        except Exception:
+            pass
 
     def _ydr_click(self, center, label: str) -> bool:
         """点击幺地人按钮（设备坐标直点）。"""

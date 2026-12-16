@@ -520,6 +520,18 @@ class YaodirenHandler(ProjectHandler):
                         key="ydr_qi_wait", interval=2.0)
                     return True
                 if _can:
+                    # 【起】可能被游戏置灰（Poco 读不出置灰态）：点了几次界面没反应
+                    # 就判定禁用，改点【过】破局，避免每秒空点直到小局卡死
+                    _try_n = loop._ydr_retry_note("qi", _detail)
+                    if _try_n > loop.YDR_BTN_MAX_TRY:
+                        gc0 = poco.ydr_guo_center(root)
+                        if gc0 and loop._ydr_click(gc0, "过"):
+                            loop._emit_log(
+                                "WARNING",
+                                "幺地人【起牌】【起】连点 %d 次界面无变化"
+                                "（游戏置灰）→ 改点【过】" % (_try_n - 1))
+                            loop._ydr_retry_clear("qi")
+                            return True
                     if c and loop._ydr_click(c, "起"):
                         loop._emit_log(
                             "INFO", "幺地人【起牌】可起（%s）→ 已点击【起】"
@@ -551,6 +563,17 @@ class YaodirenHandler(ProjectHandler):
                         key="ydr_tou_wait", interval=2.0)
                     return True
                 if _can_tou:
+                    # 同【起】：Poco 读不出【偷】的置灰态，靠连点无反应反推
+                    _tou_n = loop._ydr_retry_note("tou", _tou_detail)
+                    if _tou_n > loop.YDR_BTN_MAX_TRY:
+                        gt0 = poco.ydr_guo_center(root)
+                        if gt0 and loop._ydr_click(gt0, "过"):
+                            loop._emit_log(
+                                "WARNING",
+                                "幺地人【偷牌】【偷】连点 %d 次界面无变化"
+                                "（游戏置灰）→ 改点【过】" % (_tou_n - 1))
+                            loop._ydr_retry_clear("tou")
+                            return True
                     if c and loop._ydr_click(c, "偷"):
                         loop._emit_log(
                             "INFO", "幺地人【偷牌】可偷（%s）→ 已点击【偷】"
