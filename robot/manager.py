@@ -764,6 +764,8 @@ class RobotManager:
         with self._turn_lock:
             self._baoting_check_pending = True
             self._baoting_has = None
+            # 进入时间（超时兜底用，用户 12-16）
+            self._baoting_check_ts = time.time()
         logger.info("全部换三张完成，进入报听检查")
 
     def report_baoting_result(self, has_baoting: bool) -> None:
@@ -793,7 +795,21 @@ class RobotManager:
             _pending = getattr(self, "_baoting_check_pending", False)
             _has = getattr(self, "_baoting_has", None)
             if _pending and _has is None:
-                return  # 荣昌流程：等庄家请出牌检测结果
+                # **超时兜底**（用户 12-16）：庄家可能因为
+                # 界面判定不到 / 那一台没连上，永远不上报 →
+                # _default_play_order 设不了 → _report_role_for_order
+                # 无限重复上报（实测 13:45–13:50 跑了 1033 次，零出牌）。
+                # 超过 12 秒还没结果 → 按「无人报听」继续，宁可少一次报听
+                # 也不能整局卡死。
+                _ts = float(getattr(self, "_baoting_check_ts", 0.0) or 0.0)
+                if _ts and (time.time() - _ts) > 12.0:
+                    self._baoting_check_pending = False
+                    _pending = False
+                    _has = False
+                    logger.warning(
+                        "报听检查超时 12s 未收到庄家结果 → 按「无人报听」继续")
+                else:
+                    return  # 荣昌流程：等庄家请出牌检测结果
             # 非荣昌（无过渡态）直接设；荣昌结果已定按结果设
             _has_baoting = bool(_has) if _pending else False
             if _pending:

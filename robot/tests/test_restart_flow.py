@@ -15,6 +15,7 @@
 import os
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
@@ -233,6 +234,26 @@ def test_checker_found_settle_advances_phase():
     assert m.checker_found_settle("r2") == "settle", "重复调用应保持 settle"
 
 
+def test_baoting_check_timeout_unblocks_order():
+    """报听检查超时 → 按「无人报听」继续，不能死等（用户 12-16）。
+
+    故障：换三张完成后 `_baoting_check_pending=True`，等庄家上报
+    「请出牌」检测结果；而那个上报函数**只**在死代码 `_step_probe` 里被调用
+    → 永远等不到 → `_default_play_order` 设不了 →
+    `_report_role_for_order` 每步都判"顺序未就绪"重复上报 →
+    无限循环（实测 13:45–13:50 跑了 1033 次，零出牌）。
+    """
+    m = _mk_manager(2)
+    m._mj_roles = {}
+    m.begin_baoting_check()
+    assert getattr(m, "_baoting_check_pending", False) is True
+    # 模拟"已经等了 20 秒"（超过 12 秒兜底阈值）
+    m._baoting_check_ts = time.time() - 20.0
+    for i, rid in enumerate(m._exec):
+        m.report_mj_role(rid, "dealer" if i == 0 else "up")
+    assert m._default_play_order,         "报听检查超时后必须能设出问询顺序，否则会无限重复上报身份"
+
+
 def main():
     tests = [
         test_begin_restart_enters_check,
@@ -244,6 +265,7 @@ def main():
         test_screen_reports_collected,
         test_settle_broadcast_skips_circle_wait,
         test_checker_found_settle_advances_phase,
+        test_baoting_check_timeout_unblocks_order,
     ]
     failed = 0
     for t in tests:

@@ -294,6 +294,20 @@ def test_step_inner_calls_try_baoting():
         "_step_inner 里应先用 _need_baoting() 判断项目是否启用报听"
 
 
+def test_step_body_handles_baoting_transition():
+    """真实流程 `_step_body` 必须调用 `_handle_baoting_check_transition`（用户 12-16）。
+
+    故障：该处理只存在于死代码 `_step_probe`（生产代码从不调用）→
+    换三张完成后 `_baoting_check_pending` 永远等不到庄家的
+    「请出牌」结果 → `_default_play_order` 设不了 →
+    `_report_role_for_order` 无限重复上报（实测 1033 次，零出牌）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._step_body)
+    assert "_handle_baoting_check_transition" in src,         "_step_body 必须处理报听检查过渡态，否则问询顺序永远设不了"
+
+
 def main():
     tests = [
         test_all_projects_registered,
@@ -317,6 +331,7 @@ def main():
         test_exchange_plan_fills_missing,
         test_exchange_plan_clears_mixed_suits,
         test_step_inner_calls_try_baoting,
+        test_step_body_handles_baoting_transition,
     ]
     failed = 0
     for t in tests:

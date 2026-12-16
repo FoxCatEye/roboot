@@ -1077,6 +1077,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             ret = self._pdk_step()
                         self._notify_siblings()
                         return ret
+                # **报听检查过渡态必须先处理**（用户 12-16 修复）
+                #
+                # 换三张完成 → `begin_baoting_check()` 置
+                # `_baoting_check_pending=True`；只有
+                # `_handle_baoting_check_transition()` 会让**庄家**上报
+                # 「请出牌」检测结果（`_baoting_has`）。而它原来**只**在
+                # 死代码 `_step_probe` 里被调用（生产流程从不执行）→
+                # 永远没人上报 → `_maybe_finalize_order` 一直 return
+                # （在等报听结果）→ `_default_play_order` 设不了 →
+                # `_report_role_for_order` 每步都判"顺序未就绪"→ 重复上报
+                # → **无限循环**（实测 13:45–13:50 跑了 1033 次，零出牌）。
+                try:
+                    _bc = None
+                    if self._use_poco and self.poco_game is not None:
+                        _bc = self.poco_game._dump()
+                    if _bc and self._handle_baoting_check_transition(_bc):
+                        self._notify_siblings()
+                        return None
+                except Exception as _e:
+                    logger.debug("[报听检查] 过渡态处理异常：%s", _e)
                 # **启动时优先收齐身份**（用户 12-10）：取消探测后，
                 # 首出牌者 = 问询顺序队首（按庄家位置），因此**身份必须
                 # 先收齐**。若启动时已在对局中（跳过换三张/定缺等前置

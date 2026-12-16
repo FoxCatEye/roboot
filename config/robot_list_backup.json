@@ -27,11 +27,13 @@
     "id": "robot_3",
     "name": "机器人3",
     "project_id": "rongchang_mahjong",
-    "emulator_indexes": [],
+    "emulator_indexes": [
+      -1
+    ],
     "dry_run": false,
-    "is_checker_only": true,
+    "is_checker_only": false,
     "confirm_mode": false,
-    "zone": "standby"
+    "zone": "exec"
   },
   {
     "id": "robot_4",
@@ -39,7 +41,7 @@
     "project_id": "rongchang_mahjong",
     "emulator_indexes": [],
     "dry_run": false,
-    "is_checker_only": false,
+    "is_checker_only": true,
     "confirm_mode": false,
     "zone": "standby"
   }

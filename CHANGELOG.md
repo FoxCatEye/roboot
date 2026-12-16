@@ -1,3 +1,60 @@
+## [1.5.75] - 2026-12-16
+
+### 修复：报听检查过渡态处理也在死方法里 → 身份上报无限循环、零出牌
+
+#### 现象（实机 13:45–13:50）
+```
+麻将默认问询顺序已设置（启动时收齐身份，身份=dealer）
+麻将默认问询顺序已设置（启动时收齐身份，身份=up2）
+麻将默认问询顺序已设置（启动时收齐身份，身份=down）
+... 5 分钟刷了 1036 次，step 开始 = 0，打出 = 0
+```
+一台牌都没出，全卡在「收齐身份」重复上报。
+
+#### 根因（与 v1.5.74 同一类：逻辑只存在于死代码 `_step_probe`）
+
+换三张完成 → `begin_baoting_check()` 置 `_baoting_check_pending=True`，
+之后 `_maybe_finalize_order()` 需要**两个条件**才设问询顺序：
+```python
+if _have < _need:            return   # 身份未收齐
+if _pending and _has is None: return  # 等庄家「请出牌」检测结果
+```
+第二个条件靠 `_handle_baoting_check_transition()` 由**庄家**上报
+`report_baoting_result()` 来满足 —— 但该方法**只**在死代码
+`_step_probe`（5536 行）里被调用，生产流程从不执行 →
+`_baoting_has` 永远是 None → `_default_play_order` 永远设不了 →
+`_report_role_for_order()` 每步都判「顺序未就绪」→ 重复上报 → 无限循环。
+
+#### 修复
+
+**① `_step_body()` 里接管过渡态**（真实流程，抢轮次之前）
+```python
+_bc = self.poco_game._dump() if (self._use_poco and self.poco_game) else None
+if _bc and self._handle_baoting_check_transition(_bc):
+    self._notify_siblings(); return None
+```
+
+**② `_maybe_finalize_order()` 加 12 秒超时兜底**
+庄家那台若没连上 / 判不到界面，永远不上报 → 整局卡死。
+超时即按「无人报听」继续（宁可少一次报听，也不能整局不动）：
+```python
+if _ts and (time.time() - _ts) > 12.0:
+    _pending = False; _has = False
+    WARN「报听检查超时 12s 未收到庄家结果 → 按「无人报听」继续」
+```
+`begin_baoting_check()` 同时记录 `_baoting_check_ts`。
+
+#### 测试
+- 22 文件全 PASS
+- `test_restart_flow` 9 → **10 项**（新增
+  `test_baoting_check_timeout_unblocks_order`）
+- `test_mj_projects` 21 → **22 项**（新增
+  `test_step_body_handles_baoting_transition`：断言 `_step_body` 必须
+  处理过渡态，防止再被绕过）
+
+版本号：1.5.74 -> 1.5.75。
+
+---
 ## [1.5.74] - 2026-12-16
 
 ### 修复（根因）：点「报叫」的代码在死方法里 → 报听界面卡死
