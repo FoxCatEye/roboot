@@ -1,3 +1,39 @@
+## [1.5.72] - 2026-12-16
+
+### 诊断：报听（报叫）阶段卡死 —— 加探针日志
+
+#### 现象（实机 12:55–12:57）
+两台停在报听界面却**零条报听日志**，5.5 分钟刷 11.5 万条日志：
+```
+[机器人1] 暂未轮到我出牌（手牌 14 张），本轮跳过决策   × 344
+[机器人2] 暂未轮到我出牌（手牌 13 张），本轮跳过决策   × 344
+[诊断/请出牌] turn_tip 路径命中 1 节点但文本不含'请出牌'：['Content']
+```
+画面：机器人1 =「报听中..／等待玩家报听中」；
+机器人2 = 有「**报叫**」「过」按钮（`Operate/BaoJiao2`，clickable=True）。
+
+#### 已排除（静态核对）
+- `rules.baoting=True`、`handler.rule_flag("baoting")=True`、
+  `effective_rules(2).baoting=True` → `_need_baoting()` 应为 True
+- `PATHS["baojiao"]` 现场命中 1（`BaoJiao2`，clickable=True）
+- 手动设 `_screen_w=2340/_screen_h=1080` 后
+  `button_center("baojiao")=(1588,669)`、`button_center("hu")=(728,794)`
+  → 距离 860px，**不会触发**位置互斥误判
+
+#### 本次改动：加探针（不改变行为）
+`_try_baoting()` 里加两条节流日志（8s）：
+```
+报听检查：need=True baoting_flag=False 报叫按钮=(x,y)
+报听检查：handler.try_baoting 返回 True/False/None
+```
+下次复现即可确定断点：① `_need_baoting()` 为假
+② `button_center("baojiao")` 返回 None ③ handler 返回 False。
+
+#### 测试 22 文件全 PASS
+
+版本号：1.5.71 -> 1.5.72。
+
+---
 ## [1.5.71] - 2026-12-16
 
 ### 修复：调查员（无设备）当检查员时，大局结算死锁

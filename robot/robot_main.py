@@ -5854,6 +5854,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         if getattr(self, "_baoting", False):
             return True                 # 已报听，无需重复
+        # **诊断**（用户 12-16）：报听阶段卡死时看不出断在哪一步。
+        # 实测两台停在「等待玩家报听中 / 报叫」界面却零条报听日志。
+        try:
+            _probe = None
+            if self._use_poco and self.poco_game is not None:
+                _probe = self.poco_game.button_center("baojiao")
+            self._emit_log_throttled(
+                "INFO",
+                "报听检查：need=True baoting_flag=False 报叫按钮=%s"
+                % (_probe,),
+                key="baoting_probe", interval=8.0)
+        except Exception:
+            pass
         # **项目隔离（步骤 4c，用户 01-01）**：优先走 handler.try_baoting
         # （荣昌系两个项目各自实现，用户 12-02 方案A 已内联）
         try:
@@ -5864,6 +5877,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             _h = _gh(getattr(self.kb, "id", "") or "")
             if _hi(_h, "try_baoting"):
                 _r = _h.try_baoting(_HCtx(self))
+                try:
+                    self._emit_log_throttled(
+                        "INFO", "报听检查：handler.try_baoting 返回 %r" % (_r,),
+                        key="baoting_handler_ret", interval=8.0)
+                except Exception:
+                    pass
                 if _r is not None:
                     return bool(_r)
         except Exception as _e:

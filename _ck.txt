@@ -1,0 +1,7 @@
+cfg id=rongchang_mahjong
+effective_rules(2).baoting = True
+strategy.baoting = None
+handler=RongchangMahjongHandler implements(rule_flag)=True
+rule_flag(baoting) = True
+implements(try_baoting) = True
+implements(step_baoting) = True
