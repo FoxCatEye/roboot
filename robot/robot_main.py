@@ -1072,6 +1072,47 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 return None
                 except Exception as _e:
                     logger.debug("[GPS] 关闭弹窗异常：%s", _e)
+                # **跑得快结算按钮**（用户 12-16 实测 16:10 卡死）
+                #
+                # 跑得快小局结算的按钮是 `PDKOverSinglePanel/Btns/Next`
+                # （继续游戏）/`Back`（返回），大局是 `PKAllOverPanel/Btns/OneGame`
+                # （再来一局）—— 与麻将模板完全不同。
+                # 麻将的 `_step_continue` / `_step_settle` 只认麻将模板，
+                # 在重开局模式下两台都卡在「阶段=continue」互相等。
+                # 这里用 `pdk_settle_action()` 直接点它。
+                if self._is_card_game() and self._use_poco                         and self.poco_game is not None:
+                    try:
+                        _pr = self.poco_game._dump()
+                        if _pr:
+                            _pscr = self.poco_game.detect_screen(_pr)
+                            if _pscr in ("settle_continue", "settle_jiesuan",
+                                         "bigsettle_invite",
+                                         "bigsettle_noinvite"):
+                                _pact, _pc = self.poco_game.pdk_settle_action(_pr)
+                                if _pact and _pc:
+                                    _pem = self._primary_emulator_index()
+                                    if _pem is not None and self._click_at(
+                                            _pem, _pc[0], _pc[1], times=1,
+                                            device_coord=True):
+                                        self._emit_log_throttled(
+                                            "INFO",
+                                            "跑得快：结算界面（%s）→ 点击「%s」"
+                                            % (_pscr,
+                                               {"continue": "继续游戏",
+                                                "back": "返回",
+                                                "again": "再来一局"}.get(
+                                                    _pact, _pact)),
+                                            key="pdk_settle_body",
+                                            interval=5.0)
+                                        try:
+                                            sch.report_screen(
+                                                self.robot.id, _pscr)
+                                        except Exception:
+                                            pass
+                                        self._notify_siblings()
+                                        return None
+                    except Exception as _pe:
+                        logger.debug("[跑得快] 结算按钮处理异常：%s", _pe)
                 # 重开局模式：停止问询，按阶段推进（继续游戏/结算/同意/准备）
                 if sch.is_restart_mode():
                     try:
@@ -2078,6 +2119,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
              （`exchange_three_available`，供"界面还没出来"的早期阶段用）
         """
         try:
+            # **扑克项目没有换三张**（用户 12-16）：直接返回，避免为找
+            # 「换三张界面证据」而每步 dump 一次 Poco。
+            try:
+                if (self._effective_rules() or {}).get("card_game"):
+                    return False
+            except Exception:
+                pass
             rules = self._effective_rules() or {}
             strat = getattr(self.kb, "strategy", {}) or {}
 
@@ -2263,6 +2311,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         if not (self._use_poco and self.poco_game is not None):
             return False
+        # **扑克没有「庄家位置」概念**（用户 12-16）：`mj_banker_side` 是麻将
+        # 专属，跑得快调它只会白 dump 一次并打「麻将默认问询顺序已设置」这种
+        # 误导日志。跑得快的问询由游戏驱动，不需要身份收齐。
+        try:
+            if (self._effective_rules() or {}).get("card_game"):
+                return False
+        except Exception:
+            pass
         # 顺序已就绪 → 不用再报
         try:
             if getattr(sch, "_default_play_order", None):
@@ -3260,6 +3316,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         如果界面已经能检测到请出牌，说明这一局已经在打，
         再等/再点「继续游戏」都是错的。
         """
+        # **跑得快用扑克判据**（用户 12-16）：
+        # 麻将的「请出牌」文本检测对扑克完全无效，但每步仍会 dump 一次
+        # Poco 并打一条「turn_tip 未命中」诊断 —— 实测 5 分钟 86 次无效
+        # dump（每次 80~500ms）+ 86 条噪声日志，明显拖慢出牌节奏。
+        try:
+            if (self._is_card_game() and self._use_poco
+                    and self.poco_game is not None):
+                _r = self.poco_game._dump()
+                if not _r or not self.poco_game.pdk_is_card_game(_r):
+                    return False
+                try:
+                    return bool(self.poco_game.pdk_hand_cards(_r))
+                except Exception:
+                    return True
+        except Exception:
+            pass
         try:
             # **Poco 模式不依赖截图帧**（用户 11-12）：Poco 用控件树判断，
             # `_has_frame()` 依赖 scrcpy 截图，Poco 模式下可能恒为 False

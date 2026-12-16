@@ -216,6 +216,48 @@ def test_step_body_closes_gps_before_restart():
     assert i_gps < i_restart,         "关 GPS 弹窗必须在重开局分流 if sch.is_restart_mode() 之前执行"
 
 
+def test_step_body_handles_pdk_settle_buttons():
+    """`_step_body` 必须处理跑得快结算按钮（用户 12-16）。
+
+    故障：跑得快小局结算按钮是 `PDKOverSinglePanel/Btns/Next`（继续游戏）、
+    `Back`（返回），大局是 `PKAllOverPanel/Btns/OneGame`（再来一局）——
+    与麻将模板完全不同。麻将的 `_step_continue` / `_step_settle` 认不到，
+    重开局模式下两台都卡在「阶段=continue」互相等（实测 16:10）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._step_body)
+    assert "pdk_settle_action" in src,         "_step_body 必须用 pdk_settle_action 点跑得快结算按钮"
+    i_pdk = src.find("pdk_settle_action")
+    i_restart = src.find("if sch.is_restart_mode():")
+    assert i_pdk < i_restart,         "跑得快结算按钮处理必须在 is_restart_mode() 分流之前"
+
+
+def test_card_game_skips_mahjong_only_checks():
+    """跑得快必须跳过麻将专属检测（用户 12-16）。
+
+    跑得快复用麻将的核心（RobotLoop / RobotManager），但这些检测对扑克无效，
+    每步空转还会 dump 一次 Poco（每次 80~500ms）：
+      · `_looks_like_playing_now` 走「请出牌」文本检测
+        → 实测 5 分钟 86 次无效 dump + 86 条「turn_tip 未命中」日志
+      · `_need_exchange` 为找「换三张界面证据」做 dump
+      · `_report_role_for_order` 调 `mj_banker_side`（麻将庄家位置）
+        → 打「麻将默认问询顺序已设置」这种误导日志
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+
+    src_look = inspect.getsource(RobotLoop._looks_like_playing_now)
+    assert "_is_card_game" in src_look,         "_looks_like_playing_now 必须为跑得快走扑克判据"
+    assert "pdk_is_card_game" in src_look,         "_looks_like_playing_now 必须用 pdk_is_card_game 判断跑得快牌局"
+
+    src_ex = inspect.getsource(RobotLoop._need_exchange)
+    assert "card_game" in src_ex,         "_need_exchange 必须为扑克项目直接返回 False"
+
+    src_role = inspect.getsource(RobotLoop._report_role_for_order)
+    assert "card_game" in src_role,         "_report_role_for_order 必须为扑克项目跳过（无庄家位置）"
+
+
 def main():
     tests = [
         test_registered,
@@ -230,6 +272,8 @@ def main():
         test_other_projects_do_not_implement,
         test_pdk_step_handles_settle_screen,
         test_step_body_closes_gps_before_restart,
+        test_step_body_handles_pdk_settle_buttons,
+        test_card_game_skips_mahjong_only_checks,
     ]
     failed = 0
     for t in tests:

@@ -1,3 +1,52 @@
+## [1.5.79] - 2026-12-16
+
+### 优化：跑得快模式跳过麻将专属检测（消除无效 Poco dump）
+
+#### 背景（用户提问：项目是跑得快，为什么还有麻将相关）
+架构上跑得快是**复用麻将核心**的：
+```
+RobotLoop (robot_main.py) + RobotManager (manager.py)   ← 共用核心（麻将出身）
+   └─ robot/projects/pdk.py                            ← 跑得快只是 handler
+```
+出牌逻辑确实走 `pdk.py`，但核心里的**重开局状态机**
+（check→continue→settle→agree→ready）和一批**麻将专属检测**
+没有按项目类型隔离 → 跑得快模式下每步空转。
+
+#### 实测数据（跑得快 16:00 后 2512 行日志）
+| 麻将残留 | 次数 | 危害 |
+|---|---|---|
+| `[诊断/请出牌] turn_tip` | 86 | **每次 dump 一次 Poco（80~500ms）** |
+| `重开局流程：阶段=xxx` | 99 | 复用状态机（合理） |
+| `[前置阶段] 进入 ready` | 3 | 轻微噪声 |
+| 胡牌/杠/碰 术语 | 5 | 轻微噪声 |
+
+#### 修复（3 处按项目类型隔离）
+
+**① `_looks_like_playing_now()`：跑得快改用扑克判据**
+```python
+if self._is_card_game() and self._use_poco and self.poco_game is not None:
+    _r = self.poco_game._dump()
+    if not _r or not self.poco_game.pdk_is_card_game(_r):
+        return False
+    return bool(self.poco_game.pdk_hand_cards(_r))
+```
+不再走麻将的「请出牌」文本检测。
+
+**② `_need_exchange()`：扑克项目直接返回 False**
+不再为找「换三张界面证据」而 dump。
+
+**③ `_report_role_for_order()`：扑克项目跳过**
+跑得快没有「庄家位置」，调 `mj_banker_side` 只会白 dump
+并打「麻将默认问询顺序已设置」这种误导日志。
+
+#### 测试
+- 22 文件全 PASS
+- `test_pdk_project` 13 → **14 项**（新增
+  `test_card_game_skips_mahjong_only_checks`）
+
+版本号：1.5.78 -> 1.5.79。
+
+---
 ## [1.5.78] - 2026-12-16
 
 ### 修复：重开局模式下不关 GPS「距离显示」弹窗 → 结算流程卡死
