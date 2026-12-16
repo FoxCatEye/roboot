@@ -8421,6 +8421,37 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         except Exception:
                             pass
                         return True
+            elif scr == self.SCREEN_SETTLE_JIESUAN:
+                # **大局结算（「结算」按钮）**（用户 12-16 实测 14:10 卡死）
+                #
+                # 原来这里只处理「继续游戏」「同意」，**漏了「结算」** →
+                # 机器人把大局结算界面当成牌局：把结算面板里展示的胡牌
+                # 读成「5 副露 0 张手牌」（条6x3 x5），于是每步都判
+                # 「手牌 0 张，本轮不决策」→ 死循环刷屏，谁也不点【结算】。
+                # 三台同时卡在「您赢了 / 结算」界面 5 分钟以上。
+                #
+                # 正确做法不是各台乱点，而是走既有重开局流程：
+                #   ① 上报界面（调查员汇总用）
+                #   ② 不在重开局模式就先 begin_restart
+                #   ③ 检查员无设备（调查员）时由本机推进 check→settle
+                #      （v1.5.71 的 _checker_has_no_device 逻辑）
+                #   ④ 本轮直接结束，别再当牌局识别
+                if poco.button_center("结算", root=root) is not None:
+                    sch = getattr(self, "scheduler", None)
+                    try:
+                        if sch is not None:
+                            sch.report_screen(self.robot.id, scr)
+                            if not sch.is_restart_mode():
+                                sch.begin_restart(self.robot.id)
+                            if self._checker_has_no_device(sch):
+                                sch.checker_found_settle(self.robot.id)
+                    except Exception as _e:
+                        logger.debug("[兜底] 推进结算流程失败：%s", _e)
+                    self._emit_log_throttled(
+                        "INFO",
+                        "兜底：界面有「结算」按钮 → 上报并推进重开局流程",
+                        key="settle_guard_jiesuan", interval=8.0)
+                    return True
             return False
         except Exception as e:
             logger.debug("[兜底] 结算界面检查异常：%s", e)

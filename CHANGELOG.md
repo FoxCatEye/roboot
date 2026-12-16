@@ -1,3 +1,57 @@
+## [1.5.76] - 2026-12-16
+
+### 修复：兜底保护漏了「结算」按钮 → 大局结算界面被当牌局死循环
+
+#### 现象（实机 14:10，3 人局第 4/4 局大局结算）
+三台同时卡在「您赢了 / 结算」界面，5 分钟以上没人点【结算】。
+机器人3（真机）日志每步刷：
+```
+识别到 5 副露，0 张手牌：副露：条6x3 条6x3 条6x3 条6x3 条6x4 手牌：
+手牌 0 张（应为 2 张，5 个副露），本轮不决策（连续 7 次）
+```
+实时监控 90 秒窗口内同一日志 **35 次**。
+
+#### 根因
+`_poco_settlement_guard()`（任何流程之外的结算兜底）只处理：
+```python
+if scr == SCREEN_SETTLE_CONTINUE:   # 「继续游戏」
+elif scr == SCREEN_BIGSETTLE_INVITE: # 「同意」
+return False                         # ← 其余一律不处理
+```
+**漏了 `SCREEN_SETTLE_JIESUAN`（「结算」按钮）** →
+机器人把大局结算界面当成牌局，把结算面板里展示的胡牌读成
+「5 副露 0 张手牌」（条6x3 x5）→ 每步都判「手牌 0 张，本轮不决策」
+→ 死循环刷屏，谁也不点【结算】。
+
+诊断日志佐证：
+```
+[诊断/请出牌] is_settle_screen=True → False（结算误判？请出牌可见却当结算界面）
+```
+结算界面**已识别到**，但没有任何分支去处理它。
+
+#### 修复
+补 `SCREEN_SETTLE_JIESUAN` 分支，走既有重开局流程（不各台乱点）：
+```python
+elif scr == self.SCREEN_SETTLE_JIESUAN:
+    if poco.button_center("结算", root=root) is not None:
+        sch.report_screen(...)                     # ① 上报（调查员汇总）
+        if not sch.is_restart_mode():
+            sch.begin_restart(...)                 # ② 进入重开局
+        if self._checker_has_no_device(sch):
+            sch.checker_found_settle(...)          # ③ 调查员无设备 → 本机推进
+        return True                                # ④ 本轮结束，别再当牌局识别
+```
+复用 v1.5.71 的 `_checker_has_no_device` 机制，
+由 `_step_settle()` 按随机选出的结算方去点【结算】。
+
+#### 测试
+- 22 文件全 PASS
+- `test_mj_projects` 22 → **23 项**（新增
+  `test_settlement_guard_handles_jiesuan`）
+
+版本号：1.5.75 -> 1.5.76。
+
+---
 ## [1.5.75] - 2026-12-16
 
 ### 修复：报听检查过渡态处理也在死方法里 → 身份上报无限循环、零出牌

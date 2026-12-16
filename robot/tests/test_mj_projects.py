@@ -308,6 +308,22 @@ def test_step_body_handles_baoting_transition():
     assert "_handle_baoting_check_transition" in src,         "_step_body 必须处理报听检查过渡态，否则问询顺序永远设不了"
 
 
+def test_settlement_guard_handles_jiesuan():
+    """兜底保护必须处理「结算」按钮（用户 12-16）。
+
+    故障：`_poco_settlement_guard` 只处理「继续游戏」「同意」，
+    **漏了「结算」** → 机器人把大局结算界面当成牌局：
+    把结算面板展示的胡牌读成「5 副露 0 张手牌」（条6x3 x5），
+    每步都判「手牌 0 张，本轮不决策」→ 死循环刷屏，
+    三台同时卡在「您赢了 / 结算」界面 5 分钟以上，谁也不点【结算】。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._poco_settlement_guard)
+    assert "SCREEN_SETTLE_JIESUAN" in src,         "_poco_settlement_guard 必须处理 SCREEN_SETTLE_JIESUAN（结算按钮）"
+    assert "checker_found_settle" in src,         "结算分支应推进重开局流程（checker_found_settle）"
+
+
 def main():
     tests = [
         test_all_projects_registered,
@@ -332,6 +348,7 @@ def main():
         test_exchange_plan_clears_mixed_suits,
         test_step_inner_calls_try_baoting,
         test_step_body_handles_baoting_transition,
+        test_settlement_guard_handles_jiesuan,
     ]
     failed = 0
     for t in tests:

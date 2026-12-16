@@ -62,3 +62,5 @@ _mon*.py
 _rate*.py
 __s/
 _m5.py
+_rt.py
+_rt_*.txt
