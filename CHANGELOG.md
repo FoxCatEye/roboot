@@ -1,3 +1,32 @@
+## [1.5.73] - 2026-12-16
+
+### 诊断加强：打印 `_need_baoting()` 判定链
+
+v1.5.72 的探针没有输出（探针在 `_try_baoting()` 里，只有
+`_need_baoting()` 为真时才会调用）→ 说明**卡在 `_need_baoting()=False`**。
+
+本次在 `step()` 的报听分支前加一条节流 WARN（10s），直接打印判定链：
+```
+报听未启用：need_baoting=False kb.id='?' impl=True val=True
+effective_rules.baoting=True 规则键数=N
+```
+可一次性看出是三处中哪一处为假：
+- `kb.id` 不是荣昌系 → handler 拿错
+- `rule_flag(baoting)` 返回 False
+- `effective_rules()["baoting"]` 为假
+
+#### 已排除
+- 报听状态下 `detect_screen()` 返回 `playing`（不是 `exchange`），
+  所以 `_check_pre_game_phases()` 不会 `return True` 吞掉流程
+- `PATHS["baojiao"]` 现场命中 1（`BaoJiao2` clickable=True），
+  `button_center("baojiao")=(1588,669)`、`button_center("hu")=(728,794)`
+  → 距离 860px，不触发位置互斥
+
+#### 测试 22 文件全 PASS
+
+版本号：1.5.72 -> 1.5.73。
+
+---
 ## [1.5.72] - 2026-12-16
 
 ### 诊断：报听（报叫）阶段卡死 —— 加探针日志

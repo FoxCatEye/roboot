@@ -5595,6 +5595,39 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #        —— 先查操作（杠/胡），没有就通知下家；
         #           有就执行，执行后再查一次，直到没有操作为止；
         #           全程不主动出牌（报听后游戏自动出牌）。
+        # **诊断**（用户 12-16）：报听阶段卡死但零条报听日志，
+        # 说明 _need_baoting() 为假。这里打印判定链定位原因。
+        try:
+            _nb = self._need_baoting()
+            if not _nb:
+                _rf = "?"
+                try:
+                    from robot.projects import (
+                        get_handler as _gh2,
+                        handler_implements as _hi2,
+                        HandlerContext as _HCx2,
+                    )
+                    _h2 = _gh2(getattr(self.kb, "id", "") or "")
+                    _rf = ("impl=%s val=%r"
+                           % (_hi2(_h2, "rule_flag"),
+                              _h2.rule_flag(_HCx2(self), "baoting")))
+                except Exception as _e2:
+                    _rf = "异常 %s" % _e2
+                _rules = {}
+                try:
+                    _rules = self._effective_rules() or {}
+                except Exception:
+                    _rules = {}
+                self._emit_log_throttled(
+                    "WARN",
+                    "报听未启用：need_baoting=False kb.id=%r %s "
+                    "effective_rules.baoting=%r 规则键数=%d"
+                    % (getattr(self.kb, "id", None), _rf,
+                       _rules.get("baoting"), len(_rules)),
+                    key="baoting_need_diag", interval=10.0)
+        except Exception:
+            pass
+
         if self._need_baoting():
             if not getattr(self, "_baoting", False):
                 if self._try_baoting():
