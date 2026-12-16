@@ -211,6 +211,28 @@ def test_settle_broadcast_skips_circle_wait():
     assert m.get_global_phase() == m.PHASE_SETTLE
 
 
+def test_checker_found_settle_advances_phase():
+    """检查员无设备时由机器人自己推进 check→settle（用户 12-16）。
+
+    故障：调查员（无设备）当检查员时只汇总上报、广播全局状态，
+    **不会执行** `_step_check_screen` 里的「检查员分支」——而把
+    restart_phase 从 check 推到 settle 的代码只在那里。
+    结果：两台非检查员一直等结论、检查员从不给结论
+    → 大局结算界面死锁（实测 12:26 第 8/8 局卡 5 分钟，两台都停在结算界面）。
+    """
+    m = _mk_manager(3)
+    m.begin_restart("r1")
+    assert m.restart_phase() == "check", \
+        "begin_restart 后应停在 check，实际 %s" % m.restart_phase()
+    _np = m.checker_found_settle("r1")
+    assert _np == "settle", \
+        "checker_found_settle 应把阶段推进到 settle，实际 %s" % _np
+    assert m.restart_phase() == "settle", \
+        "restart_phase 应为 settle，实际 %s" % m.restart_phase()
+    # 幂等：重复调用不再改变阶段（多台机器人都会调）
+    assert m.checker_found_settle("r2") == "settle", "重复调用应保持 settle"
+
+
 def main():
     tests = [
         test_begin_restart_enters_check,
@@ -221,6 +243,7 @@ def main():
         test_checker_only_excluded_from_exec,
         test_screen_reports_collected,
         test_settle_broadcast_skips_circle_wait,
+        test_checker_found_settle_advances_phase,
     ]
     failed = 0
     for t in tests:

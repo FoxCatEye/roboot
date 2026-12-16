@@ -1,3 +1,57 @@
+## [1.5.71] - 2026-12-16
+
+### 修复：调查员（无设备）当检查员时，大局结算死锁
+
+#### 现象（实机 12:26，第 8/8 局）
+两台都停在结算界面（「您输了/您赢了」+【查看牌桌】【分享一下】【结算】），
+日志每 5 秒刷：
+```
+[机器人1][庄对] 重开局流程：阶段=check（本机等别人操作/负责点同意）
+[机器人2][庄家] 重开局流程：阶段=check（本机等别人操作/负责点同意）
+```
+调查员 12:26:11 广播「结算中」后**再无动作**，卡了 5 分钟。
+
+#### 根因：推进 check→settle 的代码只在「检查员分支」里
+
+`_step_check_screen` 的结构：
+```
+if not is_checker:            ← 机器人1/2 走这里：只 report_screen 后等待
+    ...
+elif _sc in ("settle_jiesuan", "bigsettle_*"):
+    sch.report_screen(...)    ← 只上报，等调查员驱动
+else:                          ← 检查员分支
+    ... 找不到「继续游戏」→ 判定【结算】→ 推进阶段
+```
+而**调查员（无设备）是检查员**，它走的是 `_step_checker_only`，
+永远进不到 `_step_check_screen` 的检查员分支 →
+`checker_found_settle()` 从没被调用 → `restart_phase` 永远停在 check
+→ 两台非检查员一直等结论 → **死锁**。
+
+#### 修复
+
+**① 新增 `_checker_has_no_device(sch)`**
+检查 `sch._checker` 对应机器人是否 `emulator_indexes` 为空（= 调查员）。
+
+**② 大局结算分支：检查员无设备时由本机推进阶段**
+```python
+elif _sc in ("settle_jiesuan", "bigsettle_invite", "bigsettle_noinvite"):
+    sch.report_screen(...)
+    if self._checker_has_no_device(sch):
+        _np = sch.checker_found_settle(self.robot.id)   # 幂等
+        if _np == "settle":
+            log「检查员无设备（调查员）→ 本机判定【结算】，推进阶段」
+```
+`checker_found_settle` 幂等（`phase != check` 直接返回），
+多台重复调用无害；它会随机选一台当结算方去点【结算】。
+
+#### 测试
+- 22 文件全 PASS
+- `test_restart_flow` 8 → **9 项**（新增 `test_checker_found_settle_advances_phase`：
+  验证 check→settle 推进 + 幂等）
+
+版本号：1.5.70 -> 1.5.71。
+
+---
 ## [1.5.70] - 2026-12-16
 
 ### 修复：换三张必须先选 3 张同花色牌，确定才生效（死循环真正根因）

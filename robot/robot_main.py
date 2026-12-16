@@ -3047,6 +3047,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return True
 
+    def _checker_has_no_device(self, sch) -> bool:
+        """检查员是否**无绑定设备**（调查员）（用户 12-16）。
+
+        调查员只汇总上报、不操作设备，所以它走的是
+        `_step_checker_only`，**永远不会**执行 `_step_check_screen`
+        里的「检查员分支」——而把 restart_phase 从 check 推到 settle
+        的代码只在那里。结果：两台非检查员一直等结论、检查员从不给结论
+        → 大局结算界面死锁（实测 12:26 第 8/8 局卡 5 分钟）。
+        """
+        try:
+            cid = getattr(sch, "_checker", None)
+            if not cid:
+                return False
+            r = (getattr(sch, "_robots", {}) or {}).get(cid)
+            if r is None:
+                return False
+            return not list(getattr(r, "emulator_indexes", None) or [])
+        except Exception:
+            return False
+
     def _try_click_from_devices(self, devices) -> bool:
         """从全设备扫描结果里找可点按钮并点击（检查员执行）。
 
@@ -3288,6 +3308,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     sch.report_screen(self.robot.id, _sc)
                 except Exception:
                     pass
+                # **检查员无设备 → 由本机推进 check→settle**（用户 12-16）
+                # 调查员（无设备）当检查员时只广播全局状态，不会执行
+                # _step_check_screen 的检查员分支 → 没人推进阶段 →
+                # 两台非检查员永远等结论 → 大局结算死锁
+                # （实测 12:26 第 8/8 局卡 5 分钟，两台都停在结算界面）。
+                # checker_found_settle 幂等（phase!=check 时直接返回），
+                # 重复调用无害；它会随机选一台当结算方去点【结算】。
+                try:
+                    if self._checker_has_no_device(sch):
+                        _np = sch.checker_found_settle(self.robot.id)
+                        if _np == "settle":
+                            self._emit_log(
+                                "INFO",
+                                "检查员无设备（调查员）→ 本机判定【结算】，"
+                                "推进重开局阶段 check→settle")
+                except Exception as _e:
+                    logger.debug("[重开局] 推进 settle 失败：%s", _e)
             elif _sc in ("ready", "ready_done"):
                 # 已准备界面 → 上报已点继续游戏（本步已完成）
                 try:
