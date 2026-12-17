@@ -118,6 +118,51 @@ def _new_p():
     return p
 
 
+def _hand_tree(specs):
+    """构造跑得快手牌控件树：specs = [(texture, y), ...]。"""
+    single = {"name": "single", "payload": {}, "children": []}
+    for i, (tex, y) in enumerate(specs):
+        single["children"].append({
+            "name": "bar_%d" % i,
+            "payload": {"pos": [0.1 + i * 0.05, y]},
+            "children": [{"name": "card", "payload": {"texture": tex}}],
+        })
+    node = single
+    # 路径必须与 PATHS["pdk_hand"] 完全一致：
+    # 画布/面板区/PPDKRoomPanel/内容区/game/hands/down/single
+    for nm in ("down", "hands", "game", "内容区", "PPDKRoomPanel",
+               "面板区", "画布"):
+        node = {"name": nm, "payload": {}, "children": [node]}
+    return node
+
+
+def test_raised_small_hand_uses_cached_baseline():
+    """**残局 1~2 张也要能判出提起状态**（用户 12-17 修复）。
+
+    原来 `pdk_raised_cards()` 在 `len(items) < 3` 时直接返回空 →
+    `_pdk_diagnose_raised()` 把"本该提起的牌"判成未提起 → 补点一次
+    **把已提起的牌放回去** → 出牌必然失败 → 牌型被禁用。
+    实测：16:09 机器人1 手牌 A♥ K♣ 出单张 K 时就是这条路径。
+    修复：同一分辨率下学到过基线，就直接拿缓存基线比。
+    """
+    p = _new_p()
+    BASE, RAISED = 0.838467, 0.805133
+    # 先来一局多张牌 → 学到基线
+    assert p.pdk_raised_cards(
+        _hand_tree([("h3", BASE), ("h4", BASE), ("h5", BASE)])) == []
+    # 残局 2 张：h3 已提起、h4 平放 → 必须判出 1 张
+    got = p.pdk_raised_cards(_hand_tree([("h3", RAISED), ("h4", BASE)]))
+    assert len(got) == 1, "2 张手牌里有 1 张提起必须判出来，实际 %d" % len(got)
+    assert got[0][1] == 3, "判出的应是已提起的 3（rank=3），实际 %s" % (got[0],)
+
+
+def test_raised_small_hand_without_baseline_is_blind():
+    """没学到基线时（例如刚启动就只剩 2 张）仍返回空 —— 宁可盲判也不乱点。"""
+    p = _new_p()
+    assert p.pdk_raised_cards(
+        _hand_tree([("h3", 0.805133), ("h4", 0.838467)])) == []
+
+
 def test_raised_majority_detected():
     """**多数牌被提起时判定不能反转**（用户 12-16 死循环根因）。
 
@@ -151,6 +196,8 @@ def main():
         test_three_with_pair_combo,
         test_raised_majority_detected,
         test_raised_all_detected,
+        test_raised_small_hand_uses_cached_baseline,
+        test_raised_small_hand_without_baseline_is_blind,
     ]
     failed = 0
     for t in tests:

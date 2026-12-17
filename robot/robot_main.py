@@ -8370,14 +8370,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         _key = "%s>%s" % (last_side, next_side or "")
         if getattr(self, "_pdk_side_key", None) == _key:
             return
-        _first = getattr(self, "_pdk_side_key", None) is None
         self._pdk_side_key = _key
         try:
-            self._emit_log(
+            # 注意：上家在哪一侧**本来就会随着"谁刚出牌"来回变**
+            # （上家是 left 时下家就是 right，反之亦然），这不是"座位刷新"。
+            # 原来写成【学习】+（座位已刷新）会被误读成下家判定在横跳，
+            # 这里改成中性措辞并加节流（用户 12-17）。
+            self._emit_log_throttled(
                 "INFO",
-                "跑得快【学习】上家在 %s → 下家 = %s%s"
-                % (last_side, next_side or "?",
-                   "" if _first else "（座位已刷新）"))
+                "跑得快：桌面判位 上家=%s 侧 → 下家=%s 侧"
+                % (last_side, next_side or "?"),
+                key="pdk_side_note", interval=15.0)
         except Exception:
             pass
 
@@ -8573,6 +8576,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             extra = got - want          # 提起了不该提的
             missing = want - got        # 该提的没提
             nm = self._pdk_card_name
+
+            # **检测失灵时不要乱点**（用户 12-17）：手牌 ≤2 张又没读到任何
+            # 提起状态 → 分不清该"补点"还是该"放回"，此时再点一下只会把
+            # 已经提起的牌放回去（实测 16:09 机器人1 手牌 A♥ K♣ 就是这样
+            # 越修越坏）。宁可这一轮不纠正，交给下面的连败保护收尾。
+            if not got and len(cards) <= 2:
+                self._emit_log_throttled(
+                    "WARN",
+                    "跑得快：手牌仅 %d 张，提起状态无法判定 → 本轮不纠正"
+                    % len(cards),
+                    key="pdk_raised_blind", interval=8.0)
+                return
 
             # **死循环保护**（用户 12-16）：同一组候选牌连续失败 N 次
             # 说明点击/检测本身坏了（如模拟器没连 adb → 点击静默失败，

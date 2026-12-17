@@ -3241,8 +3241,20 @@ class PocoGameProvider:
             _cached_y = 0.0          # 分辨率变了 → 旧基线作废
         base_y = max(_cur_max, _cached_y)
         self._pdk_base_y = (_key, base_y)
-        # 只有 1~2 张牌时无法判断 → 退化为不检测（返回空）。
+        # **手牌 1~2 张（残局）也要能判断**（用户 12-17 修复）
+        #
+        # 原来这里直接 `return []`（理由："只有 1~2 张牌无法判断"）。
+        # 但残局恰恰是最关键的一手：`_pdk_diagnose_raised()` 拿到空列表后，
+        # 会把**本该提起的牌**判成"未提起" → **补点一次 → 把已经提起的牌
+        # 放回去** → 出牌必然失败 → 连败 2 次后该牌型被禁用。
+        # 实测（16:09 机器人1，手牌 A♥ K♣，出单张 K）正是这条路径。
+        #
+        # 手牌少时没有"多数"可参照，但只要**同一分辨率下曾经学到过基线**
+        # （任何一局打过 ≥3 张牌的回合都会学），直接拿缓存基线比即可。
         if len(items) < 3:
+            if _cached_key == _key and _cached_y > 0:
+                return [(s, r, t, c) for s, r, t, (_x, y), c in items
+                        if _cached_y - y > 0.02]
             return []
         out = []
         for suit, rank, tex, (x, y), center in items:
