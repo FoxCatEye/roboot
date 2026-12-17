@@ -1476,6 +1476,34 @@ class PocoGameProvider:
             pass
         return None
 
+    def pdk_round_no(self, root: Optional[dict] = None):
+        """读**小局进度**（对齐 `AI_robot/_run.py:28-40` 的 `round_no()`）。
+
+        游戏里同一信息有两种写法（实测 12-17）：
+          · 结算面板 tips：`跑得快     第8 / 8局`
+          · 牌桌角落 jushu：`跑得快:8/8`
+        所以不能只认一种格式，这里按 `第?\\s*(\\d+)\\s*[/／]\\s*(\\d+)` 通用匹配。
+
+        Returns: (当前局, 总局) ；读不到返回 (None, None)
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return (None, None)
+        try:
+            for n in self._iter_nodes(root):
+                tx = str((n.get("payload") or {}).get("text") or "")
+                if not tx:
+                    continue
+                m = re.search(r"(\d+)\s*[/／]\s*(\d+)", tx)
+                if not m:
+                    continue
+                cur, tot = int(m.group(1)), int(m.group(2))
+                if 1 <= cur <= tot <= 99:
+                    return (cur, tot)
+        except Exception:
+            pass
+        return (None, None)
+
     def pdk_room_screen(self, root: Optional[dict] = None) -> str:
         """判当前是否在大厅 / 茶馆：返回 `"lobby"` / `"tea"` / `""`。
 

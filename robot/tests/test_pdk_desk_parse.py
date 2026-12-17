@@ -215,6 +215,31 @@ def test_settle_back_can_be_disabled():
     assert (act, c) == (None, None), "allow_back=False 时不应点任何按钮"
 
 
+def _text_tree(*texts):
+    root = {"name": "画布", "payload": {}, "children": []}
+    for t in texts:
+        root["children"].append({"name": "text", "payload": {"text": t}})
+    return root
+
+
+def test_round_no_two_formats():
+    """小局进度两种写法都要认（对齐 AI_robot 的 round_no）。
+
+    结算面板 tips：`跑得快     第8 / 8局`
+    牌桌角落 jushu：`跑得快:8/8`
+    """
+    p = _new_p()
+    assert p.pdk_round_no(_text_tree("跑得快     第8 / 8局")) == (8, 8)
+    assert p.pdk_round_no(_text_tree("跑得快:3/8")) == (3, 8)
+    assert p.pdk_round_no(_text_tree("跑得快:12/12")) == (12, 12)
+
+
+def test_round_no_missing_returns_none():
+    p = _new_p()
+    assert p.pdk_round_no(_text_tree("跑得快", "房间号：111758")) == (None, None)
+    assert p.pdk_round_no({}) == (None, None)
+
+
 def test_raised_majority_detected():
     """**多数牌被提起时判定不能反转**（用户 12-16 死循环根因）。
 
@@ -253,6 +278,8 @@ def main():
         test_settle_back_is_last_resort,
         test_settle_prefers_continue_over_back,
         test_settle_back_can_be_disabled,
+        test_round_no_two_formats,
+        test_round_no_missing_returns_none,
     ]
     failed = 0
     for t in tests:

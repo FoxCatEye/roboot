@@ -336,6 +336,17 @@ class PdkHandler(ProjectHandler):
                     "WARN", "跑得快：手牌识别为 0 张，稍后重试",
                     key="pdk_no_hand", interval=3.0)
                 return None
+            # **小局进度**（逐条对齐 `AI_robot/_run.py:435` 的 `round_no()`）
+            # 只在"进入新的一局"时打一条，便于现场核对进度与大局结束。
+            try:
+                _rnd, _rnd_total = poco.pdk_round_no(root)
+            except Exception:
+                _rnd, _rnd_total = None, None
+            if _rnd is not None and getattr(loop, "_pdk_round_now", None) != _rnd:
+                loop._pdk_round_now = _rnd
+                loop._emit_log(
+                    "INFO", "跑得快：进入第 %d/%d 局"
+                    % (_rnd, _rnd_total or 0))
             # **三种问询状态**（用户 11-12 提供的完整定义）：
             #   lead   首出玩家        → only_ShowCards：只能出牌
             #   follow 接牌-可接       → show_Normal  ：可出牌/不要/提示
@@ -592,6 +603,37 @@ class PdkHandler(ProjectHandler):
 
             # ④ 点【出牌】并验证
             ok = loop._pdk_click_play()
+            if not ok:
+                # **重读状态后重试一次**（逐条对齐 `AI_robot/_run.py:481-489`）
+                #
+                # 连续出牌时，上一手的落牌动画还没结束、牌桌布局还在动 →
+                # 提牌点到的是**旧坐标** → 没提起 → 出牌无效。
+                # 等一拍、**重新读控件树拿新坐标**再重提一次，通常就能成；
+                # 这比"直接进诊断补点"更稳（诊断用的是出牌前的旧快照）。
+                try:
+                    time.sleep(1.2)
+                    _r2 = poco._dump()
+                    _c2 = poco.pdk_hand_cards(_r2) or []
+                    _st2 = poco.pdk_state(_r2)
+                except Exception:
+                    _c2, _st2 = [], ""
+                if _c2 and _st2 in ("lead", "follow"):
+                    try:
+                        # 先把上一手残留的提起放回去，避免叠加成"多选"
+                        _raised = poco.pdk_raised_cards(_r2) or []
+                        if _raised:
+                            loop._pdk_toggle_cards(
+                                [(s, r) for s, r, _t, _c in _raised],
+                                _c2, raise_up=False)
+                            time.sleep(0.2)
+                    except Exception:
+                        pass
+                    loop._emit_log_throttled(
+                        "INFO",
+                        "跑得快：出牌未生效 → 重读状态后按新坐标重试一次",
+                        key="pdk_retry_fresh", interval=4.0)
+                    loop._pdk_toggle_cards(picks, _c2, raise_up=True)
+                    ok = loop._pdk_click_play()
             if ok:
                 loop._emit_log("INFO", "跑得快：出牌成功，问询下家")
                 try:
