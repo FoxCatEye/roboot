@@ -9510,6 +9510,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # ② 只有达到期望张数才轮到出牌（碰/暗杠 -3、明杠 -2、补杠 0）。
         expect = self._expected_hand_size()
         if hand_n != expect:
+            # **手牌区读不到（0 张）→ 多半已回到「准备」界面**（用户 12-17 实测）
+            # 綦江小局结束后停在准备界面（屏幕上有【第1/8局】、hand 路径 0 命中），
+            # 三台都判「手牌 0 张（应为 13 张）」→ 空转 5 分钟、0 次点击。
+            # 这里直接点【准备】进入下一局，不再走 mismatch 计数。
+            if hand_n == 0:
+                try:
+                    _c = (self.poco_game.button_center("准备")
+                          if self.poco_game is not None else None)
+                    _em0 = self._primary_emulator_index()
+                    if _c is not None and _em0 is not None:
+                        if self._click_at(_em0, _c[0], _c[1], times=1,
+                                          device_coord=True):
+                            self._emit_log(
+                                "INFO",
+                                "手牌区不可见 → 点【准备】进入下一局")
+                            self._hand_mismatch_count = 0
+                            return None
+                except Exception as _e_rd:
+                    logger.debug("[准备] 点击异常：%s", _e_rd)
             if self._fix_meld_by_hand_size(hand_n):
                 expect = self._expected_hand_size()
         if hand_n != expect:

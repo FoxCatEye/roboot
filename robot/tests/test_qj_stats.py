@@ -201,6 +201,19 @@ def test_describe_panel_marks_state():
     assert "!" in txt, "有 State 的牌张应带标记，方便核对口径"
 
 
+def test_zero_hand_clicks_ready():
+    """手牌区读不到（0 张）时要点【准备】进下一局，不能死等。
+
+    实测 22:46 綦江：小局结束后停在准备界面（屏幕显示【第1/8局】、hand 路径
+    0 命中），三台都判「手牌 0 张（应为 13 张）」→ 空转 5 分钟、0 次点击。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._decide_and_execute)
+    assert "手牌区不可见" in src, "_decide_and_execute 必须处理 0 张手牌的情况"
+    assert 'button_center("准备")' in src, "0 张手牌时应点【准备】"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -215,6 +228,7 @@ def main():
         test_start_all_hooks_qj_stats,
         test_step_body_has_fanji_fallback,
         test_describe_panel_marks_state,
+        test_zero_hand_clicks_ready,
     ]
     passed = failed = 0
     for t in tests:
