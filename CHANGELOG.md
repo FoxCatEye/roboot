@@ -1,3 +1,39 @@
+## [1.5.101] - 2026-12-17
+
+### 严重：单元测试会覆盖用户的机器人列表 —— 已加隔离并恢复数据
+
+#### 现象（用户 12-17 反馈）
+> 我的机器人怎么只有 2 个了，还改了名字
+
+`config/app_config.json` 的 `ui.robot_list` 从
+`robot_1..4 / 机器人1..4 / 跑得快` 变成了 `robot_5 = "A" / robot_6 = "B"`。
+
+#### 根因（我引入的）
+`RobotManager.save()` 会把机器人列表写进**真实**的 `config/app_config.json`
+（同时写 `config/robot_list_backup.json`），而这两个路径都是**导入时**求值的。
+老测试（`test_decision.py` / `test_melds.py`）在文件头用
+`APP_CONFIG_PATH` / `ROBOT_BACKUP_PATH` 做了隔离，**我新加的几个测试没有**：
+`test_robot_bind.py` 里 `RobotManager(...)` + `add_robot(name="A"/"B",
+project_id="rongchang_mahjong")` → `save()` → 直接把用户的 4 台机器人顶掉。
+（id 变成 robot_5/robot_6 是因为新机器人从已有 id 往后编号。）
+
+#### 修复
+1. **给 5 个新测试补上和老测试同样的隔离头**（在导入项目模块之前设置
+   `APP_CONFIG_PATH` / `ROBOT_BACKUP_PATH` 到临时目录）：
+   `test_robot_bind.py`、`test_pdk_learn.py`、`test_pdk_room.py`、
+   `test_emu_connect.py`、`test_pdk_flow_port.py`。
+2. **恢复用户数据**：从 git 历史（`bcbedde`）取回
+   `robot_1..4 / 机器人1..4 / 跑得快 / 设备 [11] [14] [-1] []`，
+   同时写回 `config/app_config.json` 与 `config/robot_list_backup.json`。
+
+#### 验证
+- 跑完 `robot/tests/` 全部 27 个文件后，对
+  `config/app_config.json` / `config/robot_list_backup.json` 做 md5 比对：
+  **前后完全一致**（"配置文件未被测试改动"）。
+- 恢复后的列表已随本版本提交，重启应用即为 4 台机器人。
+
+**版本号：1.5.100 → 1.5.101**
+
 ## [1.5.100] - 2026-12-17
 
 ### 修复：切换为真机时提示「模拟器 [-1] 已被其他机器人占用」

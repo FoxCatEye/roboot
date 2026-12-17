@@ -1,24 +1,48 @@
 [
   {
-    "id": "robot_5",
-    "name": "A",
-    "project_id": "rongchang_mahjong",
+    "id": "robot_1",
+    "name": "机器人1",
+    "project_id": "pdk_paodekuai",
+    "emulator_indexes": [
+      11
+    ],
+    "dry_run": false,
+    "is_checker_only": false,
+    "confirm_mode": false,
+    "zone": "exec"
+  },
+  {
+    "id": "robot_2",
+    "name": "机器人2",
+    "project_id": "pdk_paodekuai",
+    "emulator_indexes": [
+      14
+    ],
+    "dry_run": false,
+    "is_checker_only": false,
+    "confirm_mode": false,
+    "zone": "exec"
+  },
+  {
+    "id": "robot_3",
+    "name": "机器人3",
+    "project_id": "pdk_paodekuai",
     "emulator_indexes": [
       -1
     ],
     "dry_run": false,
     "is_checker_only": false,
-    "confirm_mode": true,
-    "zone": "standby"
+    "confirm_mode": false,
+    "zone": "exec"
   },
   {
-    "id": "robot_6",
-    "name": "B",
-    "project_id": "rongchang_mahjong",
+    "id": "robot_4",
+    "name": "机器人4",
+    "project_id": "pdk_paodekuai",
     "emulator_indexes": [],
     "dry_run": false,
-    "is_checker_only": false,
-    "confirm_mode": true,
+    "is_checker_only": true,
+    "confirm_mode": false,
     "zone": "standby"
   }
 ]

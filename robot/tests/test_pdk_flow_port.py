@@ -18,6 +18,20 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 
+# --- 测试隔离（**必须在导入项目模块之前**）-----------------------------------
+# `RobotManager.save()` 会把 ui.robot_list 写进**真实**的 config/app_config.json，
+# 备份文件路径也在导入时求值。不隔离的话，跑一次测试就会把用户配好的机器人
+# 列表整个覆盖掉（实测 19:10：用户的 4 台机器人被测试里的 A/B 顶掉）。
+import tempfile as _tempfile
+_TEST_TMP = _tempfile.mkdtemp(prefix="robot_test_")
+os.environ["APP_CONFIG_PATH"] = os.path.join(_TEST_TMP, "app_config.json")
+os.environ["ROBOT_BACKUP_PATH"] = os.path.join(_TEST_TMP,
+                                               "robot_list_backup.json")
+with open(os.environ["APP_CONFIG_PATH"], "w", encoding="utf-8") as _f:
+    _f.write('{"ui": {"robot_list": []}}')
+# ---------------------------------------------------------------------------
+
+
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 
