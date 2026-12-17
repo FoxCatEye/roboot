@@ -2365,6 +2365,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             self._qj_in_settle = True
             self._qj_round_no = int(getattr(self, "_qj_round_no", 0) or 0) + 1
             _hu = bool(poco.qj_is_hu(root))
+            # **口径诊断**（用户 12-17）：把结算面板里鸡牌相关的结构压成一行，
+            # 用来核对「State 到底挂在哪一层」「胡牌者的 HuCard 长什么样」。
+            # 每小局每台只打一条，确认口径后删掉。
+            try:
+                self._emit_log(
+                    "INFO", "綦江统计诊断：%s" % poco.qj_describe_panel(root))
+            except Exception:
+                pass
             sch.report_qj_ji(getattr(self.robot, "id", "") or "",
                              self._qj_round_no, int(_ji), _hu)
             self._emit_log(

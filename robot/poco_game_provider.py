@@ -2477,6 +2477,45 @@ class PocoGameProvider:
             total += self._qj_count_state_cards(n)
         return total
 
+    def qj_describe_panel(self, root: Optional[dict] = None,
+                          limit: int = 60) -> str:
+        """**诊断用**：把小局结算面板里鸡牌相关的结构压成一行文本。
+
+        用来核对「State 到底挂在哪一层」「胡牌者那台的 HuCard 长什么样」。
+        只在綦江 + 统计开启时打一条，别刷屏。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return "root=None"
+        out = []
+        for _tag, _path in (
+                ("Hands", ["Hands"]),
+                ("Card1", ["HuCard", "Card1"]),
+                ("CardJi", ["HuCard", "CardJi"])):
+            try:
+                nodes = self._find_by_path(root, self._QJ_CARDS + _path)
+            except Exception:
+                nodes = []
+            if not nodes:
+                out.append("%s=无" % _tag)
+                continue
+            _items = []
+            for n in nodes:
+                for sub in self._iter_nodes(n):
+                    _nm = str(sub.get("name") or "")
+                    _pl = (sub.get("payload") or {})
+                    _kids = [str((c or {}).get("name") or "")
+                             for c in (sub.get("children") or [])
+                             if isinstance(c, dict)]
+                    if _nm and _nm != "State":
+                        _items.append("%s{%s}%s" % (
+                            _nm, ",".join(_kids[:3]),
+                            "!" if "State" in _kids else ""))
+                    if len(_items) >= limit:
+                        break
+            out.append("%s[%d]=%s" % (_tag, len(nodes), " ".join(_items)))
+        return " | ".join(out)
+
     def qj_is_hu(self, root: Optional[dict] = None) -> bool:
         """本家这一小局是否**胡牌**。
 

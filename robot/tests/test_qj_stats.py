@@ -176,6 +176,14 @@ def test_step_body_has_fanji_fallback():
     assert "fanji" in src, "_step_body 要检查番鸡按钮"
 
 
+def test_describe_panel_marks_state():
+    """诊断输出要能看出每个牌张节点有没有 State 子节点。"""
+    p = _p()
+    txt = p.qj_describe_panel(_tree(hands=2, card1=1, cardji=1))
+    assert "Hands" in txt and "Card1" in txt and "CardJi" in txt
+    assert "!" in txt, "有 State 的牌张应带标记，方便核对口径"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -189,6 +197,7 @@ def main():
         test_toggle_enables_input,
         test_start_all_hooks_qj_stats,
         test_step_body_has_fanji_fallback,
+        test_describe_panel_marks_state,
     ]
     passed = failed = 0
     for t in tests:
