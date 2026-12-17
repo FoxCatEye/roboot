@@ -51,6 +51,9 @@ class _Stub(object):
     def refresh(self):
         pass
 
+    def _end_stats(self):
+        pass
+
 
 def test_finish_graceful_stop_is_idempotent():
     """收尾只能做一次 —— 否则多个定时器同时触发会每秒重复刷屏。"""

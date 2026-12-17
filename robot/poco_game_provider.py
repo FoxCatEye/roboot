@@ -2427,6 +2427,74 @@ class PocoGameProvider:
         return ""
 
 
+    # ---- 綦江麻将：鸡牌统计（用户 12-17）----
+    #
+    # 用户给定路径（小局结算面板，本家视角）：
+    #   手牌：…/OverPanel/内容区/Items/bar_0/Cards/Hands
+    #   胡牌：…/OverPanel/内容区/Items/bar_0/Cards/HuCard/Card1
+    #   **不计**：…/Cards/HuCard/CardJi 下的 State
+    # 计数口径：这些子树里**有 `State` 子节点**的牌张数量。
+    _QJ_CARDS = ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
+                 "房间面板", "OverPanel", "内容区", "Items", "bar_0", "Cards"]
+
+    def _qj_count_state_cards(self, node) -> int:
+        """数子树里「有 `State` 子节点」的牌张数量。"""
+        n = 0
+        try:
+            for sub in self._iter_nodes(node):
+                for ch in (sub.get("children") or []):
+                    if isinstance(ch, dict) and \
+                            str(ch.get("name") or "") == "State":
+                        n += 1
+                        break
+        except Exception:
+            pass
+        return n
+
+    def qj_ji_count(self, root: Optional[dict] = None) -> int:
+        """綦江麻将：本小局的**鸡牌数量**（用户 12-17）。
+
+        = 手牌区（Hands）里"有 State 的牌张" + 胡牌区（HuCard/Card1）里
+          "有 State 的牌张"；**HuCard/CardJi 下的 State 不计**。
+
+        Returns: 鸡牌数；结算面板不存在时返回 **-1**（调用方据此跳过）。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return -1
+        try:
+            _hands = self._find_by_path(root, self._QJ_CARDS + ["Hands"])
+            _card1 = self._find_by_path(
+                root, self._QJ_CARDS + ["HuCard", "Card1"])
+        except Exception:
+            return -1
+        if not _hands and not _card1:
+            return -1
+        total = 0
+        for n in _hands:
+            total += self._qj_count_state_cards(n)
+        for n in _card1:
+            total += self._qj_count_state_cards(n)
+        return total
+
+    def qj_is_hu(self, root: Optional[dict] = None) -> bool:
+        """本家这一小局是否**胡牌**。
+
+        判据：`HuCard/Card1` 子树里**有 `State` 的牌张数 > 0**
+        （`HuCard` 节点本身在没胡时也存在，只是 Card1 里没有牌）。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return False
+        try:
+            for n in self._find_by_path(
+                    root, self._QJ_CARDS + ["HuCard", "Card1"]):
+                if self._qj_count_state_cards(n) > 0:
+                    return True
+            return False
+        except Exception:
+            return False
+
     def ydr_banker_side(self, root: Optional[dict] = None) -> str:
         """判断本机是庄家还是闲家，以及哪个位置是庄。
 

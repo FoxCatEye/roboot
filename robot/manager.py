@@ -178,6 +178,10 @@ class RobotManager:
         self.ydr_recorder = None
         # **报表已生成标记**（用户 11-18）：保证 _ydr_stats_end 幂等
         self._ydr_stats_reported = False
+        # **綦江麻将鸡牌统计记录器**（用户 12-17）：全场共享一个实例，
+        # 按「小局 × 机器人」记账，停止后生成网页报表。
+        self.qj_recorder = None
+        self._qj_stats_reported = False
         # ---- 全局状态（3 种）广播 ----
         # 用户定义：全局状态只有 PLAYING / SETTLE / PREPARE 三种，
         # 同一状态下各机器人的**具体界面**可能不同（有的有按钮，有的没有）。
@@ -3281,9 +3285,87 @@ class RobotManager:
             # 失败时清掉标记，允许下次重试
             self._ydr_stats_reported = False
 
+    # ------------------------------------------------------------------
+    # 綦江麻将：鸡牌统计（用户 12-17）
+    # ------------------------------------------------------------------
+
+    def _qj_stats_begin(self) -> None:
+        """启动时初始化綦江鸡牌统计（只有**项目=綦江 且 勾选统计**才启用）。
+
+        上限：`robot.qj_stats_rounds`，**0 = 不设上限**（直到手动停止）。
+        """
+        self._qj_stats_reported = False
+        try:
+            from config.app_config import get as _cfg_get
+            pid = str(_cfg_get("robot.project_id", "") or "")
+            if pid != "qijiang_mahjong":
+                self.qj_recorder = None
+                return
+            if not bool(_cfg_get("robot.qj_stats_enabled", False)):
+                self.qj_recorder = None
+                return
+            _raw = _cfg_get("robot.qj_stats_rounds", 0)
+            try:
+                rounds = max(0, int(_raw if _raw is not None else 0))
+            except Exception:
+                rounds = 0
+            from robot.stats.qj_stats import QjStatsRecorder
+            ids = [r.id for r in self._robots.values()
+                   if getattr(r, "emulator_indexes", None)
+                   and not getattr(r, "is_checker_only", False)]
+            self.qj_recorder = QjStatsRecorder(max_rounds=rounds)
+            self.qj_recorder.start(ids, rounds)
+            logger.info("[綦江统计] 已开始：%d 台 / 上限=%s",
+                        len(ids), rounds or "不限")
+        except Exception as e:
+            logger.warning("[綦江统计] 初始化失败：%s", e)
+            self.qj_recorder = None
+
+    def report_qj_ji(self, robot_id: str, round_no: int, ji: int,
+                     is_hu: bool = False) -> bool:
+        """某台机器人上报本小局的鸡牌数（调查员记账）。"""
+        rec = getattr(self, "qj_recorder", None)
+        if rec is None or not robot_id:
+            return False
+        ok = rec.record(robot_id, int(round_no), int(ji), bool(is_hu))
+        if ok:
+            logger.info("[綦江统计] %s 第%d局 鸡牌=%d%s",
+                        robot_id, int(round_no), int(ji),
+                        "（胡）" if is_hu else "")
+        return ok
+
+    def qj_stats_should_stop(self) -> bool:
+        rec = getattr(self, "qj_recorder", None)
+        return bool(rec is not None and rec.should_stop())
+
+    def _qj_stats_end(self) -> None:
+        """停止时生成綦江鸡牌统计网页报表（幂等）。"""
+        rec = getattr(self, "qj_recorder", None)
+        if rec is None:
+            return
+        if getattr(self, "_qj_stats_reported", False):
+            logger.debug("[綦江统计] 报表已生成过，跳过重复调用")
+            return
+        self._qj_stats_reported = True
+        try:
+            from robot.stats import qj_stats as _Q
+            rec.finish()
+            rec.save_json(_Q.default_report_path().replace(".html", ".json"))
+            path = _Q.save_html(rec, _Q.default_report_path())
+            if path:
+                logger.info("[綦江统计] 报表已生成：%s", path)
+                _Q.open_in_browser(path)
+            else:
+                self._qj_stats_reported = False
+        except Exception as e:
+            logger.warning("[綦江统计] 生成报表失败：%s", e)
+            self._qj_stats_reported = False
+
     def start_all(self) -> int:
         # **幺地人统计：启动时初始化记录器**（用户 11-17）
         self._ydr_stats_begin()
+        # 綦江麻将鸡牌统计（用户 12-17）
+        self._qj_stats_begin()
         count = 0
         for r in self._robots.values():
             # **未绑定设备的机器人不参与对局**（用户 12-01）。

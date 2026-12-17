@@ -1,0 +1,168 @@
+# -*- coding: utf-8 -*-
+"""綦江麻将鸡牌统计 回归测试（用户 12-17）。
+
+覆盖：
+  ① 鸡牌计数口径：手牌(Hands) + 胡牌(HuCard/Card1) 里"有 State 的牌张"，
+     **HuCard/CardJi 下的 State 不计**；
+  ② 胡牌者标注：本家结算面板出现 HuCard → 判定本家胡；
+  ③ 统计记录器：按「小局 × 机器人」记账、标注胡牌者、上限 0=不限、报表内容。
+
+运行：python robot/tests/test_qj_stats.py
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))))
+
+# --- 测试隔离（**必须在导入项目模块之前**）-----------------------------------
+import tempfile as _tempfile  # noqa: E402
+_TEST_TMP = _tempfile.mkdtemp(prefix="robot_test_")
+os.environ["APP_CONFIG_PATH"] = os.path.join(_TEST_TMP, "app_config.json")
+os.environ["ROBOT_BACKUP_PATH"] = os.path.join(_TEST_TMP,
+                                               "robot_list_backup.json")
+with open(os.environ["APP_CONFIG_PATH"], "w", encoding="utf-8") as _f:
+    _f.write('{"ui": {"robot_list": []}}')
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------- 工具
+def _card(name, has_state=True):
+    ch = [{"name": "State", "payload": {}}] if has_state else []
+    return {"name": name, "payload": {}, "children": ch}
+
+
+def _wrap(inner, path):
+    node = inner
+    for nm in reversed(path):
+        node = {"name": nm, "payload": {}, "children": [node]}
+    return node
+
+
+_QJ = ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
+       "房间面板", "OverPanel", "内容区", "Items", "bar_0", "Cards"]
+
+
+def _tree(hands=0, card1=0, cardji=0, no_hands_state=0):
+    hands_node = {"name": "Hands", "payload": {}, "children": [
+        _card("bar_%d" % i) for i in range(hands)
+    ] + [_card("bar_x%d" % i, has_state=False) for i in range(no_hands_state)]}
+    hucard = {"name": "HuCard", "payload": {}, "children": [
+        {"name": "Card1", "payload": {}, "children": [
+            _card("c%d" % i) for i in range(card1)]},
+        {"name": "CardJi", "payload": {}, "children": [
+            _card("j%d" % i) for i in range(cardji)]},
+    ]}
+    cards = {"name": "Cards", "payload": {}, "children": [hands_node, hucard]}
+    return _wrap(cards, _QJ[:-1])
+
+
+def _p():
+    from robot.poco_game_provider import PocoGameProvider
+    p = PocoGameProvider.__new__(PocoGameProvider)
+    p._screen_w, p._screen_h = 2340, 1080
+    return p
+
+
+# ---------------------------------------------------------------- 用例
+def test_ji_count_hands_and_hu():
+    """手牌 3 张 + 胡牌区 2 张 = 5 张鸡牌。"""
+    p = _p()
+    assert p.qj_ji_count(_tree(hands=3, card1=2)) == 5
+
+
+def test_ji_count_excludes_cardji():
+    """**CardJi 下的 State 不计**（用户明确要求）。"""
+    p = _p()
+    assert p.qj_ji_count(_tree(hands=2, card1=1, cardji=4)) == 3
+
+
+def test_ji_count_ignores_cards_without_state():
+    """没有 State 的牌张不计。"""
+    p = _p()
+    assert p.qj_ji_count(_tree(hands=2, no_hands_state=3)) == 2
+
+
+def test_ji_count_missing_panel_returns_minus1():
+    """结算面板不存在 → -1（调用方据此跳过）。"""
+    p = _p()
+    assert p.qj_ji_count({"name": "画布", "payload": {}, "children": []}) == -1
+
+
+def test_is_hu_by_hucard():
+    """本家结算面板出现 HuCard → 判定本家胡牌。"""
+    p = _p()
+    assert p.qj_is_hu(_tree(hands=2, card1=2)) is True
+    assert p.qj_is_hu(_tree(hands=2)) is False
+
+
+def test_recorder_marks_winner_and_limit():
+    """记录器：按小局记账、标注胡牌者、上限 0=不限。"""
+    from robot.stats.qj_stats import QjStatsRecorder
+    rec = QjStatsRecorder(max_rounds=0)
+    rec.start(["r1", "r2", "r3"], 0)
+    rec.record("r1", 1, 3, False)
+    rec.record("r2", 1, 1, True)          # r2 胡
+    rec.record("r3", 1, 0, False)
+    assert rec.hu_of(1) == "r2", "第 1 局胡牌者应为 r2"
+    assert rec.round_complete(1) is True
+    assert rec.should_stop() is False, "上限 0 不该自动停"
+    assert rec.total_of("r1") == 3
+
+
+def test_recorder_limit_triggers_stop():
+    """上限 2 局 → 完成第 2 局后应停止。"""
+    from robot.stats.qj_stats import QjStatsRecorder
+    rec = QjStatsRecorder(max_rounds=2)
+    rec.start(["r1", "r2"], 2)
+    for rnd in (1, 2):
+        rec.record("r1", rnd, rnd, False)
+        rec.record("r2", rnd, 1, rnd == 1)
+    assert rec.rounds_done() == 2
+    assert rec.should_stop() is True
+
+
+def test_report_html_contains_winner_and_total():
+    """报表要能看出每局鸡牌数、谁胡的、以及合计。"""
+    from robot.stats.qj_stats import QjStatsRecorder, build_html
+    rec = QjStatsRecorder(max_rounds=0)
+    rec.start(["r1", "r2"], 0)
+    rec.record("r1", 1, 4, True)
+    rec.record("r2", 1, 2, False)
+    rec.finish()
+    html = build_html(rec)
+    assert "第 1 局" in html
+    assert "🐔胡" in html, "报表里要标注该局谁胡的"
+    assert "合计" in html and "4 张" in html
+
+
+def main():
+    tests = [
+        test_ji_count_hands_and_hu,
+        test_ji_count_excludes_cardji,
+        test_ji_count_ignores_cards_without_state,
+        test_ji_count_missing_panel_returns_minus1,
+        test_is_hu_by_hucard,
+        test_recorder_marks_winner_and_limit,
+        test_recorder_limit_triggers_stop,
+        test_report_html_contains_winner_and_total,
+    ]
+    passed = failed = 0
+    for t in tests:
+        try:
+            t()
+            print("  [PASS] %s" % t.__name__)
+            passed += 1
+        except AssertionError as e:
+            print("  [FAIL] %s: %s" % (t.__name__, e))
+            failed += 1
+        except Exception as e:
+            print("  [ERROR] %s: %s" % (t.__name__, e))
+            failed += 1
+    print("=" * 40)
+    print("通过 %d / 失败 %d / 总数 %d" % (passed, failed, passed + failed))
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

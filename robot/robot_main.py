@@ -1058,6 +1058,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 try:
                     if self._use_poco and self.poco_game is not None:
                         _gr = self.poco_game._dump()
+                        # **綦江麻将：小局结算 → 上报鸡牌数**（用户 12-17）
+                        # 复用这次 dump，不额外增加一次控件树拉取。
+                        self._qj_try_report(_gr)
                         _gc = (self.poco_game.gps_popup_close_center(_gr)
                                if _gr else None)
                         if _gc is not None:
@@ -2319,6 +2322,49 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         self._mj_role_logged = role
         return True
+
+    def _qj_try_report(self, root) -> None:
+        """綦江麻将：进入**小局结算界面** → 上报本家鸡牌数（用户 12-17）。
+
+        · 同一小局结算期间**只报一次**（离开结算界面后复位）；
+        · 达到设定局数（0 = 不限）→ 自动停止本机器人。
+        """
+        try:
+            if str(getattr(self.kb, "id", "") or "") != "qijiang_mahjong":
+                return
+            sch = getattr(self, "scheduler", None)
+            if sch is None or getattr(sch, "qj_recorder", None) is None:
+                return
+            poco = getattr(self, "poco_game", None)
+            if poco is None or not root:
+                return
+            _scr = poco.detect_screen(root)
+            if _scr not in ("settle_continue", "settle_jiesuan"):
+                self._qj_in_settle = False
+                return
+            if getattr(self, "_qj_in_settle", False):
+                return
+            _ji = poco.qj_ji_count(root)
+            if _ji is None or _ji < 0:
+                return          # 结算面板还没渲染好 → 下一步再读
+            self._qj_in_settle = True
+            self._qj_round_no = int(getattr(self, "_qj_round_no", 0) or 0) + 1
+            _hu = bool(poco.qj_is_hu(root))
+            sch.report_qj_ji(getattr(self.robot, "id", "") or "",
+                             self._qj_round_no, int(_ji), _hu)
+            self._emit_log(
+                "INFO", "綦江统计：第 %d 局 鸡牌 %d 张%s"
+                % (self._qj_round_no, int(_ji),
+                   "（本家胡牌）" if _hu else ""))
+            try:
+                if sch.qj_stats_should_stop():
+                    self._emit_log(
+                        "WARN", "綦江统计：已达设定局数 → 停止本机器人")
+                    self.stop()
+            except Exception:
+                pass
+        except Exception as e:
+            logger.debug("[綦江统计] 上报异常：%s", e)
 
     def _mj_setup_play_order(self, reason: str = "") -> bool:
         """设置麻将默认问询顺序（按庄家身份 + 人数）。

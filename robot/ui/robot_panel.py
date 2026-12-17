@@ -343,6 +343,42 @@ class RobotPanel(QWidget):
         self.cmb_room.setCurrentIndex(0 if _room == 2 else 1)
         self.cmb_room.currentIndexChanged.connect(self._on_room_changed)
         sw_row.addWidget(self.cmb_room)
+        # **綦江麻将：鸡牌统计**（用户 12-17）—— 放在「3房」后面
+        #   勾选 → 每小局有人胡牌后各机器人上报自己手牌的鸡牌数，
+        #   停止后生成网页报表（并标注每局谁胡的）。
+        #   局数 0 = 不设上限（直到手动停止）。
+        self.chk_qj_stats = QCheckBox("统计")
+        self.chk_qj_stats.setToolTip(
+            "綦江麻将鸡牌统计（仅綦江项目生效）\n"
+            "· 每小局有人胡牌后，各机器人上报自己手牌里的鸡牌数\n"
+            "· 停止后生成网页报表，并标注每局是谁胡的\n"
+            "· 局数填 0 = 不设上限（直到手动停止）")
+        try:
+            from config.app_config import get as _cfg_get_qj
+            self.chk_qj_stats.setChecked(
+                bool(_cfg_get_qj("robot.qj_stats_enabled", False)))
+        except Exception:
+            self.chk_qj_stats.setChecked(False)
+        self.chk_qj_stats.toggled.connect(self._on_qj_stats_toggled)
+        sw_row.addWidget(self.chk_qj_stats)
+
+        self.cmb_qj_rounds = QLineEdit()
+        self.cmb_qj_rounds.setMinimumHeight(26)
+        self.cmb_qj_rounds.setFixedWidth(70)
+        try:
+            self.cmb_qj_rounds.setAlignment(_Qt2.AlignCenter)
+        except Exception:
+            pass
+        self.cmb_qj_rounds.setToolTip(
+            "统计到第 N 小局后自动停止；填 0 = 不设上限")
+        try:
+            from config.app_config import get as _cfg_get_qr
+            self.cmb_qj_rounds.setText(
+                str(int(_cfg_get_qr("robot.qj_stats_rounds", 0) or 0)))
+        except Exception:
+            self.cmb_qj_rounds.setText("0")
+        self.cmb_qj_rounds.editingFinished.connect(self._on_qj_rounds_changed)
+        sw_row.addWidget(self.cmb_qj_rounds)
         # 启动时按当前项目刷新房数下拉显隐（cmb_room 已就绪，非綦江项目隐藏 2房/3房）
         self._update_room_visibility()
         # 状态说明：让用户清楚当前是否真的生效
@@ -561,6 +597,40 @@ class RobotPanel(QWidget):
             pass
         self._log_info("统计已%s" % ("启用" if checked else "关闭"))
 
+    def _on_qj_stats_toggled(self, checked: bool) -> None:
+        """綦江「统计」勾选：写配置 + 联动显示局数输入框（用户 12-17）。"""
+        try:
+            from config.app_config import set_val as _cfg_set
+            _cfg_set("robot.qj_stats_enabled", bool(checked))
+        except Exception as e:
+            self._log_error("保存綦江统计开关失败：%s" % e)
+            return
+        try:
+            pid = self.cmb_project.currentData() or ""
+            _show = bool(checked) and pid == "qijiang_mahjong"
+            self.cmb_qj_rounds.setVisible(_show)
+        except Exception:
+            pass
+        self._log_info("綦江统计已%s" % ("启用" if checked else "关闭"))
+
+    def _on_qj_rounds_changed(self) -> None:
+        """綦江统计局数输入：只收非负整数，0 = 不设上限（用户 12-17）。"""
+        try:
+            _txt = (self.cmb_qj_rounds.text() or "").strip()
+            _n = int(_txt) if _txt else 0
+            if _n < 0:
+                _n = 0
+        except Exception:
+            _n = 0
+        self.cmb_qj_rounds.setText(str(_n))
+        try:
+            from config.app_config import set_val as _cfg_set
+            _cfg_set("robot.qj_stats_rounds", int(_n))
+        except Exception as e:
+            self._log_error("保存綦江统计局数失败：%s" % e)
+            return
+        self._log_info("綦江统计局数 = %s" % ("不限" if _n == 0 else _n))
+
     def _on_stats_rounds_changed(self, *args) -> None:
         """局数输入变更：写配置（用户 11-18 改为输入框）。"""
         try:
@@ -611,6 +681,19 @@ class RobotPanel(QWidget):
         try:
             pid = self.cmb_project.currentData() or ""
             is_card = self._is_card_game_project(pid)
+            # **綦江麻将鸡牌统计**（用户 12-17）：只有綦江项目才显示；
+            # 勾选后才显示局数输入框（0 = 不设上限）。
+            _is_qj = (pid == "qijiang_mahjong")
+            _chk_qj = getattr(self, "chk_qj_stats", None)
+            if _chk_qj is not None:
+                _chk_qj.setVisible(_is_qj)
+                _chk_qj.setEnabled(_is_qj)
+            _inp_qj = getattr(self, "cmb_qj_rounds", None)
+            if _inp_qj is not None:
+                _show_qj = bool(_is_qj and _chk_qj is not None
+                                and _chk_qj.isChecked())
+                _inp_qj.setVisible(_show_qj)
+                _inp_qj.setEnabled(_show_qj)
             if is_card:
                 # 跑得快：麻将专属选项隐藏，但显示「AAA为炸弹」
                 for w in ("cmb_room", "lbl_exchange_hint"):
@@ -814,13 +897,8 @@ class RobotPanel(QWidget):
         self._log_info("正在停止 %d 个机器人…" % len(_running))
 
         def _done():
-            # 幺地人统计：停止时生成报表（用户 11-17）
-            try:
-                fn = getattr(self.manager, "_ydr_stats_end", None)
-                if callable(fn):
-                    fn()
-            except Exception as e:
-                logger.debug("[幺地人统计] 停止钩子异常：%s", e)
+            # 停止时生成报表（幺地人 / 綦江鸡牌，均幂等）
+            self._end_stats()
             self._log_info("已停止 %d 个机器人" % len(_running))
             # 线程已确认退出（_poll_stop_done 保证）→ 刷新按钮/状态列
             self.refresh()
@@ -930,6 +1008,16 @@ class RobotPanel(QWidget):
             logger.debug("[幺地人统计] 优雅停止轮询异常：%s", e)
             self._finish_graceful_stop("轮询异常")
 
+    def _end_stats(self) -> None:
+        """停止时收尾所有统计报表（幺地人 / 綦江鸡牌）。"""
+        for _name in ("_ydr_stats_end", "_qj_stats_end"):
+            try:
+                fn = getattr(self.manager, _name, None)
+                if callable(fn):
+                    fn()
+            except Exception as e:
+                logger.debug("[统计] %s 异常：%s", _name, e)
+
     def _finish_graceful_stop(self, reason: str = "") -> None:
         """结束优雅停止：停定时器 + 生成报表。"""
         try:
@@ -947,12 +1035,7 @@ class RobotPanel(QWidget):
         if reason:
             self._log_info("幺地人统计：停止完成（%s）" % reason)
         # 生成报表（幂等，只出一次）
-        try:
-            fn = getattr(self.manager, "_ydr_stats_end", None)
-            if callable(fn):
-                fn()
-        except Exception as e:
-            logger.debug("[幺地人统计] 停止钩子异常：%s", e)
+        self._end_stats()
         QTimer.singleShot(300, self.refresh)
 
     def _on_remove(self) -> None:

@@ -1,3 +1,52 @@
+## [1.6.0] - 2026-12-17
+
+### 新功能：綦江麻将「统计」（鸡牌数）—— 勾选开关 + 网页报表（标注胡牌者）
+
+按用户 12-17 需求实现（参考幺地人统计）。
+
+#### 1) UI：綦江项目「3房」后面新增【统计】
+- 只有**项目 = 綦江麻将**时才显示；
+- 勾选后出现**局数输入框**：
+  · `0` = 不设上限（直到手动停止）
+  · 其他数字 = 统计到第 N 小局后**自动停止**
+  · 自测可填 100
+- 配置项：`robot.qj_stats_enabled` / `robot.qj_stats_rounds`。
+
+#### 2) 上报：进入小局结算界面时，各机器人上报本家鸡牌数
+`RobotLoop._qj_try_report()`（复用每步已有的 Poco dump，不额外拉树）：
+- 仅当项目=綦江且统计已启用；
+- `detect_screen()` 为 `settle_continue` / `settle_jiesuan` 时触发，**每小局只报一次**；
+- 上报 `(小局号, 鸡牌数, 是否本家胡牌)` 给调度器（调查员）。
+
+#### 3) 鸡牌口径（用户给定）
+```
+手牌：…/OverPanel/内容区/Items/bar_0/Cards/Hands
+胡牌：…/OverPanel/内容区/Items/bar_0/Cards/HuCard/Card1
+不计：…/OverPanel/内容区/Items/bar_0/Cards/HuCard/CardJi 下的 State
+```
+= 上述子树里**有 `State` 子节点**的牌张数量
+（`PocoGameProvider.qj_ji_count()`；面板不存在返回 `-1` 表示"还没渲染好"）。
+胡牌者判定：`HuCard/Card1` 里有 State 的牌张 > 0（`qj_is_hu()`）。
+
+#### 4) 报表：停止后生成网页（参考幺地人），并**标注每局谁胡的**
+- `robot/stats/qj_stats.py`：`QjStatsRecorder`（小局 × 机器人记账、上限判定）
+  + `build_html()`（表格：每局鸡牌数、胡牌者标 🐔胡、末行合计含"胡 N 次"）；
+- 停止时 `manager._qj_stats_end()` 生成 `logs/qj_stats_<时间>.html`（同时存一份 json）
+  并自动打开浏览器；与幺地人报表一样**幂等**（只出一次）。
+- `robot_panel._end_stats()` 统一收尾（幺地人 + 綦江）。
+
+#### 5) 达到上限自动停止
+`manager.qj_stats_should_stop()` 为真时，机器人各自 `stop()`。
+
+#### 验证
+- 新增 `robot/tests/test_qj_stats.py`：**8 项全通过**
+  （手牌+胡牌计数、**CardJi 不计**、无 State 不计、面板缺失返回 -1、
+   胡牌者判定、记录器上限 0=不限、达上限应停止、报表含胡牌标记与合计）。
+- `robot/tests/` 全部 40 个测试文件：配置文件 md5 前后一致；
+  7 个 HEAD 上本来就失败的用例与本次无关。
+
+**版本号：1.5.107 → 1.6.0**
+
 ## [1.5.107] - 2026-12-17
 
 ### 修复：问询顺序在「执行区不完整」时仍然生成不了 → 牌局零出牌（接着 1.5.106）
