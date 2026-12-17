@@ -1105,8 +1105,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             if (str(getattr(self.kb, "id", "") or "")
                                     == "qijiang_mahjong"
                                     and self.poco_game.button_center(
-                                        "fanji", root=_gr) is not None):
+                                        "fanji", root=_gr) is not None
+                                    and not getattr(self, "_fanji_done", False)):
                                 if self._run_fanji_flow():
+                                    # 幂等：点完置标记，下一小局回到牌局再复位
+                                    self._fanji_done = True
                                     return None
                         except Exception as _e_fj:
                             logger.debug("[番鸡] 兜底检查异常：%s", _e_fj)
@@ -6056,6 +6059,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 hand_n = len(snapshot.hand or [])
         except Exception:
             hand_n = len(snapshot.hand or [])
+        # 回到牌局（看得到手牌）→ 允许下一小局再点番鸡
+        if hand_n > 0:
+            self._fanji_done = False
         expect = self._expected_hand_size()
         if hand_n != expect:
             # 张数对不上时先尝试按实测张数校正副露类型（识别错牌种的兜底），
