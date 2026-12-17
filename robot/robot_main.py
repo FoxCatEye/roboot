@@ -8207,6 +8207,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 self._pdk_clear_banned("新一局")
             except Exception:
                 pass
+            # 新一局 → 清空手牌数上报（下家张数重新开始记）
+            try:
+                _sch_hc = getattr(self, "scheduler", None)
+                if _sch_hc is not None:
+                    _sch_hc.pdk_clear_hand_counts()
+            except Exception:
+                pass
             sch = getattr(self, "scheduler", None)
             if sch is not None:
                 # 标记本局结束：让所有机器人停止出牌问询，转结算流程
@@ -8350,6 +8357,29 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._pdk_banned_kinds = set()
         self._pdk_fail_kind = None
         self._pdk_fail_n = 0
+
+    def _pdk_note_next_side(self, last_side, next_side) -> None:
+        """记录「上家在哪一侧 → 下家在哪一侧」，**变化时**打 [学习] 日志。
+
+        座位顺序不固定（房间重排/掉线重进都会换位），所以下家不能硬编码成
+        right：上家在 left 时下家在 right，反之亦然。这里只做「变化可见」，
+        方便日志核对（对齐参考实现 `AI_robot/_run.py:395-417` 的 [学习] 行）。
+        """
+        if not last_side:
+            return
+        _key = "%s>%s" % (last_side, next_side or "")
+        if getattr(self, "_pdk_side_key", None) == _key:
+            return
+        _first = getattr(self, "_pdk_side_key", None) is None
+        self._pdk_side_key = _key
+        try:
+            self._emit_log(
+                "INFO",
+                "跑得快【学习】上家在 %s → 下家 = %s%s"
+                % (last_side, next_side or "?",
+                   "" if _first else "（座位已刷新）"))
+        except Exception:
+            pass
 
     def _pdk_choose_play(self, cards, last):
         """选择要出的牌（**最小代价策略**，用户 11-13 第①②点）。

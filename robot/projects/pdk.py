@@ -68,36 +68,79 @@ class PdkHandler(ProjectHandler):
                     opp = [v for k, v in cnt.items() if k != "down"]
                     if opp:
                         ectx["opp_min_count"] = min(opp)
-                    # **下家剩牌数**（用户 12-02）：跑得快里下家 = right
-                    # 下家只剩 1 张时，单牌必须出最大（否则他直接走掉）
+                    # **下家剩牌数**（用户 12-02 / 12-17，动态判定）
                     #
-                    # **2 人局回退**（用户 12-16/12-17）：2 人局时下家同时也是
-                    # 上家（唯一对手），剩牌数可能只挂在 left 上 → 只读 right
-                    # 会取不到 next_count → 「下家剩 1 张必出最大」硬规则静默
-                    # 失效 → 打出小牌直接放对手走。
-                    # 注意：`robot_main._pdk_choose_play` 里也有一段同样的回退，
-                    # 但 handler 优先且返回非 None 就直接 return，那段是**死代码**；
-                    # 真正生效的是这里。
+                    # 下家 = **上家的对侧**（3 人局）：牌桌上「上家出的牌」显示在
+                    # 左家位（left）时，下家就是右家位（right），反之亦然。
+                    # 2 人局：下家 = 唯一对手（right，取不到再退 left）。
+                    #
+                    # 原来**硬编码「下家 = right」**，座位一换就指错人：
+                    # 实测把 15 张的那台当成下家，漏掉真正报单的对手
+                    # → 「下家剩 1 张必须出最大单张」静默失效
+                    # → 出小牌被游戏直接拒绝（表现为「点击没生效」）。
+                    # 参考实现用「X 出牌后下一个被问询的人 = X 的下家」动态学习
+                    # （`AI_robot/_run.py:395-417`），`step()` 里会打 [学习] 日志。
                     try:
-                        _n_right = cnt.get("right")
                         _n_left = cnt.get("left")
+                        _n_right = cnt.get("right")
                         try:
                             _pc = int(loop._pdk_player_count())
                         except Exception:
                             _pc = 3
-                        if _n_right is not None and int(_n_right) > 0:
-                            ectx["next_count"] = int(_n_right)
-                        elif _pc <= 2 and _n_left is not None:
-                            ectx["next_count"] = int(_n_left)
-                            if int(_n_left) <= 1:
+                        _side = ""
+                        try:
+                            _side, _scards = poco.pdk_last_play_on_desk(
+                                root, player_count=max(2, _pc))
+                        except Exception:
+                            _side, _scards = None, []
+                        if _pc <= 2:
+                            _next_side = "right"
+                        else:
+                            _next_side = {"left": "right",
+                                          "right": "left",
+                                          "down": "right"}.get(_side or "",
+                                                               "right")
+                        _n = cnt.get(_next_side)
+                        if _n is None and _pc <= 2:
+                            # 2 人局：唯一对手的剩牌数可能只挂在 left 上
+                            _n, _next_side = _n_left, "left"
+                        if _n is None and _n_right is not None:
+                            _n, _next_side = _n_right, "right"
+                        # ① **学到的下家**（robot_id + 它上报的张数）最可信：
+                        #    座位重排后「上家对侧」也可能算错，而学到的映射
+                        #    是**观测到的事实**（X 出牌后下一个被问询的人）。
+                        _learned_id, _learned_n = "", None
+                        try:
+                            _sch_n = getattr(loop, "scheduler", None)
+                            if _sch_n is not None:
+                                _learned_id = str(_sch_n.pdk_next_of(
+                                    getattr(getattr(loop, "robot", None),
+                                            "id", "") or "") or "")
+                                if _learned_id:
+                                    _learned_n = _sch_n.pdk_hand_count(
+                                        _learned_id)
+                        except Exception:
+                            _learned_n = None
+                        if _learned_n is not None and int(_learned_n) >= 1:
+                            _n = int(_learned_n)
+                            ectx["next_robot"] = _learned_id
+                            ectx["next_side"] = "learned:%s" % _learned_id
+                        elif _n is not None:
+                            ectx["next_side"] = _next_side
+                        if _n is not None:
+                            ectx["next_count"] = int(_n)
+                            try:
+                                loop._pdk_note_next_side(_side, _next_side)
+                            except Exception:
+                                pass
+                            if int(_n) <= 1:
                                 loop._emit_log_throttled(
                                     "INFO",
-                                    "跑得快：2人局下家(=上家)剩%d张 "
-                                    "→ 按硬规则必须出最大"
-                                    % int(_n_left),
+                                    "跑得快：下家（%s）剩 %d 张 → "
+                                    "按硬规则必须出最大"
+                                    % (ectx.get("next_robot") or _next_side,
+                                       int(_n)),
                                     key="pdk_next_bidan", interval=3.0)
-                        elif _n_right is not None:
-                            ectx["next_count"] = int(_n_right)
                     except Exception:
                         pass
                     # 记牌器 = 另外两家的手牌分布（各自视角）
@@ -290,6 +333,39 @@ class PdkHandler(ProjectHandler):
             _st = poco.pdk_state(root)
             _st_name = {"lead": "首出", "follow": "接牌-可接",
                         "cannot": "接牌-不可接"}.get(_st, _st)
+            # **动态学习下家**（用户 12-17，对齐参考实现 `_run.py:395-417`）
+            #
+            # 座位顺序**不固定**（房间重排、掉线重进都会换位），
+            # 硬编码「下家 = right」会指错人 → 漏掉真正报单的对手。
+            # 学的方法：**X 出牌成功后，下一个被问询（follow/cannot）的
+            # 机器人就是 X 的下家**。本机此刻正被问询 → 本机就是 X 的下家。
+            try:
+                _sch_l = getattr(loop, "scheduler", None)
+                if _sch_l is not None and _st in ("follow", "cannot"):
+                    _last_by = str(_sch_l.pdk_last_player() or "")
+                    _my_id = str(getattr(getattr(loop, "robot", None),
+                                         "id", "") or "")
+                    if _last_by and _my_id and _last_by != _my_id:
+                        _gen = int(_sch_l.pdk_turn_gen())
+                        if getattr(loop, "_pdk_learn_gen", -1) != _gen:
+                            loop._pdk_learn_gen = _gen
+                            if _sch_l.pdk_learn_next(_last_by, _my_id):
+                                loop._emit_log(
+                                    "INFO",
+                                    "跑得快【学习】%s 的下家 = %s（座位已刷新）"
+                                    % (_last_by, _my_id))
+            except Exception as _le:
+                logger.debug("[跑得快] 学习下家异常：%s", _le)
+            # **上报本机手牌数**（用户 12-17）：学到的「下家」要真正可用，
+            # 就得让别人能从调度器读到我的张数（参考实现是一进程握两家牌）。
+            try:
+                _sch_h = getattr(loop, "scheduler", None)
+                if _sch_h is not None:
+                    _sch_h.pdk_set_hand_count(
+                        str(getattr(getattr(loop, "robot", None), "id", "") or ""),
+                        len(cards))
+            except Exception:
+                pass
             loop._emit_log(
                 "INFO", "跑得快：轮到本机（%s），手牌 %d 张：%s"
                 % (_st_name, len(cards),

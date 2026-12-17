@@ -512,6 +512,9 @@ class RobotManager:
             if str(getattr(self, "_pdk_room_id", "") or "") == _rid:
                 return
             self._pdk_room_id = _rid
+            # 换房间 → 座位可能整体重排，之前学到的下家映射作废
+            self._pdk_next = {}
+            self._pdk_hands = {}
         logger.info("[跑得快] 房间号 = %s（%s 建房）", _rid, by_robot or "-")
 
     def pdk_clear_room_id(self) -> None:
@@ -529,6 +532,81 @@ class RobotManager:
         except Exception:
             _pool = []
         return _pool[0] if _pool else ""
+
+    # ---- 跑得快：动态学习下家（用户 12-17）----
+    #
+    # 座位顺序**不固定**：房间重排、有人掉线重进都会换位，
+    # 硬编码「下家 = right」会指错人 —— 实测把 15 张的那台当成下家，
+    # 漏掉真正报单的对手 → 出小牌被游戏直接拒绝。
+    #
+    # 学的方法（对齐参考实现 `AI_robot/_run.py:395-417`）：
+    #   **X 出牌成功后，下一个被问询（follow/cannot）的机器人就是 X 的下家。**
+    def pdk_turn_gen(self) -> int:
+        """问询轮次号（每有一手牌上桌 +1），用于「同一轮只学一次」。"""
+        with self._turn_lock:
+            return int(getattr(self, "_pdk_turn_gen", 0))
+
+    def pdk_next_of(self, player: str) -> str:
+        """学到的 `player` 的下家 robot_id；未知返回 ""。"""
+        with self._turn_lock:
+            _m = getattr(self, "_pdk_next", None) or {}
+            return str(_m.get(str(player or ""), "") or "")
+
+    def pdk_learn_next(self, player: str, nxt: str) -> bool:
+        """记录「player 的下家 = nxt」。返回 True 表示学到了新信息。"""
+        _p, _n = str(player or ""), str(nxt or "")
+        if not _p or not _n or _p == _n:
+            return False
+        with self._turn_lock:
+            _m = getattr(self, "_pdk_next", None)
+            if _m is None:
+                _m = {}
+                self._pdk_next = _m
+            _old = str(_m.get(_p, "") or "")
+            if _old == _n:
+                return False
+            _m[_p] = _n
+        if _old:
+            logger.info("[跑得快][学习] %s 的下家 %s → %s（座位已刷新）",
+                        _p, _old, _n)
+        else:
+            logger.info("[跑得快][学习] %s 的下家 = %s", _p, _n)
+        return True
+
+    def pdk_clear_next(self) -> None:
+        """清空下家映射（换房间时座位可能整体重排）。"""
+        with self._turn_lock:
+            self._pdk_next = {}
+
+    def pdk_set_hand_count(self, robot_id: str, n: int) -> None:
+        """上报本机剩余手牌数（供别人算「下家剩几张」用）。
+
+        参考实现是一个进程同时握着两家的手牌；本应用每台只看得见自己，
+        所以要让「学到的下家」真正可用，必须把张数上报到调度器。
+        """
+        try:
+            _rid = str(robot_id or "")
+            if not _rid:
+                return
+            with self._turn_lock:
+                _m = getattr(self, "_pdk_hands", None)
+                if _m is None:
+                    _m = {}
+                    self._pdk_hands = _m
+                _m[_rid] = int(n)
+        except Exception:
+            pass
+
+    def pdk_hand_count(self, robot_id: str):
+        """取某台上报的手牌数；没上报过返回 None。"""
+        with self._turn_lock:
+            _m = getattr(self, "_pdk_hands", None) or {}
+            return _m.get(str(robot_id or ""))
+
+    def pdk_clear_hand_counts(self) -> None:
+        """清空手牌数上报（新一局/换房间）。"""
+        with self._turn_lock:
+            self._pdk_hands = {}
 
     @property
     def pdk_step_lock(self):
