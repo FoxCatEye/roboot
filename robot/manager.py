@@ -953,6 +953,16 @@ class RobotManager:
                 # 超过 12 秒还没结果 → 按「无人报听」继续，宁可少一次报听
                 # 也不能整局卡死。
                 _ts = float(getattr(self, "_baoting_check_ts", 0.0) or 0.0)
+                if not _ts:
+                    # **超时兜底的计时器可能压根没启动**（用户 12-17 实测）：
+                    # `_baoting_check_pending` 为真但 `_baoting_check_ts` 是 0
+                    # （没走过 `begin_baoting_check()`）→ 原来 `if _ts and ...`
+                    # 永远不成立 → 这里每步 `return` → 顺序永远设不上，
+                    # 上层每秒刷「麻将默认问询顺序已设置」（19:36 綦江麻将）。
+                    # 第一次进来就补一个起始时间戳，让 12 秒兜底真正生效。
+                    self._baoting_check_ts = time.time()
+                    logger.info("报听检查缺少起始时间戳 → 补记，%d 秒后兜底",
+                                12)
                 if _ts and (time.time() - _ts) > 12.0:
                     self._baoting_check_pending = False
                     _pending = False

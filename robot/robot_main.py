@@ -2305,6 +2305,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[报听检测] 异常：%s", _e)
             return False
 
+    def _mj_role_log_once(self, role: str) -> bool:
+        """身份上报日志**按身份去重**（用户 12-17）。
+
+        实测 19:36 綦江麻将：4 台机器人每秒各刷一条
+        「麻将默认问询顺序已设置（启动时收齐身份，身份=dealer/up/up2/down）」。
+        原因是 `scheduler.report_mj_role()` 只要记下身份就返回 True，
+        而 `_default_play_order` 迟迟没被设上 → 调用方以为"刚设置成功"，
+        每步都打一条。这里按身份变化去重，同一个身份只打一次。
+        """
+        _last = getattr(self, "_mj_role_logged", None)
+        if _last == role:
+            return False
+        self._mj_role_logged = role
+        return True
+
     def _mj_setup_play_order(self, reason: str = "") -> bool:
         """设置麻将默认问询顺序（按庄家身份 + 人数）。
 
@@ -2336,7 +2351,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 上报身份（用户 12-07）：报听有无改由庄家本机检测「请出牌」决定
             # （见 _handle_baoting_check_transition），此处只上报身份。
             _ok = sch.report_mj_role(self.robot.id, _role)
-            if _ok:
+            if _ok and self._mj_role_log_once(_role):
                 self._emit_log(
                     "INFO",
                     "麻将默认问询顺序已设置（%s，身份=%s）"
@@ -2386,7 +2401,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if not _role:
                 return False
             _ok = sch.report_mj_role(self.robot.id, _role)
-            if _ok:
+            if _ok and self._mj_role_log_once(_role):
                 self._emit_log(
                     "INFO",
                     "麻将默认问询顺序已设置（启动时收齐身份，身份=%s）"
