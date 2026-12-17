@@ -1706,7 +1706,8 @@ class RobotManager:
             # 否则 _ready_state 保留上一局的 True → mark_ready 立刻
             # 判定"全部已准备"，但其他机器人的 _ready_done_flag 没重置
             # → 它们仍等在准备界面 → 全场死锁。
-            self._ready_state = {rid: False for rid in self._exec}
+            _need0 = self._participants()
+            self._ready_state = {rid: False for rid in _need0}
             self._ready_done = set()
             for rid in list(self._exec):
                 rob = self._robots.get(rid)
@@ -2478,7 +2479,7 @@ class RobotManager:
         """
         with self._notify_cv:
             self._dingque_done.add(robot_id)
-            need = set(self._exec) or {robot_id}
+            need = self._participants() or {robot_id}
             left = need - self._dingque_done
             if left:
                 self._notify_gen += 1
@@ -2497,7 +2498,7 @@ class RobotManager:
         """
         with self._notify_cv:
             self._exchange_done.add(robot_id)
-            need = set(self._exec) or {robot_id}
+            need = self._participants() or {robot_id}
             left = need - self._exchange_done
             if left:
                 self._notify_gen += 1
@@ -2513,6 +2514,21 @@ class RobotManager:
     # 全局准备状态标识
     # ------------------------------------------------------------------
 
+    def _participants(self) -> set:
+        """**参与对局的机器人**（用户 12-17）。
+
+        判据：**绑定了设备、且不是调查员**。`_exec` 可能只含一部分机器人
+        （其余在待命区），用它判"全体是否已准备"会失真 —— 实测 23:04：
+        `_exec={robot_2}` → 「全部已准备（1/1）」→ 重置 → 无限循环，牌局不动。
+        """
+        try:
+            ids = {r.id for r in self._robots.values()
+                   if getattr(r, "emulator_indexes", None)
+                   and not getattr(r, "is_checker_only", False)}
+        except Exception:
+            ids = set()
+        return ids or set(self._exec)
+
     def reset_ready_state(self, reason: str = "") -> None:
         """进入小局结算界面 → 所有玩家准备状态置为**未准备**。
 
@@ -2520,14 +2536,15 @@ class RobotManager:
         全场就该统一为"未准备"，然后各机各自点自己的按钮。
         """
         with self._notify_cv:
-            self._ready_state = {rid: False for rid in self._exec}
+            _need0 = self._participants()
+            self._ready_state = {rid: False for rid in _need0}
             self._ready_done = set()
             self._exchange_done = set()
             self._dingque_done = set()
             self._notify_gen += 1
             self._notify_cv.notify_all()
         logger.info("准备状态重置为未准备（%d 个机器人）%s",
-                    len(self._exec), ("：" + reason) if reason else "")
+                    len(_need0), ("：" + reason) if reason else "")
 
     def mark_ready(self, robot_id: str) -> bool:
         """标记某机器人**已准备**（点了「继续游戏」或「准备」）。
@@ -2536,7 +2553,7 @@ class RobotManager:
         """
         with self._notify_cv:
             self._ready_state[robot_id] = True
-            need = set(self._exec) or {robot_id}
+            need = self._participants() or {robot_id}
             done = set(rid for rid, ok in self._ready_state.items() if ok)
             left = need - done
             if left:
@@ -2633,7 +2650,7 @@ class RobotManager:
                     self._ask_circle_seen = set()
                 return len(self._ready_done) >= len(set(self._exec))
             self._ready_done.add(robot_id)
-            need = set(self._exec) or {robot_id}
+            need = self._participants() or {robot_id}
             if need - self._ready_done:
                 self._notify_gen += 1
                 self._notify_cv.notify_all()

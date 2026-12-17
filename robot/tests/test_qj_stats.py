@@ -214,6 +214,25 @@ def test_zero_hand_clicks_ready():
     assert 'button_center("准备")' in src, "0 张手牌时应点【准备】"
 
 
+def test_ready_uses_participants_not_exec():
+    """准备阶段要按"有设备且非调查员"算全体，不能用可能残缺的 _exec。
+
+    实测 23:04：_exec={robot_2} → 「全部已准备（1/1）」→ 重置 → 无限循环。
+    """
+    from robot.knowledge_base import KnowledgeBase
+    from robot.manager import RobotManager
+    m = RobotManager(knowledge_base=KnowledgeBase())
+    for _i in (11, 12, 14):
+        m.add_robot(name="R%s" % _i, project_id="qijiang_mahjong",
+                    emulator_indexes=[_i])
+    _ids = [r.id for r in m.list_robots()]
+    m._exec = [_ids[1]]                      # 残缺的执行区
+    assert m._participants() == set(_ids),         "参与对局应是有设备且非调查员的全部机器人"
+    assert m.mark_ready(_ids[0]) is False, "只准备 1 台不该算全体就绪"
+    assert m.mark_ready(_ids[1]) is False
+    assert m.mark_ready(_ids[2]) is True, "三台都准备才算全体就绪"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -229,6 +248,7 @@ def main():
         test_step_body_has_fanji_fallback,
         test_describe_panel_marks_state,
         test_zero_hand_clicks_ready,
+        test_ready_uses_participants_not_exec,
     ]
     passed = failed = 0
     for t in tests:
