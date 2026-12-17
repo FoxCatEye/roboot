@@ -845,6 +845,19 @@ class RobotPanel(QWidget):
     def _start_graceful_stop(self) -> None:
         """启动优雅停止：打完当前局再停，最长 30 秒。"""
         _GRACE_SEC = 30.0
+        # **先收掉上一轮定时器**（用户 12-17）：连续点几次【停止】会创建多个
+        # QTimer，而 `_finish_graceful_stop()` 只停得掉 `self._graceful_timer`
+        # 指向的那一个 → 旧定时器永远在跑 → 每秒刷一条
+        # 「幺地人统计：停止完成（全部机器人已停止）」直到关程序
+        # （实测 19:27:23 起连刷十几条不停）。
+        try:
+            _old = getattr(self, "_graceful_timer", None)
+            if _old is not None:
+                _old.stop()
+                self._graceful_timer = None
+        except Exception:
+            pass
+        self._graceful_done = False
         self._log_info("幺地人统计：打完当前局后停止（最长等 %.0f 秒）" % _GRACE_SEC)
         n = 0
         for robot in self.manager.list_robots():
@@ -888,6 +901,16 @@ class RobotPanel(QWidget):
     def _poll_graceful_stop(self) -> None:
         """轮询优雅停止状态。"""
         import time as _t
+        # **只让"当前"这个定时器继续跑**（用户 12-17）：本方法由 QTimer 的
+        # timeout 触发，用 `sender()` 停掉**触发它的那一个**，这样即使历史上
+        # 残留过多个定时器，也不会留下永远刷屏的僵尸定时器。
+        try:
+            _snd = self.sender()
+            if _snd is not None and _snd is not getattr(
+                    self, "_graceful_timer", None):
+                _snd.stop()
+        except Exception:
+            pass
         try:
             running = [r for r in self.manager.list_robots()
                        if self._is_running(r)]
@@ -916,6 +939,11 @@ class RobotPanel(QWidget):
                 self._graceful_timer = None
         except Exception:
             pass
+        # **只收尾一次**（用户 12-17）：多个定时器同时触发时，
+        # 原来会每秒重复打一条「停止完成」+ 重复跑报表钩子。
+        if getattr(self, "_graceful_done", False):
+            return
+        self._graceful_done = True
         if reason:
             self._log_info("幺地人统计：停止完成（%s）" % reason)
         # 生成报表（幂等，只出一次）

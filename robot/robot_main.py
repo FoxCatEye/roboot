@@ -11286,6 +11286,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         (1426,1006) 点到了底部）。
         """
         times = max(1, int(times))
+        # **已请求停止 → 不再点击**（用户 12-17）：
+        # 「优雅停止超时，强制停止剩余 N 个机器人」之后 3 秒还能看到
+        # 「幺地人：已点击【过】」（实测 19:27:20 强制停止 → 19:27:23 仍在点）。
+        # 停止是"当前这一步做完才退"，加这道闸就能立刻收手。
+        if getattr(self, "_stop_requested", False):
+            return False
         em = self.emulator_manager
         if em is None:
             return False
