@@ -162,6 +162,20 @@ def test_start_all_hooks_qj_stats():
     assert "_qj_stats_begin" in src,         "_on_start_all 必须调用 manager._qj_stats_begin()"
 
 
+def test_step_body_has_fanji_fallback():
+    """胡牌后的「番鸡」按钮必须有**每步兜底**检查（用户 12-17 实测 21:17 卡死）。
+
+    綦江胡牌后游戏弹出番鸡按钮，必须点它才进小局结算；
+    原来只在少数分支调 `_run_fanji_flow()`，走不到就永久卡住
+    （三台都在「暂未轮到我出牌」空转、0 次点击）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._step_body)
+    assert "_run_fanji_flow" in src, "_step_body 必须有番鸡兜底调用"
+    assert "fanji" in src, "_step_body 要检查番鸡按钮"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -174,6 +188,7 @@ def main():
         test_report_html_contains_winner_and_total,
         test_toggle_enables_input,
         test_start_all_hooks_qj_stats,
+        test_step_body_has_fanji_fallback,
     ]
     passed = failed = 0
     for t in tests:

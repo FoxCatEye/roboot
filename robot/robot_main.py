@@ -1058,6 +1058,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 try:
                     if self._use_poco and self.poco_game is not None:
                         _gr = self.poco_game._dump()
+                        # **番鸡兜底**（用户 12-17 实测 21:17 卡死）
+                        # 綦江麻将胡牌后游戏弹出「番鸡」按钮，**必须点它**才会
+                        # 进入小局结算；原来只有少数分支会调 `_run_fanji_flow()`，
+                        # 一旦走不到就永久卡在番鸡界面（三台都在
+                        # 「暂未轮到我出牌」空转，0 次点击）。
+                        # 这里改成**每步先看一眼**：只要番鸡按钮在，就点。
+                        try:
+                            if (str(getattr(self.kb, "id", "") or "")
+                                    == "qijiang_mahjong"
+                                    and self.poco_game.button_center(
+                                        "fanji", root=_gr) is not None):
+                                if self._run_fanji_flow():
+                                    return None
+                        except Exception as _e_fj:
+                            logger.debug("[番鸡] 兜底检查异常：%s", _e_fj)
                         # **綦江麻将：小局结算 → 上报鸡牌数**（用户 12-17）
                         # 复用这次 dump，不额外增加一次控件树拉取。
                         self._qj_try_report(_gr)
