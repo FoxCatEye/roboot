@@ -2,19 +2,17 @@
   {
     "id": "robot_1",
     "name": "机器人1",
-    "project_id": "pdk_paodekuai",
-    "emulator_indexes": [
-      11
-    ],
+    "project_id": "yaodiren",
+    "emulator_indexes": [],
     "dry_run": false,
     "is_checker_only": false,
     "confirm_mode": false,
-    "zone": "exec"
+    "zone": "standby"
   },
   {
     "id": "robot_2",
     "name": "机器人2",
-    "project_id": "pdk_paodekuai",
+    "project_id": "yaodiren",
     "emulator_indexes": [
       14
     ],
@@ -26,7 +24,7 @@
   {
     "id": "robot_3",
     "name": "机器人3",
-    "project_id": "pdk_paodekuai",
+    "project_id": "yaodiren",
     "emulator_indexes": [
       -1
     ],
@@ -38,7 +36,7 @@
   {
     "id": "robot_4",
     "name": "机器人4",
-    "project_id": "pdk_paodekuai",
+    "project_id": "yaodiren",
     "emulator_indexes": [],
     "dry_run": false,
     "is_checker_only": true,

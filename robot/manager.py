@@ -9,6 +9,7 @@
 import json
 import logging
 import os
+import sys
 import threading
 import random
 import time
@@ -2877,6 +2878,22 @@ class RobotManager:
 
     def save(self) -> None:
         """把当前所有机器人写入 app_config.json（ui.robot_list）。"""
+        # **测试环境保护**（用户 12-17 事故复盘，1.5.101）：
+        # 单测里 `RobotManager(...) + add_robot(...) + save()` 会把**真实**
+        # config/app_config.json 覆盖掉 —— 实测把用户配好的 4 台机器人
+        # 换成了测试里临时建的 A/B。新测试已在文件头用 APP_CONFIG_PATH 隔离，
+        # 这里再加一道兜底：看起来是在跑测试脚本就**不写真实配置**。
+        try:
+            if os.environ.get("PYTEST_CURRENT_TEST"):
+                logger.warning("测试环境下跳过 save()，不写真实配置")
+                return
+            _argv0 = os.path.basename(sys.argv[0] or "") if sys.argv else ""
+            if "test" in _argv0.lower():
+                logger.warning("疑似测试脚本（%s）→ 跳过 save()，不写真实配置",
+                               _argv0)
+                return
+        except Exception:
+            pass
         try:
             from config.app_config import set_val
             data = self.to_list()

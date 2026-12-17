@@ -1,3 +1,31 @@
+## [1.5.102] - 2026-12-17
+
+### 加固：`RobotManager.save()` 在测试环境下拒绝写真实配置
+
+1.5.101 已给 5 个新测试补上 `APP_CONFIG_PATH` 隔离，但**以后新写的测试**
+仍可能忘掉那一行、再次覆盖用户配置。本版加一道兜底：
+
+`RobotManager.save()` 开头判断——
+- `PYTEST_CURRENT_TEST` 存在（pytest 环境），或
+- 脚本名里含 `test`（`python robot/tests/test_xxx.py`）
+
+→ **直接 return**，并打 WARNING「跳过 save()，不写真实配置」。
+正常启动（`pythonw main.py`）不受影响。
+
+#### 验证
+```
+PYTEST_CURRENT_TEST=1 python -c "RobotManager().add_robot(...); mgr.save()"
+→ 日志：测试环境下跳过 save()，不写真实配置
+→ config/app_config.json 的 md5 前后一致
+```
+再跑 `robot/tests/` 全部 27 个文件：`config/app_config.json` 与
+`config/robot_list_backup.json` 的 md5 均 **OK（未被改动）**。
+（另有 7 个测试在 HEAD 上本来就失败：test_deadlock / test_decision /
+test_gang / test_meld_turn / test_melds / test_no_emulator / test_zimo，
+已用 `git stash` 在 HEAD 上逐个复现确认，与本次改动无关。）
+
+**版本号：1.5.101 → 1.5.102**
+
 ## [1.5.101] - 2026-12-17
 
 ### 严重：单元测试会覆盖用户的机器人列表 —— 已加隔离并恢复数据
