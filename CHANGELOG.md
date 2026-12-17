@@ -1,3 +1,41 @@
+## [1.5.100] - 2026-12-17
+
+### 修复：切换为真机时提示「模拟器 [-1] 已被其他机器人占用」
+
+#### 现象（用户 12-17 反馈，日志 19:05–19:06）
+```
+[19:05:12] 机器人3 模拟器切换为 [真机] DCO_AL00
+[19:05:15] 机器人3 已指定为调查员（只判定，不参与对局）
+[19:05:16] 模拟器 [-1] 已被其他机器人占用      ← 谁都绑不上真机了
+[19:05:51] 模拟器 [-1] 已被其他机器人占用
+[19:06:03] 模拟器 [-1] 已被其他机器人占用
+```
+
+#### 根因
+把机器人改成调查员时，界面只写了 `robot.emulator_indexes = []`，
+**绕过了 `RobotManager.set_robot_emulators()`** —— 那才是释放
+`_emulator_owner[idx]` 的唯一入口。
+于是 `_emulator_owner[-1]` 永远指向 robot_3（它已经不绑设备了），
+后续任何机器人切到真机都被判「已被其他机器人占用」。
+
+#### 修复（三层）
+1. `RobotManager.set_checker()`：指定调查员时**主动释放设备占用**
+   （内部调 `set_robot_emulators(robot_id, [])`），不管从哪里进来都一致。
+2. `robot_panel._on_emulator_changed()` 的 `__checker__` 分支：不再直接赋值
+   `robot.emulator_indexes = []`，改走统一入口。
+3. `set_robot_emulators()`：**幽灵占用自愈** —— 若占用记录指向的机器人
+   **已经不再绑定**该设备（老版本留下的脏数据），就当无主释放并打 WARNING；
+   真·冲突（对方确实绑着）仍然拦住。
+
+#### 验证
+- 新增 `robot/tests/test_robot_bind.py`：**3 项全通过**
+  · `test_checker_releases_device`（调查员释放后另一台能占用真机）
+  · `test_ghost_owner_self_heals`（脏占用自动释放）
+  · `test_real_conflict_still_blocked`（真冲突仍被拦）
+- `robot/tests/` 全部 27 个测试文件：改动前后逐文件结果一致。
+
+**版本号：1.5.99 → 1.5.100**
+
 ## [1.5.99] - 2026-12-17
 
 ### 修复：Poco 模式下也在拉 scrcpy —— 按用户规则「Poco 不碰 scrcpy」

@@ -2611,7 +2611,11 @@ class RobotPanel(QWidget):
                 self.manager.set_checker(robot.id)
                 try:
                     robot.is_checker_only = True
-                    robot.emulator_indexes = []
+                    # **不能直接 `robot.emulator_indexes = []`**（用户 12-17）：
+                    # 那样绕过 `_emulator_owner` 的释放，会留下幽灵占用 →
+                    # 别的机器人切到这台设备一直报「已被其他机器人占用」。
+                    # 走统一入口。
+                    self.manager.set_robot_emulators(robot.id, [])
                 except Exception:
                     pass
                 self.manager.save()

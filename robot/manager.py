@@ -823,6 +823,15 @@ class RobotManager:
                 if _rid != robot_id and getattr(_rob, "is_checker_only", False):
                     _rob.is_checker_only = False
             r.is_checker_only = True
+            # **指定调查员 → 必须释放设备占用**（用户 12-17）：
+            # 调查员不绑定设备，但原来只把 `robot.emulator_indexes` 清空，
+            # `_emulator_owner[idx]` 仍指着它 → 之后别的机器人切到这台设备
+            # 一律报「模拟器 [-1] 已被其他机器人占用」（实测 19:05:16）。
+            try:
+                if list(getattr(r, "emulator_indexes", None) or []):
+                    self.set_robot_emulators(robot_id, [])
+            except Exception as e:
+                logger.warning("释放调查员 %s 的设备占用失败：%s", robot_id, e)
             self._checker = robot_id
             self._checker_only = robot_id
             # 调查员不参与对局 → 移出执行区
@@ -3015,7 +3024,22 @@ class RobotManager:
         for idx in indexes:
             owner = self._emulator_owner.get(idx)
             if owner and owner != robot_id:
-                return False
+                # **幽灵占用自愈**（用户 12-17）：
+                # owner 指向的机器人其实**已经不再绑定**这个设备时，
+                # 那个占用记录就是脏的 —— 典型场景：机器人3 先绑真机，
+                # 再被指定为调查员（`robot.emulator_indexes = []` 绕过了
+                # 这里的释放逻辑）→ `_emulator_owner[-1]` 永远指着 robot_3 →
+                # 之后任何机器人切到真机都报「模拟器 [-1] 已被其他机器人占用」
+                # （实测 19:05:16 / 19:06:03）。
+                _o = self._robots.get(owner)
+                _o_idx = list(getattr(_o, "emulator_indexes", None) or [])
+                if _o is None or idx not in _o_idx:
+                    self._emulator_owner.pop(idx, None)
+                    logger.warning(
+                        "模拟器 [%s] 原占用者 %s 已不再绑定该设备 → 释放占用",
+                        idx, owner)
+                else:
+                    return False
         # 释放旧的
         for idx in list(r.emulator_indexes):
             self._emulator_owner.pop(idx, None)
