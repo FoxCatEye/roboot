@@ -1,3 +1,44 @@
+## [1.5.97] - 2026-12-17
+
+### 修复：打满 8/8 局后三台空转在「阶段=check」8 分钟 —— 跑得快绕开重开局状态机
+
+#### 现象（实测 17:21，连续打第 2 个大局时）
+日志每 5 秒刷三条，**连续 8 分钟没有任何出牌**：
+```
+[机器人1] 重开局流程：阶段=check（本机等别人操作/负责点同意）
+[机器人2] 重开局流程：阶段=check（…）
+[机器人3] 重开局流程：阶段=check（…）
+```
+只读 dump 现场：`screen=playing`、`pdk_is_card_game=True`、`round=(1, 8)` ——
+**新的大局早就开打了**，可三台都在 `_step_restart()` 里等。
+
+#### 根因（主循环分流顺序 + 状态机不适用于扑克）
+`_step_body` 的分流顺序是：
+1. 跑得快结算拦截（OK）
+2. **`if sch.is_restart_mode(): return self._step_restart()`** ← 卡在这里
+3. `if self._is_card_game(): … _pdk_step()`（牌局处理，**根本到不了**）
+
+而 `_pdk_check_finished()`（某家出完牌）会调 `begin_restart()` 把 phase 设成
+`check`；`check` 阶段要等**检查员**判定界面类型，而本项目的检查员是
+**没有设备的调查员（robot_4）**，只能靠各机上报 —— 跑得快这条链路压根没有，
+于是 phase 永远停在 `check`，牌局再开也没人管。
+
+#### 修复（对齐 `AI_robot`：它**没有**重开局状态机）
+1. `_step_body`：`if sch.is_restart_mode() **and not self._is_card_game()**` —
+   跑得快直接跳过重开局状态机，继续走自己的牌局/结算处理。
+2. `_pdk_check_finished()`：不再给跑得快调 `begin_restart()`（麻将保持原样）。
+3. `projects/pdk.py`：一旦确认进入牌局，若 `is_restart_mode()` 仍为真就
+   `finish_restart("跑得快已回到牌局")` 清掉，防止历史残留把它卡住。
+
+#### 验证
+- `test_pdk_project.py` 扩到 **16 项**全通过：
+  · 新增 `test_card_game_skips_restart_state_machine`（分流条件 + 不调 begin_restart）
+  · 两条旧的"顺序断言"同步改为接受新写法（断言意图不变：GPS 关闭与结算点击
+    仍必须在重开局分流之前）。
+- `robot/tests/` 全部 26 个测试文件：改动前后逐文件结果一致。
+
+**版本号：1.5.96 → 1.5.97**
+
 ## [1.5.96] - 2026-12-17
 
 ### 逐条对齐 AI_robot（2/3 + 3/3）：进牌局复位、牌型统计、出牌流程收敛

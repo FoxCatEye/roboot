@@ -1145,7 +1145,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     except Exception as _pe:
                         logger.debug("[跑得快] 结算按钮处理异常：%s", _pe)
                 # 重开局模式：停止问询，按阶段推进（继续游戏/结算/同意/准备）
-                if sch.is_restart_mode():
+                # **跑得快不走这套状态机**（用户 12-17，对齐 `AI_robot`）：
+                # `_run.py` 里根本没有"重开局阶段机"，它直接看界面点按钮。
+                # 原来这里对跑得快也生效 → 打满 8/8 后 `begin_restart()` 把
+                # phase 停在 `check`，而检查员是**没有设备的调查员**、等不到
+                # 上报 → 三台永远在「阶段=check」空转，新一局已经开打
+                # （实测 17:21 卡住 8 分钟，牌局停在 第1/8 局）。
+                if sch.is_restart_mode() and not self._is_card_game():
                     try:
                         return self._step_restart()
                     finally:
@@ -8231,7 +8237,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 except Exception:
                     pass
                 try:
-                    if not sch.is_restart_mode():
+                    # **跑得快不要进重开局状态机**（用户 12-17）：
+                    # `begin_restart()` 会把 phase 设成 `check`，等一个
+                    # **没有设备的调查员**来判界面类型；跑得快没这条链路
+                    # → 三台永远空转在「阶段=check」，新一局开打了也不管
+                    # （实测 17:21 卡死 8 分钟）。麻将仍走老流程。
+                    if not self._is_card_game() and not sch.is_restart_mode():
                         sch.begin_restart(self.robot.id)
                 except Exception:
                     pass

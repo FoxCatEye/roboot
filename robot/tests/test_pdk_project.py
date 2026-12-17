@@ -211,7 +211,12 @@ def test_step_body_closes_gps_before_restart():
     i_gps = src.find("gps_popup_close_center")
     # 注意：_step_body 里 "is_restart_mode()" 有多处，
     # 真正分流的是 "if sch.is_restart_mode():"
-    i_restart = src.find("if sch.is_restart_mode():")
+    # 1.5.97 起跑得快**不走**重开局状态机，分流语句改成
+    # `if sch.is_restart_mode() and not self._is_card_game():`；
+    # 两种写法都接受（断言的是「GPS 关得比分流早」这个顺序）。
+    i_restart = src.find("is_restart_mode() and not self._is_card_game()")
+    if i_restart < 0:
+        i_restart = src.find("if sch.is_restart_mode():")
     assert i_gps > 0 and i_restart > 0, "未找到关键语句"
     assert i_gps < i_restart,         "关 GPS 弹窗必须在重开局分流 if sch.is_restart_mode() 之前执行"
 
@@ -229,9 +234,26 @@ def test_step_body_handles_pdk_settle_buttons():
     src = inspect.getsource(RobotLoop._step_body)
     assert "pdk_settle_action" in src,         "_step_body 必须用 pdk_settle_action 点跑得快结算按钮"
     i_pdk = src.find("pdk_settle_action")
-    i_restart = src.find("if sch.is_restart_mode():")
+    i_restart = src.find("is_restart_mode() and not self._is_card_game()")
+    if i_restart < 0:
+        i_restart = src.find("if sch.is_restart_mode():")
     assert i_pdk < i_restart,         "跑得快结算按钮处理必须在 is_restart_mode() 分流之前"
 
+
+def test_card_game_skips_restart_state_machine():
+    """跑得快**不进重开局状态机**（用户 12-17，对齐 AI_robot）。
+
+    `_run.py` 里根本没有"重开局阶段机"，它直接看界面点按钮。
+    原来应用对跑得快也走这套：打满 8/8 后 `begin_restart()` 把 phase 停在
+    `check`，而检查员是**没有设备的调查员**、等不到上报 → 三台永远在
+    「阶段=check」空转，新一局已经开打也不处理（实测 17:21 卡死 8 分钟）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._step_body)
+    assert "is_restart_mode() and not self._is_card_game()" in src,         "_step_body 必须让跑得快绕过 _step_restart"
+    src2 = inspect.getsource(RobotLoop._pdk_check_finished)
+    assert "not self._is_card_game()" in src2,         "_pdk_check_finished 不应给跑得快调 begin_restart"
 
 def test_card_game_skips_mahjong_only_checks():
     """跑得快必须跳过麻将专属检测（用户 12-16）。
@@ -288,6 +310,7 @@ def main():
         test_pdk_step_handles_settle_screen,
         test_step_body_closes_gps_before_restart,
         test_step_body_handles_pdk_settle_buttons,
+        test_card_game_skips_restart_state_machine,
         test_card_game_skips_mahjong_only_checks,
         test_card_game_ready_phase_enabled,
     ]

@@ -329,6 +329,14 @@ class PdkHandler(ProjectHandler):
                 loop._pdk_in_game = True
                 try:
                     _s0 = getattr(loop, "scheduler", None)
+                    # 跑得快不使用重开局状态机；万一它被打开过，进牌局就清掉，
+                    # 否则主循环会一直走 `_step_restart` 而不处理牌局
+                    # （实测 17:21 卡死 8 分钟）。
+                    try:
+                        if _s0 is not None and _s0.is_restart_mode():
+                            _s0.finish_restart("跑得快已回到牌局")
+                    except Exception:
+                        pass
                     if _s0 is not None and str(_s0.pdk_room_id() or ""):
                         _s0.pdk_clear_room_id()
                         _s0.pdk_clear_next()
