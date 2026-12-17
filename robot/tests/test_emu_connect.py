@@ -66,6 +66,8 @@ def _em():
             em._scrcpy_calls.append(serial)
             return True
     em.screenshot_service = _SS()
+    # 默认按"识图模式"跑（需要 scrcpy）；Poco 模式的用例单独关掉
+    em._scrcpy_allowed = lambda: True
     return em, inst
 
 
@@ -101,6 +103,29 @@ def test_refresh_does_not_auto_connect():
     assert "自动连接成功" not in src
 
 
+def test_scrcpy_skipped_in_poco_mode():
+    """Poco 模式下完全不碰 scrcpy（用户 12-17 明确）。
+
+    scrcpy 只在**识图模式**下才连接、且由机器人区【连接】触发；
+    原来 `connect()`/`poco_connect()` 无条件预热 → 切换设备时和新会话抢
+    adb forward → 「scrcpy 握手失败: video socket 关闭」（实测 18:24:33）。
+    """
+    em, inst = _em()
+    em._scrcpy_allowed = lambda: False
+    # 断开时不能去停 scrcpy（Poco 模式压根没连过）
+    assert em.disconnect(11) is True
+    assert em._scrcpy_calls == [],         "Poco 模式下断开不该碰 scrcpy，实际 %r" % (em._scrcpy_calls,)
+    # 预热也必须被拦住
+    em._prewarm_scrcpy(inst.serial)
+    assert em._scrcpy_calls == []
+
+
+def test_poco_connect_does_not_prewarm_scrcpy():
+    """`poco_connect()` 里不该再调 `_prewarm_scrcpy`。"""
+    import inspect
+    src = inspect.getsource(EmulatorManager.poco_connect)
+    assert "_prewarm_scrcpy" not in src,         "Poco 连接不该预热 scrcpy（Poco 模式不用 scrcpy）"
+
 def test_poco_connect_keeps_adb_fill():
     """`poco_connect()` 里的 adb 补齐必须保留（否则点击会被拒）。"""
     import inspect
@@ -114,6 +139,8 @@ def main():
         test_disconnect_stops_scrcpy,
         test_disconnect_unknown_index_is_safe,
         test_refresh_does_not_auto_connect,
+        test_scrcpy_skipped_in_poco_mode,
+        test_poco_connect_does_not_prewarm_scrcpy,
         test_poco_connect_keeps_adb_fill,
     ]
     passed = failed = 0

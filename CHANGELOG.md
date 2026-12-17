@@ -1,3 +1,42 @@
+## [1.5.99] - 2026-12-17
+
+### 修复：Poco 模式下也在拉 scrcpy —— 按用户规则「Poco 不碰 scrcpy」
+
+#### 规则（用户 12-17 明确纠正）
+> **scrcpy 只有在识图模式下才会连接，且需要点击机器人区的【连接】按钮才会
+> 执行连接；Poco 模式下不会执行 scrcpy 连接。**
+
+#### 现象（承接 1.5.98）
+切换机器人绑定设备时出现 `[ERROR] scrcpy 握手失败: video socket 关闭`，
+而且每次【连接】之后日志里都有 `[scrcpy] 已提交后台预热：…` ——
+可当时是 **Poco 模式**，根本不需要 scrcpy。
+
+#### 根因
+`EmulatorManager` 里有三处**无条件**预热 scrcpy，与识别方式无关：
+1. `connect()`（模拟器区【连接】）；
+2. `connect()` 的真机分支；
+3. `poco_connect()`（机器人区【连接】，Poco 模式下必然走到）。
+
+Poco 模式本应只走 JSON-RPC 控件树；结果也在后台拉 scrcpy 流，
+切换绑定设备时新旧会话抢 adb forward → 首次握手失败。
+
+#### 修复
+新增 `EmulatorManager._scrcpy_allowed()`：读 `robot.recog_mode`，
+**只有非 Poco（识图模式）才返回 True**。
+- `_prewarm_scrcpy()` 开头统一拦截（三处调用点全部受益）；
+- `poco_connect()` 里**直接删掉**预热调用（Poco 模式按定义不需要）；
+- `disconnect()` 里的 `scrcpy_disconnect` 也按识别方式判断
+  （1.5.98 加的，Poco 模式下不该去停一个从没连过的流）。
+
+#### 验证
+- `test_emu_connect.py` 扩到 **7 项**全通过，新增
+  `test_scrcpy_skipped_in_poco_mode`（Poco 模式下断开/预热都不碰 scrcpy）、
+  `test_poco_connect_does_not_prewarm_scrcpy`（源码级：`poco_connect` 里
+  不再出现 `_prewarm_scrcpy`）。
+- `robot/tests/` 全部 26 个测试文件：改动前后逐文件结果一致。
+
+**版本号：1.5.98 → 1.5.99**
+
 ## [1.5.98] - 2026-12-17
 
 ### 修复：切换机器人绑定设备时 `scrcpy 握手失败: video socket 关闭`

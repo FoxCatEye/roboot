@@ -324,6 +324,8 @@ class EmulatorManager:
         """
         if not serial:
             return
+        if not self._scrcpy_allowed():
+            return
         try:
             ss = getattr(self, "screenshot_service", None)
             _pre = getattr(ss, "prewarm", None)
@@ -332,6 +334,24 @@ class EmulatorManager:
                 logger.info("[scrcpy] 已提交后台预热：%s", serial)
         except Exception as e:
             logger.debug("[scrcpy] 预热提交失败（%s）：%s", serial, e)
+
+    def _scrcpy_allowed(self) -> bool:
+        """当前识别方式是否需要 scrcpy（用户 12-17 明确）。
+
+        · **识图模式**：靠 scrcpy 拉帧做模板匹配 → 需要；
+        · **Poco 模式**：只走 JSON-RPC 控件树，**完全不碰 scrcpy**。
+
+        原来 `connect()`（模拟器区【连接】）和 `poco_connect()`（机器人区
+        【连接】）都**无条件**预热 scrcpy —— 于是 Poco 模式下也在拉流，
+        切换绑定设备时新旧会话抢 adb forward，打出
+        「scrcpy 握手失败: video socket 关闭」（实测 18:24:33）。
+        """
+        try:
+            from config.app_config import get as _cfg
+            _mode = str(_cfg("robot.recog_mode", "poco") or "").lower()
+            return _mode != "poco"
+        except Exception:
+            return True
 
     def disconnect(self, index):
         inst = self.instances.get(index)
@@ -355,10 +375,11 @@ class EmulatorManager:
         # 它会继续占着 adb forward；新设备再预热时两边抢端口 →
         # 出现 "scrcpy 握手失败: video socket 关闭"。
         try:
-            _ss = getattr(self, "screenshot_service", None)
-            _dc = getattr(_ss, "scrcpy_disconnect", None)
-            if callable(_dc):
-                _dc(inst.serial)
+            if self._scrcpy_allowed():
+                _ss = getattr(self, "screenshot_service", None)
+                _dc = getattr(_ss, "scrcpy_disconnect", None)
+                if callable(_dc):
+                    _dc(inst.serial)
         except Exception as e:
             logger.debug("断开 scrcpy 失败（%s）：%s", inst.serial, e)
         # 清理该模拟器的长驻 shell 通道
@@ -692,14 +713,13 @@ class EmulatorManager:
             inst.poco_port = port
             self._poco_port_map[serial] = port
             logger.info("[Poco] 连接成功：%s（本机端口 %d）", serial, port)
-            # **连接成功后预热 scrcpy**（用户 11-16）：
-            # Poco 连接的只是 JSON-RPC 通道，与**截图管线**是两套独立的东西。
-            # 不预热的话，首次点【控件树】会现场冷启动：
-            #   dumpsys 解析 display_id（0.5~2s）
-            #   + scrcpy 拉流启动（1~3s，含 push jar / 建 socket / 等首帧）
-            # 合计 2~5 秒才弹窗；而第二点同一台就秒开（缓存命中）。
-            # 这里在连接阶段后台预热，把这段冷启动挪到用户无感的时刻。
-            self._prewarm_scrcpy(serial)
+            # **Poco 模式不预热 scrcpy**（用户 12-17 明确）：
+            # scrcpy 只在**识图模式**下才连接，而且由机器人区【连接】触发；
+            # Poco 只走 JSON-RPC 控件树，与截图管线是两套东西。
+            # 原来这里无条件预热 → Poco 模式也在拉流，切换设备时和新会话
+            # 抢 adb forward，打出「scrcpy 握手失败: video socket 关闭」。
+            # （`_prewarm_scrcpy()` 内部已按识别方式拦一道，这里直接不调，
+            #   避免日志里出现无意义的 "[scrcpy] 已提交后台预热"。）
             return (True, "连接成功（端口 %d）" % port)
         except Exception as e:
             logger.warning("[Poco] 连接异常：%s：%s", serial, e)

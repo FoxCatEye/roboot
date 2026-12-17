@@ -3,21 +3,25 @@
     "id": "robot_1",
     "name": "机器人1",
     "project_id": "yaodiren",
-    "emulator_indexes": [],
+    "emulator_indexes": [
+      11
+    ],
     "dry_run": false,
-    "is_checker_only": true,
+    "is_checker_only": false,
     "confirm_mode": false,
-    "zone": "standby"
+    "zone": "exec"
   },
   {
     "id": "robot_2",
     "name": "机器人2",
     "project_id": "yaodiren",
-    "emulator_indexes": [],
+    "emulator_indexes": [
+      14
+    ],
     "dry_run": false,
     "is_checker_only": false,
     "confirm_mode": false,
-    "zone": "exec"
+    "zone": "standby"
   },
   {
     "id": "robot_3",
@@ -25,7 +29,7 @@
     "project_id": "yaodiren",
     "emulator_indexes": [],
     "dry_run": false,
-    "is_checker_only": false,
+    "is_checker_only": true,
     "confirm_mode": false,
     "zone": "standby"
   },
