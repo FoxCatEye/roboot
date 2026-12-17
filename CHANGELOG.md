@@ -1,3 +1,40 @@
+## [1.5.94] - 2026-12-17
+
+### 修复：模拟器区「启动就显示断开」「点断开没反应」（撤销 1.5.88/1.5.89 的自动连接）
+
+#### 现象（用户 12-17 反馈）
+模拟器区（`ui/functional_panel.py` 每个设备行）的按钮**一启动就是「断开」**，
+可 Poco 根本没连；点「断开」**毫无反应**，按钮还停在「断开」。
+
+#### 根因（1.5.88/1.5.89 我自己引入的）
+1. 行按钮文案取的是 `inst.connected`（adb 状态）：
+   `QPushButton("断开" if inst.connected else "连接")`。
+2. 1.5.88/1.5.89 在 `refresh()` 里加了「运行中但未连接的设备自动 adb connect」，
+   于是 App 一启动 `inst.connected` 就被置 True → 行按钮立刻显示「断开」。
+3. `disconnect(index)` 只做 `adb disconnect`，**Poco 控件树连接还留着**；
+   而 `_on_disconnect()` 之后会 `refresh()`，又立刻被"自动连接"补回去 →
+   按钮一直停在「断开」，看起来点了没用。
+
+#### 修复
+**① 撤销 `refresh()` 里的自动连接**（`services/emulator_manager.py`）
+启动时 `connected=False` → 行按钮回到「连接」；用户点「断开」后也不会被补回来。
+
+**② `disconnect(index)` 连 Poco 一起断**
+先 `poco_disconnect(serial)`（释放端口与 forward），再做 `adb disconnect`，
+最后 `connected=False`。这样「断开」是真的断开，再点「连接」也是真的重连。
+
+**③ 保留 `poco_connect()` 里的 adb 补齐**
+机器人点击依赖 `inst.connected`；用户点机器人区「连接」时顺手 `adb connect`
+补齐，所以 1.5.88 修掉的「控件树读得到、点击全被拒」不会回归。
+
+#### 验证
+- 新增 `robot/tests/test_emu_connect.py`：**4 项全通过**
+  （断开时一并断 Poco / 未知索引安全 / `refresh()` 不再自动连 /
+   `poco_connect()` 的 adb 补齐仍在）。
+- `robot/tests/` 全部 25 个测试文件：改动前后逐文件结果一致。
+
+**版本号：1.5.93 → 1.5.94**
+
 ## [1.5.93] - 2026-12-17
 
 ### 修复：大局结算「没人点再来一局」→ 三台一起卡死（结算方判定补房主兜底）

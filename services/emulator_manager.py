@@ -165,55 +165,6 @@ class EmulatorManager:
         except Exception as e:
             logger.warning("合并真机失败：%s", e)
 
-        # **运行中但未连接的模拟器 → 自动补 adb 连接**（用户 12-17 修复）
-        #
-        # 与上面 `poco_connect()` 里的补齐配套：App 刚启动 / 模拟器断开重连后，
-        # `instances` 是全新构造的，`connected` 一律 False；而
-        # `EmulatorManager.connect(index)` 已无 UI 调用者 → 永远补不上，
-        # 机器人点击全部被 `_click_at()` 拒掉。
-        # HANDOVER §35.3 记录过同样的修复方案，但代码与 git 历史里都没有。
-        # refresh() 只在打开对话框/点刷新时调用，不会刷屏，可以放心自动连。
-        for _idx, _inst in list(instances.items()):
-            try:
-                if _inst.connected:
-                    continue
-                if getattr(_inst, "is_phone", False):
-                    # **真机**（用户 12-17）：USB 直连、无需 adb connect；
-                    # adb 状态是 device（非 unauthorized/offline）就算已连接。
-                    # 原来这里直接 continue → 真机的 connected 永远是 False
-                    # （`connect(index)` 无 UI 调用者）→ 机器人3 点击全被拒：
-                    #   [ERROR] 点击失败：模拟器 -1 未连接 adb
-                    if getattr(_inst, "adb_state", ""):
-                        continue          # 未授权/离线，等用户确认 USB 调试
-                    try:
-                        _online = self.adb.is_connected(_inst.serial)
-                    except Exception:
-                        _online = False
-                    if _online:
-                        _inst.connected = True
-                        _inst.display_id = None
-                        _inst.touch_device = None
-                        logger.info("真机 %s 自动连接成功", _inst.serial)
-                    else:
-                        logger.warning("真机 %s 未就绪（USB 未授权/已拔出）",
-                                       _inst.serial)
-                    continue
-                if str(getattr(_inst, "state", "")) != "start_finished":
-                    continue
-                if not getattr(_inst, "adb_port", None):
-                    continue
-                if self.adb.connect(_inst.adb_port):
-                    _inst.connected = True
-                    _inst.display_id = None
-                    _inst.touch_device = None
-                    logger.info("模拟器 %d 自动重连成功（port=%s）",
-                                _idx, _inst.adb_port)
-                else:
-                    logger.warning("模拟器 %d 自动重连失败（port=%s）",
-                                   _idx, _inst.adb_port)
-            except Exception as e:
-                logger.warning("模拟器 %d 自动重连异常：%s", _idx, e)
-
         self._unauthorized_phones = {}
         self.instances = instances
         return list(self.instances.values())
@@ -386,6 +337,15 @@ class EmulatorManager:
         inst = self.instances.get(index)
         if not inst:
             return False
+        # **断开要连 Poco 一起断**（用户 12-17）：
+        # 模拟器区的「断开」按钮只调了 adb disconnect，Poco 控件树连接还留着
+        # → UI 显示未连接、实际上 Poco 仍占着端口，再点「连接」也是空操作，
+        # 看起来就是"点断开没反应"。这里把 Poco 一并断掉。
+        try:
+            if getattr(inst, "poco_connected", False) or inst.poco_game is not None:
+                self.poco_disconnect(inst.serial)
+        except Exception as e:
+            logger.warning("断开 Poco 失败（%s）：%s", inst.serial, e)
         # 真机是 USB 直连，没有 adb disconnect 可用
         if not getattr(inst, "is_phone", False) and inst.adb_port:
             self.adb.disconnect(inst.adb_port)
