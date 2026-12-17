@@ -16,7 +16,7 @@
     "name": "机器人2",
     "project_id": "qijiang_mahjong",
     "emulator_indexes": [
-      14
+      12
     ],
     "dry_run": false,
     "is_checker_only": false,
@@ -28,22 +28,20 @@
     "name": "机器人3",
     "project_id": "qijiang_mahjong",
     "emulator_indexes": [
-      -2
+      14
     ],
     "dry_run": false,
     "is_checker_only": false,
     "confirm_mode": false,
-    "zone": "exec"
+    "zone": "standby"
   },
   {
     "id": "robot_4",
     "name": "机器人4",
     "project_id": "qijiang_mahjong",
-    "emulator_indexes": [
-      -1
-    ],
+    "emulator_indexes": [],
     "dry_run": false,
-    "is_checker_only": false,
+    "is_checker_only": true,
     "confirm_mode": false,
     "zone": "standby"
   },
@@ -53,7 +51,7 @@
     "project_id": "qijiang_mahjong",
     "emulator_indexes": [],
     "dry_run": false,
-    "is_checker_only": true,
+    "is_checker_only": false,
     "confirm_mode": false,
     "zone": "standby"
   }

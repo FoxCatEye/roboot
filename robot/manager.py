@@ -939,6 +939,14 @@ class RobotManager:
           · 非荣昌系（_baoting_check_pending=False）：身份收齐即设庄家优先顺序。
         """
         with self._turn_lock:
+            # **已经定过就不要再算**（用户 12-17 实测 20:14）：
+            # 身份齐了但 `set_default_play_order()` 因"没识别到庄家"返回 False
+            # → `_default_play_order` 永远是空 → 每次上报都重算一遍，
+            # 每秒刷 5 条「无人报听，进入对局」，牌局一动不动。
+            if getattr(self, "_default_play_order", None):
+                return
+            if getattr(self, "_mj_order_gave_up", False):
+                return
             _need = set(self._exec)
             _have = set(self._mj_roles.keys()) & _need
             if _have < _need or len(_need) == 0:
@@ -979,15 +987,25 @@ class RobotManager:
         # 锁外设顺序（set_*_play_order 会重新拿 _turn_lock）
         if _has_baoting:
             logger.info("有人报听，进入报听问询")
-            self.set_baoting_play_order(_roles)
+            _ok = self.set_baoting_play_order(_roles)
         else:
             logger.info("无人报听，进入对局")
-            self.set_default_play_order(_roles)
+            _ok = self.set_default_play_order(_roles)
+        if not _ok:
+            # 只报一次，别刷屏；并把上报到的身份打出来，方便定位
+            # （典型：没人识别成 dealer → 顺序永远设不上）。
+            with self._turn_lock:
+                self._mj_order_gave_up = True
+            logger.warning(
+                "身份已收齐但生成问询顺序失败（多半是没人识别到庄家）"
+                "→ 本局不再重试。上报到的身份：%s", _roles)
 
     def clear_mj_roles(self) -> None:
         """新开大局 → 清空身份上报（重新判断庄家）。"""
         with self._turn_lock:
             self._mj_roles = {}
+            # 新的大局 → 允许重新尝试生成顺序（1.5.105）
+            self._mj_order_gave_up = False
 
     def set_default_play_order(self, role_map: Dict[str, str]) -> bool:
         """设置**麻将默认问询顺序**（按庄家身份 + 人数）。

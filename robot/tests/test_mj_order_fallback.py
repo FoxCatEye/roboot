@@ -99,11 +99,44 @@ def test_baoting_timeout_falls_back_to_default_order():
     assert getattr(m, "_default_play_order", None),         "报听检查超时后必须设默认问询顺序（否则零出牌）"
 
 
+def test_no_dealer_gives_up_once():
+    """身份齐了但没人识别成庄家 → 只放弃一次，不能每秒重算刷屏。
+
+    实测 20:14：每秒 5 条「无人报听，进入对局」，牌局一动不动。
+    """
+    from robot.knowledge_base import KnowledgeBase
+    from robot.manager import RobotManager
+    m = RobotManager(knowledge_base=KnowledgeBase())
+    m._exec = ["r1", "r2", "r3", "r4"]
+    m._mj_roles = {"r1": "up", "r2": "down", "r3": "up2", "r4": "up"}
+    m._baoting_check_pending = False
+    m._baoting_has = None
+    m._default_play_order = None
+    m._mj_order_gave_up = False
+    m._maybe_finalize_order()
+    assert getattr(m, "_mj_order_gave_up", False) is True,         "没人识别到庄家时应标记「本局放弃」，否则会无限重算"
+    assert not getattr(m, "_default_play_order", None)
+    m._maybe_finalize_order()      # 再来一次：应直接返回，不抛异常
+    assert getattr(m, "_mj_order_gave_up", False) is True
+
+
+def test_clear_roles_resets_give_up():
+    """新开大局要允许重新尝试生成顺序。"""
+    from robot.knowledge_base import KnowledgeBase
+    from robot.manager import RobotManager
+    m = RobotManager(knowledge_base=KnowledgeBase())
+    m._mj_order_gave_up = True
+    m.clear_mj_roles()
+    assert m._mj_order_gave_up is False
+
+
 def main():
     tests = [
         test_role_log_deduped,
         test_baoting_timeout_ts_is_backfilled,
         test_baoting_timeout_falls_back_to_default_order,
+        test_no_dealer_gives_up_once,
+        test_clear_roles_resets_give_up,
     ]
     passed = failed = 0
     for t in tests:
