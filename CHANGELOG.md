@@ -1,3 +1,56 @@
+## [1.5.88] - 2026-12-17
+
+### 修复：模拟器「Poco 已连、adb 未连」→ 点击全被拒、机器人空转并自动重启
+
+#### 现象（实测 15:51 / 15:56，机器人2 / 模拟器 14）
+```
+[机器人2] 跑得快：准备出 3♠ 3♦ 4♣ 4♦
+[ERROR] [机器人2] 点击失败：模拟器 14 未连接 adb（inst=True connected=False）→ 请先在模拟器列表点「连接」
+[WARNING] [机器人2] 跑得快：牌型「连对」连续失败 2 次 → 本次禁用，换别的出法
+[WARNING] [机器人2] 连续失败 20 次（最后一次：pdk_play），自动重启机器人
+```
+模拟器在 MuMu 里**明明在跑**（`player_state=start_finished`），
+`adb devices` 里也有 `127.0.0.1:16832`，Poco 控件树也**读得到**，
+但每一次点击都被 `_click_at()` 直接拒掉 → 该机器人整局一手都出不去，
+最后连败 20 次触发自动重启。
+
+#### 根因
+1. `_click_at()` 只看 `EmulatorInstance.connected`；
+2. 这个标志**只在** `EmulatorManager.connect(index)` 里被置 True；
+3. 而 `connect(index)` **已无 UI 调用者** —— 界面上的「连接」按钮走的是
+   `poco_connect()`（批量 Poco），**不碰 adb、也不置 connected**；
+4. `refresh()` 只「沿用」上一次的 `connected`，全新构造的实例一律 False。
+
+⇒ 只要不是「上一个进程里已经连过」，`connected` 就永远补不上。
+（`robot/HANDOVER.md` §35.3 记录过同样的修复方案，但代码与 `git log -S`
+里都查不到 —— 从未提交，属于文档有、代码没有。）
+
+#### 修复（两处兜底 + 一处防误伤）
+
+**① `services/emulator_manager.poco_connect()`：连 Poco 时顺手补齐 adb**
+`inst.connected` 为 False 且是模拟器时，先 `adb.connect(inst.adb_port)`，
+成功则置 `connected=True` 并清掉 display/touch 缓存（幂等，约 0.2s）。
+失败打 WARNING（"点击会被拒"），不再静默。
+
+**② `services/emulator_manager.refresh()`：运行中但未连接的模拟器自动重连**
+遍历 `player_state == "start_finished"` 且未连接的模拟器逐个 `adb.connect`，
+成功置 `connected=True`，失败打 WARNING。`refresh()` 只在打开对话框/点刷新时
+调用，不会刷屏。
+
+**③ 牌型禁用表不再被「点不出去的点击」污染（`robot_main` + `projects/pdk.py`）**
+新增 `RobotLoop._pdk_click_sent`：`_pdk_click_play()` 记录点击**有没有真的
+送出去**；`pdk.py` 里只有 `_pdk_click_sent` 为真才调用 `_pdk_note_play_fail()`。
+原因：设备未连接时点击根本没发出，跟「点击发出去了、游戏拒绝这手牌」是两回事；
+原来混为一谈，一次 adb 抖动就能把单张/对子/三张全禁掉，机器人随后一直点「不要」。
+（与 1.5.83「计数只在点击真的送出后 +1」同一原则。）
+
+#### 验证
+- `robot/tests/` 全部 24 个测试文件：改动前后**逐文件结果完全一致**
+  （`git stash -u` 对比退出码与汇总行）。
+- 部署后由 `refresh()` / `poco_connect()` 自动补齐，无需人工点「连接」。
+
+**版本号：1.5.87 → 1.5.88**
+
 ## [1.5.87] - 2026-12-17
 
 ### 跑得快：动态学习下家（座位重排后不再指错人）

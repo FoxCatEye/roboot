@@ -165,6 +165,34 @@ class EmulatorManager:
         except Exception as e:
             logger.warning("合并真机失败：%s", e)
 
+        # **运行中但未连接的模拟器 → 自动补 adb 连接**（用户 12-17 修复）
+        #
+        # 与上面 `poco_connect()` 里的补齐配套：App 刚启动 / 模拟器断开重连后，
+        # `instances` 是全新构造的，`connected` 一律 False；而
+        # `EmulatorManager.connect(index)` 已无 UI 调用者 → 永远补不上，
+        # 机器人点击全部被 `_click_at()` 拒掉。
+        # HANDOVER §35.3 记录过同样的修复方案，但代码与 git 历史里都没有。
+        # refresh() 只在打开对话框/点刷新时调用，不会刷屏，可以放心自动连。
+        for _idx, _inst in list(instances.items()):
+            try:
+                if getattr(_inst, "is_phone", False) or _inst.connected:
+                    continue
+                if str(getattr(_inst, "state", "")) != "start_finished":
+                    continue
+                if not getattr(_inst, "adb_port", None):
+                    continue
+                if self.adb.connect(_inst.adb_port):
+                    _inst.connected = True
+                    _inst.display_id = None
+                    _inst.touch_device = None
+                    logger.info("模拟器 %d 自动重连成功（port=%s）",
+                                _idx, _inst.adb_port)
+                else:
+                    logger.warning("模拟器 %d 自动重连失败（port=%s）",
+                                   _idx, _inst.adb_port)
+            except Exception as e:
+                logger.warning("模拟器 %d 自动重连异常：%s", _idx, e)
+
         self._unauthorized_phones = {}
         self.instances = instances
         return list(self.instances.values())
@@ -381,6 +409,30 @@ class EmulatorManager:
         inst = self._find_inst_by_serial(serial)
         if inst is None:
             return (False, "模拟器未找到：%s" % serial)
+        # **Poco 连上 ≠ adb 已连**（用户 12-17 修复）
+        #
+        # `_click_at()` 只认 `inst.connected`，而这个标志**只在**
+        # `EmulatorManager.connect(index)` 里被置 True —— 该方法已无 UI 调用者
+        # （批量连接走的是 Poco，不碰它）。结果就是实测到的怪象：
+        #   控件树读得到（Poco 已连），但每一次点击都被拒：
+        #   [ERROR] 点击失败：模拟器 14 未连接 adb（inst=True connected=False）
+        # → 该机器人每手都失败、牌型禁用表被点满，整台废掉。
+        # 这里在建立 Poco 连接时顺手把 adb 连接补齐（幂等，约 0.2s）。
+        try:
+            if (not getattr(inst, "connected", False)
+                    and not getattr(inst, "is_phone", False)
+                    and getattr(inst, "adb_port", None)):
+                if self.adb.connect(inst.adb_port):
+                    inst.connected = True
+                    inst.display_id = None
+                    inst.touch_device = None
+                    logger.info("模拟器 %d 随 Poco 连接补齐 adb（port=%s）",
+                                inst.index, inst.adb_port)
+                else:
+                    logger.warning("模拟器 %d 补 adb 失败（port=%s），"
+                                   "点击会被拒", inst.index, inst.adb_port)
+        except Exception as _e:
+            logger.warning("补齐 adb 连接异常（%s）：%s", serial, _e)
         # 已连接则直接返回成功（幂等）
         if getattr(inst, "poco_connected", False) and inst.poco_game is not None:
             return (True, "Poco 已连接")

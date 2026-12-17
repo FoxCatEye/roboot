@@ -8673,7 +8673,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if pb is None:
                 self._emit_log("WARN", "跑得快：未找到「出牌」按钮")
                 return False
-            self._click_at(em_index, pb[0], pb[1], times=1, device_coord=True)
+            # **记录点击有没有真的送出去**（用户 12-17）：
+            # 设备未连接 adb 时 `_click_at()` 直接返回 False（点击根本没发出），
+            # 这跟「点击发出去了但游戏拒绝这手牌」是两回事 —— 前者不能计入
+            # 牌型禁用表，否则 adb 一抖动就把单张/对子/三张全禁掉。
+            self._pdk_click_sent = bool(self._click_at(
+                em_index, pb[0], pb[1], times=1, device_coord=True))
             time.sleep(0.5)
             # 验证：出牌按钮是否消失
             for _ in range(4):

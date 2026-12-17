@@ -616,7 +616,12 @@ class PdkHandler(ProjectHandler):
                 #   未提起 y=0.8385，已提起 y=0.8051（实测）
                 loop._pdk_diagnose_raised(picks, cards)
                 try:
-                    loop._pdk_note_play_fail(_try_kind)
+                    # **只有点击真的送出去了才算「这手牌被游戏拒绝」**
+                    # （用户 12-17）：设备未连接/点击被拒时 `_pdk_click_sent`
+                    # 为 False，不计入牌型禁用表 —— 否则一次 adb 抖动
+                    # 就能把单张/对子/三张全禁掉，机器人随后一直点「不要」。
+                    if getattr(loop, "_pdk_click_sent", True):
+                        loop._pdk_note_play_fail(_try_kind)
                 except Exception:
                     pass
                 loop._bump_fail("pdk_play")
