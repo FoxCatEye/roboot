@@ -1088,7 +1088,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             if _pscr in ("settle_continue", "settle_jiesuan",
                                          "bigsettle_invite",
                                          "bigsettle_noinvite"):
-                                _pact, _pc = self.poco_game.pdk_settle_action(_pr)
+                                # **「再来一局」只让房主/结算方点**（用户 12-16）：
+                                # 两台都点会互相把对方的邀请弹窗点掉，
+                                # 双双掉回大厅。其余机器人只等「同意」。
+                                _allow_again = True
+                                try:
+                                    if sch is not None:
+                                        _allow_again = bool(
+                                            sch.is_settle_actor(self.robot.id))
+                                except Exception:
+                                    _allow_again = True
+                                _pact, _pc = self.poco_game.pdk_settle_action(
+                                    _pr, allow_again=_allow_again)
                                 if _pact and _pc:
                                     _pem = self._primary_emulator_index()
                                     if _pem is not None and self._click_at(
@@ -1099,7 +1110,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                             "跑得快：结算界面（%s）→ 点击「%s」"
                                             % (_pscr,
                                                {"continue": "继续游戏",
-                                                "back": "返回",
+                                                "agree": "同意",
                                                 "again": "再来一局"}.get(
                                                     _pact, _pact)),
                                             key="pdk_settle_body",
@@ -1111,6 +1122,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                             pass
                                         self._notify_siblings()
                                         return None
+                                # **没点成 → 本机只等待，绝不落到麻将的
+                                # `_step_settle`**（用户 12-17）：那里会把
+                                # 「结算」映射成 `pdk_back` =「返回」，
+                                # 一点就把机器人退出房间、两台立刻不同步。
+                                self._emit_log_throttled(
+                                    "INFO",
+                                    "跑得快：结算界面（%s）暂无可点按钮 → 等待"
+                                    % _pscr,
+                                    key="pdk_settle_wait", interval=8.0)
+                                self._notify_siblings()
+                                return None
                     except Exception as _pe:
                         logger.debug("[跑得快] 结算按钮处理异常：%s", _pe)
                 # 重开局模式：停止问询，按阶段推进（继续游戏/结算/同意/准备）
@@ -8180,6 +8202,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 return
             self._emit_log(
                 "INFO", "跑得快：本机手牌已出完 → 本局结束，通知全场停止出牌")
+            # **新一局 → 清空牌型禁用表**（用户 12-17）
+            try:
+                self._pdk_clear_banned("新一局")
+            except Exception:
+                pass
             sch = getattr(self, "scheduler", None)
             if sch is not None:
                 # 标记本局结束：让所有机器人停止出牌问询，转结算流程
@@ -8263,6 +8290,63 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return str(play)
 
+    # ---- 跑得快：牌型禁用表（用户 12-17，防「同一手反复重试」死循环）----
+    #
+    # 背景：triple1 曾出现 11 次尝试 0 次成功 —— 游戏直接拒绝，
+    # 表现为「点击没生效」，每轮都重新选中同一个非法牌型 → 整局卡死。
+    # 规则（对齐参考实现 `AI_robot/_me.py:327-330`、`_run.py:502-511`）：
+    #   · 同一牌型连续失败 **2** 次 → 本次对局内禁用该牌型；
+    #   · 出牌成功 → 失败计数清零；
+    #   · **首出（自由出牌）/ 新一局 → 清空禁用表**（否则会死锁）。
+    _PDK_BAN_LIMIT = 2
+
+    def _pdk_banned(self):
+        """当前被禁用的牌型集合。"""
+        try:
+            return set(getattr(self, "_pdk_banned_kinds", None) or ())
+        except Exception:
+            return set()
+
+    def _pdk_note_play_ok(self) -> None:
+        """出牌成功 → 连续失败计数清零。"""
+        self._pdk_fail_kind = None
+        self._pdk_fail_n = 0
+
+    def _pdk_note_play_fail(self, kind: str) -> None:
+        """出牌失败 → 同一牌型连续 2 次即禁用该牌型。"""
+        if not kind:
+            return
+        try:
+            if getattr(self, "_pdk_fail_kind", None) == kind:
+                self._pdk_fail_n = int(getattr(self, "_pdk_fail_n", 0)) + 1
+            else:
+                self._pdk_fail_kind, self._pdk_fail_n = kind, 1
+            if self._pdk_fail_n >= self._PDK_BAN_LIMIT:
+                _b = set(getattr(self, "_pdk_banned_kinds", None) or ())
+                _b.add(kind)
+                self._pdk_banned_kinds = _b
+                self._pdk_fail_kind, self._pdk_fail_n = None, 0
+                from robot.engine.pdk_cards import KIND_NAMES
+                self._emit_log(
+                    "WARN",
+                    "跑得快：牌型「%s」连续失败 %d 次 → 本次禁用，换别的出法"
+                    % (KIND_NAMES.get(kind, kind), self._PDK_BAN_LIMIT))
+        except Exception:
+            pass
+
+    def _pdk_clear_banned(self, reason: str = "") -> None:
+        """清空禁用表（首出 / 新一局时调用）。"""
+        try:
+            if getattr(self, "_pdk_banned_kinds", None):
+                self._emit_log(
+                    "INFO", "跑得快：清空牌型禁用表（%s）"
+                    % (reason or "首出"))
+        except Exception:
+            pass
+        self._pdk_banned_kinds = set()
+        self._pdk_fail_kind = None
+        self._pdk_fail_n = 0
+
     def _pdk_choose_play(self, cards, last):
         """选择要出的牌（**最小代价策略**，用户 11-13 第①②点）。
 
@@ -8281,6 +8365,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
              · 拆散顺子/连对/三张 → 惩罚
              · 残局（对手剩牌 ≤2）→ 反而要出大牌压死，别被关门
         """
+        # **首出（自由出牌）→ 清空牌型禁用表**（用户 12-17）：
+        # 否则某个牌型在上一段接牌里被禁用后，首出时还禁着就可能无牌可出
+        # 而卡死。只在「上一手不是首出」→「这次是首出」的跃迁时清一次，
+        # 避免首出失败时被反复清表 → 又回到死循环。
+        if last is None and not getattr(self, "_pdk_was_lead", False):
+            self._pdk_clear_banned("首出")
+        self._pdk_was_lead = (last is None)
         # **项目隔离（步骤 5a，用户 01-01）**：优先走 handler
         try:
             from robot.projects import (
@@ -8303,7 +8394,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             hand = [(c[0], c[1]) for c in cards]
 
             # 评估上下文：对手剩牌数 + 记牌器（第③④点）
-            ctx = {"my_count": len(hand)}
+            ctx = {"my_count": len(hand), "banned": self._pdk_banned()}
             try:
                 poco = getattr(self, "poco_game", None)
                 if poco is not None:

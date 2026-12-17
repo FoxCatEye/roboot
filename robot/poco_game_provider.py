@@ -1295,23 +1295,49 @@ class PocoGameProvider:
             clicks.append(c)
         return clicks, detail
 
-    def pdk_settle_action(self, root: Optional[dict] = None):
+    def pdk_settle_action(self, root: Optional[dict] = None,
+                          allow_again: bool = True):
         """跑得快结算界面：返回 (动作名, 中心坐标)。
 
-        动作：continue=继续游戏(Next) / back=返回(Back) / again=再来一局(OneGame)
+        动作：`agree`=同意（邀请弹窗）/ `continue`=继续游戏 / `again`=再来一局
+
+        优先级（用户 12-16 踩坑 + 12-17 实机确认，对齐参考实现
+        `AI_robot/_run.py:333-360`）：
+          ① **「同意」最优先**：大局结算界面上会叠一个「XX 邀请你进入跑得快
+             房间」弹窗，此时【再来一局】按钮**仍然存在**。若先点【再来一局】，
+             会把邀请弹窗点掉 → 一台掉回大厅、另一台在房间里等 → 两边不同步卡死。
+          ② 「继续游戏」（小局结算 `PDKOverSinglePanel/Btns/Next`）。
+          ③ 「再来一局」（大局结算 `PKAllOverPanel/Btns/OneGame`）——
+             **只允许房主/结算方点**：`allow_again=False` 时跳过，
+             让本机去等「同意」（两台都点会互相把对方的邀请弹窗点掉，
+             双双掉回大厅）。
+          ④ **绝不点「返回」**（用户 12-17 明确）：`Back` 会把机器人从房间
+             退到茶馆，两台立刻不同步。所以候选里**没有** `pdk_back` ——
+             识别界面仍用它（`detect_screen`），但**永远不点它**。
 
         **为什么需要**（用户 12-16 实测 15:45）：跑得快 `step()` 遇到结算界面
-        直接 `return None`（`pdk_is_card_game` 为 False），没人点【返回】，
+        直接 `return None`（`pdk_is_card_game` 为 False），没人点按钮，
         两台都判「等待其他玩家出牌」→ 大局结算卡死 5 分钟以上。
         麻将的 `_step_settle` 只认麻将模板（结算/继续游戏），
         跑得快的 `Next/Back/OneGame` 完全不同，必须单独处理。
+
+        Returns: (动作, (x, y))；没有可点的按钮返回 (None, None)
         """
         root = root if root is not None else self._dump()
         if not root:
             return None, None
-        for key, act in (("pdk_continue", "continue"),
-                         ("pdk_back", "back"),
-                         ("pdk_again", "again")):
+        # ① 邀请弹窗的「同意」最优先
+        try:
+            _c = self.button_center("同意", root=root)
+        except Exception:
+            _c = None
+        if _c:
+            return "agree", _c
+        # ②③ 继续游戏 / 再来一局（**没有 back**）
+        _cands = [("pdk_continue", "continue")]
+        if allow_again:
+            _cands.append(("pdk_again", "again"))
+        for key, act in _cands:
             try:
                 nodes = self._find_by_path(root, self.PATHS.get(key) or [])
             except Exception:
@@ -1645,9 +1671,14 @@ class PocoGameProvider:
         # ---- 跑得快专用结算/继续/再来一局（用户 11-12）----
         _pdk_btn = {
             "继续游戏": "pdk_continue", "jixuyouxi": "pdk_continue",
-            "结算": "pdk_back", "jiesuan": "pdk_back",
             "再来一局": "pdk_again", "zailiayiju": "pdk_again",
         }
+        # **`结算` 不再映射到 `pdk_back`**（用户 12-17 明确「绝不点返回」）：
+        # `PDKOverSinglePanel/Btns/Back` 是「返回」——点它会把机器人从房间
+        # 退到茶馆，两台立刻不同步。麻将的 `_step_settle` 会去点「结算」，
+        # 原来正是靠这个映射落到跑得快的「返回」按钮上。
+        # 现在让它走下面的 `_path_map`（麻将 `over/BtnNext/AllOver`），
+        # 跑得快界面下该路径不存在 → 返回 None → **什么都不点**。
         if name in _pdk_btn:
             _key = _pdk_btn[name]
             # 先按完整路径（带 /text），找不到再退回父级节点

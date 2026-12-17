@@ -1,3 +1,80 @@
+## [1.5.84] - 2026-12-17
+
+### 跑得快 P0 修复：三带一不存在 / 炸弹绝不拆 / 结算不乱点 / 死循环防护 / 下家张数
+
+依据：共享知识库《自动化实战-出牌决策与对局流程.md》（12-17）+
+参考实现 `E:\Test_project\AI_robot`（用户自写的独立对局引擎，已在实机验证）。
+
+#### ① 移除「三带一」牌型（triple1）
+- **现象**：出三带一被游戏**直接拒绝**，表现为「点击没生效」——
+  同一手牌每轮重新选中同一个非法牌型，无限重试
+  （历史日志：出现 11 次、成功 0 次，整局卡死）。
+- **根因**：`pdk_moves.enumerate_moves()` 里还留着 triple1 的枚举分支，
+  `pdk_cards.identify()` 也会把「3 张 + 1 张」识别成 triple1。
+- **规则**：这版跑得快**只认三带二**（triple2s 三张+2 单 / triple2p 三张+1 对）。
+- **修复**：`pdk_moves.py` 删除 triple1 枚举整段；`pdk_cards.py` 的
+  `identify()` 把 n==4 的「3+1」判为未识别、`KIND_NAMES` 去掉 triple1、
+  `find_play()` 的 triple1 分支移除、`plan_first()` 三张只出三张；
+  `projects/pdk.py` docstring 同步。
+
+#### ② 炸弹绝不拆
+- **现象**：上家出 `999+2单`，手里 `10101010` 时把 10 拆成三张/对子去接，
+  炸弹白白拆掉。
+- **规则**（用户 12-17）：4 张同点数**只当炸弹出**，不生成三张/对子/单张，
+  也不当顺子/连对/飞机/三带二的带牌。
+- **修复**（`pdk_moves.py`）：新增 `_is_bomb_rank()`；单/对/三/三带二/飞机
+  主体跳过炸弹点数；顺子、连对池子排除炸弹点数；`_enum_kickers()` 的单牌池
+  与对子池都跳过炸弹点数（原 `n>=3` 拆三张 → 改 `n==3`）。
+- **验证**：`10101010+34567` 首出候选 = `single×5 / straight×1 / bomb×1`，
+  10 只作为炸弹出现（与知识库实测一致）。
+
+#### ③ 结算界面：同意最优先 / 再来一局只让结算方点 / 绝不点返回
+- **现象**：大局结算时每台都去点「再来一局」，互相把对方的邀请弹窗点掉 →
+  一台掉回大厅、另一台在房间等，两边不同步卡死；小局界面还可能点到「返回」。
+- **规则**（用户 12-16 / 12-17）：① 邀请弹窗的「同意」**最优先**；
+  ② 小局点「继续游戏」；③ 「再来一局」**只让房主/结算方点**，其余等「同意」；
+  ④ **绝不点「返回」**。
+- **修复**：
+  - `poco_game_provider.pdk_settle_action(root, allow_again=True)`：新增「同意」
+    最高优先级（动作名 `agree`）、**候选里删掉 pdk_back**（识别界面仍用它，
+    但永不点击）、`allow_again=False` 时跳过「再来一局」。
+  - `poco_game_provider.button_center()`：`_pdk_btn` 去掉「结算 → pdk_back」
+    映射（原来麻将 `_step_settle` 点「结算」会落到跑得快的「返回」按钮上）。
+  - `robot_main.py` 主循环结算拦截 + `projects/pdk.py` step：按
+    `sch.is_settle_actor(本机)` 决定是否点「再来一局」；点不到按钮时
+    **只等待并 return**，不再落到麻将 `_step_settle`（那里会点「返回」）。
+
+#### ④ 牌型禁用表（杜绝「同一手反复重试」死循环）
+- **规则**（用户 12-17，对齐参考实现）：同一牌型**连续失败 2 次** → 本次对局
+  禁用该牌型；出牌成功 → 计数清零；**首出（自由出牌）/ 新一局 → 清空禁用表**。
+- **修复**：
+  - `robot_main.py`：新增 `_pdk_banned()` / `_pdk_note_play_ok()` /
+    `_pdk_note_play_fail(kind)` / `_pdk_clear_banned()`；
+    `_pdk_choose_play()` 首出跃迁时清表、`_pdk_check_finished()` 新一局时清表。
+  - `pdk_strategy.choose_move()`：支持 `ctx["banned"]`，被禁牌型不再作为候选；
+    接牌时若全被禁 → 返回 None（点「不要」），首出则 fail-open 保留候选。
+  - `projects/pdk.py`：出牌前用 `identify(picks)` 取牌型，失败时按牌型累计。
+
+#### ⑤ 下家剩牌数（报单硬规则）数据源修正
+- **现象**：2 人局时下家同时也是上家，剩牌数只挂在 `left` 上 →
+  只读 `cnt["right"]` 取不到 `next_count` → 「下家剩 1 张必须出最大单张」
+  硬规则**静默失效**，打出小牌直接放对手走。
+- **修复**：`projects/pdk.py:choose_play()` 增加 2 人局 `left` 回退
+  （`loop._pdk_player_count() <= 2` 时），并在 `left <= 1` 时打节流日志。
+  注：`robot_main._pdk_choose_play()` 里原本就有一段同样的回退，但 handler
+  优先且返回非 None 就直接 return，那段是**死代码**；真正生效的是 handler。
+
+#### 验证
+- `robot/tests/` 22 个测试文件：改动前后**逐文件结果完全一致**
+  （既有环境相关失败：test_gang / test_melds / test_no_emulator /
+  test_zimo / test_decision，均为改动前就存在，已用 git stash 对比确认）。
+- `test_pdk_strategy` 31/31、`test_pdk_project` 15/15、
+  `test_pdk_desk_parse` 7/7、`test_pdk_prompt` 7/7 全通过。
+- 手工核对：`10101010+34567` 首出 = `single×5 / straight×1 / bomb×1`；
+  `identify(3张+1张)` = None；`banned={"single"}` 时接单张 → 返回 None（不要）。
+
+**版本号：1.5.83 → 1.5.84**
+
 ## [1.5.83] - 2026-12-17
 
 ### 修复：起/偷置灰计数只认「点击真的送出」，adb 断连不再误累加（1.5.82 收尾）

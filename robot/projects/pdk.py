@@ -2,7 +2,10 @@
 """跑得快（PDK）项目处理器（用户 01-01：每个项目独立文件）。
 
 项目专属规则：
-    · 牌型：单张/对子/三张/三带一/三带二/顺子/连对/飞机/炸弹
+    · 牌型：单张/对子/三张/**三带二**/顺子/连对/飞机/炸弹
+      （**没有「三带一」**：用户 12-17 实机确认，出三带一必被游戏拒绝）
+    · **炸弹绝不拆**：4 张同点数只当炸弹出，不拆成三张/对子/单张，
+      也不当顺子/连对/飞机/三带二的带牌
     · AAA 为炸弹（可选开关 robot.pdk_aaa_bomb）
     · 三带2单 只能被 三带2单 接；三带对子 只能被 三带对子 接（不可混用）
     · 出牌策略：最小代价（手数最少优先，保留大牌）
@@ -53,7 +56,10 @@ class PdkHandler(ProjectHandler):
             hand = [(c[0], c[1]) for c in cards]
 
             # 评估上下文：对手剩牌数 + 记牌器
-            ectx = {"my_count": len(hand)}
+            # **禁用牌型**（用户 12-17）：同牌型连续失败 2 次后本次不再选它，
+            # 状态由 `RobotLoop` 维护（`_pdk_note_play_fail`）。
+            ectx = {"my_count": len(hand),
+                    "banned": set(getattr(loop, "_pdk_banned_kinds", None) or ())}
             try:
                 poco = ctx.poco_game
                 if poco is not None:
@@ -64,9 +70,34 @@ class PdkHandler(ProjectHandler):
                         ectx["opp_min_count"] = min(opp)
                     # **下家剩牌数**（用户 12-02）：跑得快里下家 = right
                     # 下家只剩 1 张时，单牌必须出最大（否则他直接走掉）
+                    #
+                    # **2 人局回退**（用户 12-16/12-17）：2 人局时下家同时也是
+                    # 上家（唯一对手），剩牌数可能只挂在 left 上 → 只读 right
+                    # 会取不到 next_count → 「下家剩 1 张必出最大」硬规则静默
+                    # 失效 → 打出小牌直接放对手走。
+                    # 注意：`robot_main._pdk_choose_play` 里也有一段同样的回退，
+                    # 但 handler 优先且返回非 None 就直接 return，那段是**死代码**；
+                    # 真正生效的是这里。
                     try:
-                        if "right" in cnt:
-                            ectx["next_count"] = int(cnt["right"])
+                        _n_right = cnt.get("right")
+                        _n_left = cnt.get("left")
+                        try:
+                            _pc = int(loop._pdk_player_count())
+                        except Exception:
+                            _pc = 3
+                        if _n_right is not None and int(_n_right) > 0:
+                            ectx["next_count"] = int(_n_right)
+                        elif _pc <= 2 and _n_left is not None:
+                            ectx["next_count"] = int(_n_left)
+                            if int(_n_left) <= 1:
+                                loop._emit_log_throttled(
+                                    "INFO",
+                                    "跑得快：2人局下家(=上家)剩%d张 "
+                                    "→ 按硬规则必须出最大"
+                                    % int(_n_left),
+                                    key="pdk_next_bidan", interval=3.0)
+                        elif _n_right is not None:
+                            ectx["next_count"] = int(_n_right)
                     except Exception:
                         pass
                     # 记牌器 = 另外两家的手牌分布（各自视角）
@@ -173,27 +204,41 @@ class PdkHandler(ProjectHandler):
                 _scr = ""
             if _scr in ("settle_continue", "settle_jiesuan",
                         "bigsettle_invite", "bigsettle_noinvite"):
-                _act, _c = poco.pdk_settle_action(root)
+                # **「再来一局」只让房主/结算方点**（用户 12-16 实测）：
+                # 两台都点会互相把对方的邀请弹窗点掉 → 双双掉回大厅。
+                # 其余机器人只点「同意」，没有「同意」就安静等待。
+                _sch = getattr(loop, "scheduler", None)
+                _allow_again = True
+                try:
+                    if _sch is not None:
+                        _allow_again = bool(
+                            _sch.is_settle_actor(loop.robot.id))
+                except Exception:
+                    _allow_again = True
+                _act, _c = poco.pdk_settle_action(root,
+                                                 allow_again=_allow_again)
                 _em = loop._primary_emulator_index()
                 if _act and _c and _em is not None:
                     if loop._click_at(_em, _c[0], _c[1], times=1,
                                       device_coord=True):
                         loop._emit_log_throttled(
                             "INFO", "跑得快：结算界面 → 点击「%s」"
-                            % {"continue": "继续游戏", "back": "返回",
+                            % {"continue": "继续游戏", "agree": "同意",
                                "again": "再来一局"}.get(_act, _act),
                             key="pdk_settle_click", interval=5.0)
                         try:
-                            _sch = getattr(loop, "scheduler", None)
                             if _sch is not None:
                                 _sch.report_screen(loop.robot.id, _scr)
                         except Exception:
                             pass
                 else:
+                    # **绝不点「返回」**（用户 12-17）：`pdk_settle_action`
+                    # 已经不再返回 back，这里也没有任何兜底点击。
                     loop._emit_log_throttled(
-                        "WARN",
-                        "跑得快：检测到结算界面（%s）但没定位到按钮 → 本轮跳过"
-                        % _scr,
+                        "INFO",
+                        "跑得快：结算界面（%s）暂无可点按钮 → 等待"
+                        "（本机%s结算方）"
+                        % (_scr, "" if _allow_again else "非"),
                         key="pdk_settle_nobtn", interval=8.0)
                 loop._release_turn(acted=False)
                 loop._notify_siblings()
@@ -434,12 +479,24 @@ class PdkHandler(ProjectHandler):
             loop._emit_log(
                 "INFO", "跑得快：准备出 %s"
                 % " ".join(loop._pdk_card_name(s, r) for s, r in picks))
+            # **本次要出的牌型**（用户 12-17）：出牌失败时按牌型累计，
+            # 同一牌型连续失败 2 次 → 本次对局禁用该牌型，杜绝死循环。
+            try:
+                from robot.engine import pdk_cards as _pdkid
+                _try_play = _pdkid.identify([(s, r) for s, r in picks])
+                _try_kind = _try_play.kind if _try_play is not None else ""
+            except Exception:
+                _try_kind = ""
             loop._pdk_toggle_cards(picks, cards, raise_up=True)
 
             # ④ 点【出牌】并验证
             ok = loop._pdk_click_play()
             if ok:
                 loop._emit_log("INFO", "跑得快：出牌成功，问询下家")
+                try:
+                    loop._pdk_note_play_ok()
+                except Exception:
+                    pass
                 loop._acted_this_step = True
                 loop._pdk_record_play(picks)
                 # **手牌出完 → 本局结束**（用户 11-12 需求2：
@@ -455,6 +512,10 @@ class PdkHandler(ProjectHandler):
                 # 用控件树的 y 坐标差异精确识别哪些牌被提起了：
                 #   未提起 y=0.8385，已提起 y=0.8051（实测）
                 loop._pdk_diagnose_raised(picks, cards)
+                try:
+                    loop._pdk_note_play_fail(_try_kind)
+                except Exception:
+                    pass
                 loop._bump_fail("pdk_play")
             return None
         except Exception as e:

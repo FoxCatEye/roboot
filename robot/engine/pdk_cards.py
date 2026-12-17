@@ -8,8 +8,8 @@
     · single    单张
     · pair      对子
     · triple    三张
-    · triple1   三带一（三张 + 单张）
-    · triple2   三带二（三张 + 对子）
+    · triple2   三带二（三张 + 对子 / 三张 + 2 张单牌，
+                由 `Play.kicker_is_pair` 区分；**没有三带一**，用户 12-17）
     · straight  顺子（≥5 张连续单牌）
     · pair_seq  连对（≥2 组连续对子，如 334455）
     · plane     飞机（≥2 组连续三张，如 333444）
@@ -96,7 +96,9 @@ _PLANE_MIN = 2         # 飞机最短 2 组（333444）
 
 KIND_NAMES = {
     "single": "单张", "pair": "对子", "triple": "三张",
-    "triple1": "三带一", "triple2": "三带二",
+    # **没有「三带一」**（用户 12-17 实机确认）：这版跑得快只有三带二
+    # （triple2 由 kicker_is_pair 区分「带 1 对」/「带 2 单」）。
+    "triple2": "三带二",
     "straight": "顺子", "pair_seq": "连对",
     "plane": "飞机", "plane1": "飞机带单", "plane2": "飞机带对",
     "bomb": "炸弹",
@@ -205,8 +207,10 @@ def identify(cards) -> Optional[Play]:
     if n == 4:
         if quads:
             return Play("bomb", quads[0], 4, cs)
-        if len(triples) == 1 and len(singles) == 1:
-            return Play("triple1", triples[0], 4, cs)
+        # **「3 张 + 1 张」不是合法牌型**（用户 12-17 实机确认）：
+        # 这版跑得快只有三带二，没有三带一。原来这里返回 triple1，
+        # 结果出牌被游戏拒绝（11 次尝试 0 次成功）→ 死循环。
+        # 现在判为「未识别」，走不到下面就连同连对一起 return None。
         # **连对 2 组**（3344）：漏检过，必须在 n==4 这里判，否则被 return None 吃掉
         if len(pairs) == 2 and not singles and not triples:
             starts = _consecutive_start(pairs, 2)
@@ -332,13 +336,10 @@ def find_play(hand, last: Optional[Play]) -> Optional[Play]:
         for r in ranks:
             if r > last.rank and counts[r] >= 3:
                 return Play("triple", r, 3, groups[r][:3])
-    # ---------- 三带一 ----------
-    elif k == "triple1":
-        for t in [r for r in ranks if counts[r] >= 3 and r > last.rank]:
-            kicker = _pick_kicker(groups, counts, exclude={t}, need_pairs=0)
-            if kicker:
-                return Play("triple1", t, 4,
-                            groups[t][:3] + kicker)
+    # ---------- 三带一：已删除 ----------
+    # 这版跑得快没有「三带一」牌型（用户 12-17 实机确认：11 次出牌全被拒），
+    # 只有三带二（见下面的 triple2 分支）。`identify()` 也不再产生该牌型，
+    # 所以这里的旧分支永远不会被走到，直接移除以免误用。
     # ---------- 三带二 ----------
     #
     # 用户规则（11-13）：上家带**对子**就带对子；上家带**2 张单牌**
@@ -465,13 +466,9 @@ def _lead_combo(groups, counts, ranks) -> Optional[Play]:
                 cards = [groups[start + i][0] for i in range(units)]
                 return Play("straight", start, units, cards, units=units)
 
-    # ④ 三张（能带一张就带，优先带走最小散牌）
+    # ④ 三张（**只出三张**：这版跑得快没有「三带一」，用户 12-17）
     if tri:
         t = tri[0]
-        kicker = _pick_kicker(groups, counts, exclude={t}, need_pairs=0)
-        # 带牌必须不是三张本身的牌
-        if kicker and all(k["rank"] != t for k in kicker):
-            return Play("triple1", t, 4, groups[t][:3] + kicker)
         return Play("triple", t, 3, groups[t][:3])
 
     # ⑤ 对子（最小）

@@ -18,6 +18,15 @@
       不做任意子集枚举。
     · 三带、飞机带牌：带牌部分优先用**最小的散牌**，
       避免把关键牌当垫牌。
+
+两条硬约束（用户 12-17 实机确认，来自 AI_robot 参考实现）：
+    · **三带一（triple1）不存在** —— 这版跑得快只认三带二
+      （triple2s 三张+2 单 / triple2p 三张+1 对）。
+      历史日志里 triple1 出现 11 次、成功 0 次，全被游戏拒绝，
+      表现为「点击没生效」死循环。**不再生成该候选**。
+    · **炸弹绝不拆** —— 4 张同点数只生成 bomb，不生成三张/对子/单张；
+      顺子、连对、飞机、三带二的带牌也**一律不取炸弹的点数**。
+      炸弹是唯一能压任何牌型的牌，拆了就没了。
 """
 from __future__ import annotations
 
@@ -30,6 +39,15 @@ from robot.engine.pdk_cards import (
 
 # 枚举上限：防止一局里算出几百个候选拖慢决策
 MAX_MOVES = 400
+
+
+def _is_bomb_rank(counts: Dict[int, int], r: int) -> bool:
+    """该点数是否构成炸弹（4 张同点）。
+
+    凡是 `_is_bomb_rank()` 为真的点数，**不能**被拆去当单张/对子/三张/
+    顺子/连对/飞机/带牌 —— 见模块 docstring 的「炸弹绝不拆」。
+    """
+    return int(counts.get(r, 0)) >= 4
 
 
 def _mk(kind: str, rank: int, cards, units: int = 1,
@@ -60,6 +78,9 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
     # ---------- 单张 ----------
     if last is None or last.kind == "single":
         for r in ranks:
+            # **炸弹绝不拆**：4 张同点数只走后面的 bomb 分支
+            if _is_bomb_rank(counts, r):
+                continue
             if last is not None and r <= last.rank:
                 continue
             moves.append(_mk("single", r, [groups[r][0]]))
@@ -67,7 +88,7 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
     # ---------- 对子 ----------
     if last is None or last.kind == "pair":
         for r in ranks:
-            if counts[r] < 2:
+            if counts[r] < 2 or _is_bomb_rank(counts, r):
                 continue
             if last is not None and r <= last.rank:
                 continue
@@ -76,22 +97,18 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
     # ---------- 三张 ----------
     if last is None or last.kind == "triple":
         for r in ranks:
-            if counts[r] < 3:
+            if counts[r] < 3 or _is_bomb_rank(counts, r):
                 continue
             if last is not None and r <= last.rank:
                 continue
             moves.append(_mk("triple", r, groups[r][:3]))
 
-    # ---------- 三带一 ----------
-    if last is None or last.kind == "triple1":
-        for r in ranks:
-            if counts[r] < 3:
-                continue
-            if last is not None and r <= last.rank:
-                continue
-            for kc in _enum_kickers(groups, counts, exclude={r},
-                                    need_pairs=0)[:4]:
-                moves.append(_mk("triple1", r, groups[r][:3] + kc))
+    # ---------- 三带一：**不生成**（用户 12-17 实机确认）----------
+    # 这版跑得快没有「三带一」牌型，只有三带二（triple2s / triple2p）。
+    # 原来这里枚举 `Play("triple1", …)` → 出牌被游戏拒绝 → 每轮重试同一手
+    # （实测 11 次尝试 0 次成功）→ 整局卡死。
+    # 参考实现 `AI_robot/_me.py:100-103` 同样把「3+1」直接判非法；
+    # 对应地 `pdk_cards.identify()` 也不再返回 triple1。
 
     # ---------- 三带二 ----------
     # 用户规则（11-13）：
@@ -101,7 +118,8 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
         _need_pair_only = (last is not None
                            and getattr(last, "kicker_is_pair", False))
         for r in ranks:
-            if counts[r] < 3:
+            # **炸弹绝不拆**：三张部分也不能来自 4 张同点数
+            if counts[r] < 3 or _is_bomb_rank(counts, r):
                 continue
             if last is not None and r <= last.rank:
                 continue
@@ -137,7 +155,9 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
 
     # ---------- 顺子 ----------
     if last is None or last.kind == "straight":
-        seq_ranks = [r for r in ranks if r <= _SEQ_MAX]
+        # **炸弹绝不拆**：顺子不能借用 4 张同点数的牌
+        seq_ranks = [r for r in ranks
+                     if r <= _SEQ_MAX and not _is_bomb_rank(counts, r)]
         lengths = ([last.units] if last is not None
                    else range(_STRAIGHT_MIN, len(seq_ranks) + 1))
         for L in lengths:
@@ -153,7 +173,10 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
 
     # ---------- 连对 ----------
     if last is None or last.kind == "pair_seq":
-        pr = [r for r in ranks if counts[r] >= 2 and r <= _SEQ_MAX]
+        # **炸弹绝不拆**：连对不能借用 4 张同点数的牌
+        pr = [r for r in ranks
+              if 2 <= counts[r] and r <= _SEQ_MAX
+              and not _is_bomb_rank(counts, r)]
         units_list = ([last.units] if last is not None
                       else range(_PAIR_SEQ_MIN, len(pr) + 1))
         for U in units_list:
@@ -168,7 +191,9 @@ def enumerate_moves(hand, last: Optional[Play] = None) -> List[Play]:
                 moves.append(_mk("pair_seq", start, cards, units=U))
 
     # ---------- 飞机（纯 / 带单 / 带对）----------
-    tr = [r for r in ranks if counts[r] >= 3 and r <= _SEQ_MAX]
+    # **炸弹绝不拆**：飞机三张部分只取**恰好 3 张**的点数
+    tr = [r for r in ranks
+          if counts[r] >= 3 and r <= _SEQ_MAX and not _is_bomb_rank(counts, r)]
     for kind, extra_per in (("plane", 0), ("plane1", 1), ("plane2", 2)):
         if last is not None and last.kind != kind:
             continue
@@ -235,13 +260,17 @@ def _enum_kickers(groups, counts, exclude, need_pairs: int = 0,
     for r in sorted(counts):
         if r in exclude:
             continue
+        # **炸弹绝不拆**（用户 12-17）：4 张同点数一律不能当垫牌，
+        # 否则「三带二/飞机」的带牌部分就把炸弹拆了。
+        if _is_bomb_rank(counts, r):
+            continue
         n = counts[r]
         if need_pairs == 0:
             if n == 1:
                 avail_single.append((r, [groups[r][0]]))
             elif n == 2:
                 avail_single.append((r, [groups[r][0]]))   # 拆对子
-            elif n >= 3:
+            elif n == 3:
                 avail_single.append((r, [groups[r][0]]))   # 拆三张
         else:
             if n >= 2:

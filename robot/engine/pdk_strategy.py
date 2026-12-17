@@ -662,6 +662,27 @@ def choose_move(hand, last: Optional[Play],
         return None
     ctx = dict(ctx or {})
 
+    # **禁用牌型**（用户 12-17 防死循环，对齐参考实现 `AI_robot/_me.py:327-330`）
+    #
+    # 某牌型被游戏连续拒绝 2 次后，由调用方记进 `ctx["banned"]`；
+    # 本次决策就不再选它 —— 否则会「同一手反复重试」把整局卡死
+    # （实测 triple1 就是 11 次尝试 0 次成功）。
+    #
+    # 接牌时若全被禁 → 返回 None（点「不要」）比重复送死安全；
+    # 首出必须出牌，则 fail-open 保留原候选。
+    _banned = ctx.get("banned") or ()
+    if _banned:
+        _kept = [m for m in moves if m.kind not in _banned]
+        if _kept:
+            moves = _kept
+        elif last is not None:
+            try:
+                logger.info("[跑得快] 接牌候选全部被禁用 %s → 本轮「不要」",
+                            sorted(_banned))
+            except Exception:
+                pass
+            return None
+
     # **系统硬规则：下家剩 1 张（报单）**（用户 12-02 / 12-16 确认）
     #   2 人局时下家同时也是上家（唯一对手），这条尤其关键：
     #   打出小牌会被对手直接压过跑掉。
