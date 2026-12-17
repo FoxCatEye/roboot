@@ -175,7 +175,28 @@ class EmulatorManager:
         # refresh() 只在打开对话框/点刷新时调用，不会刷屏，可以放心自动连。
         for _idx, _inst in list(instances.items()):
             try:
-                if getattr(_inst, "is_phone", False) or _inst.connected:
+                if _inst.connected:
+                    continue
+                if getattr(_inst, "is_phone", False):
+                    # **真机**（用户 12-17）：USB 直连、无需 adb connect；
+                    # adb 状态是 device（非 unauthorized/offline）就算已连接。
+                    # 原来这里直接 continue → 真机的 connected 永远是 False
+                    # （`connect(index)` 无 UI 调用者）→ 机器人3 点击全被拒：
+                    #   [ERROR] 点击失败：模拟器 -1 未连接 adb
+                    if getattr(_inst, "adb_state", ""):
+                        continue          # 未授权/离线，等用户确认 USB 调试
+                    try:
+                        _online = self.adb.is_connected(_inst.serial)
+                    except Exception:
+                        _online = False
+                    if _online:
+                        _inst.connected = True
+                        _inst.display_id = None
+                        _inst.touch_device = None
+                        logger.info("真机 %s 自动连接成功", _inst.serial)
+                    else:
+                        logger.warning("真机 %s 未就绪（USB 未授权/已拔出）",
+                                       _inst.serial)
                     continue
                 if str(getattr(_inst, "state", "")) != "start_finished":
                     continue
@@ -419,18 +440,30 @@ class EmulatorManager:
         # → 该机器人每手都失败、牌型禁用表被点满，整台废掉。
         # 这里在建立 Poco 连接时顺手把 adb 连接补齐（幂等，约 0.2s）。
         try:
-            if (not getattr(inst, "connected", False)
-                    and not getattr(inst, "is_phone", False)
-                    and getattr(inst, "adb_port", None)):
-                if self.adb.connect(inst.adb_port):
-                    inst.connected = True
-                    inst.display_id = None
-                    inst.touch_device = None
-                    logger.info("模拟器 %d 随 Poco 连接补齐 adb（port=%s）",
-                                inst.index, inst.adb_port)
-                else:
-                    logger.warning("模拟器 %d 补 adb 失败（port=%s），"
-                                   "点击会被拒", inst.index, inst.adb_port)
+            if not getattr(inst, "connected", False):
+                if getattr(inst, "is_phone", False):
+                    # **真机**（用户 12-17）：USB 直连，不需要 adb connect，
+                    # 只要 adb 状态是 device 就算已连接 —— 否则
+                    # `_click_at()` 会一直报「真机 -1 未连接 adb」。
+                    if self.adb.is_connected(inst.serial):
+                        inst.connected = True
+                        inst.display_id = None
+                        inst.touch_device = None
+                        logger.info("真机 %s 随 Poco 连接标记为已连接",
+                                    inst.serial)
+                    else:
+                        logger.warning("真机 %s 未就绪（USB 未授权/已拔出），"
+                                       "点击会被拒", inst.serial)
+                elif getattr(inst, "adb_port", None):
+                    if self.adb.connect(inst.adb_port):
+                        inst.connected = True
+                        inst.display_id = None
+                        inst.touch_device = None
+                        logger.info("模拟器 %d 随 Poco 连接补齐 adb（port=%s）",
+                                    inst.index, inst.adb_port)
+                    else:
+                        logger.warning("模拟器 %d 补 adb 失败（port=%s），"
+                                       "点击会被拒", inst.index, inst.adb_port)
         except Exception as _e:
             logger.warning("补齐 adb 连接异常（%s）：%s", serial, _e)
         # 已连接则直接返回成功（幂等）
