@@ -148,6 +148,20 @@ def test_toggle_enables_input():
     assert "setVisible" in src and "setEnabled" in src,         "勾选回调必须同时 setVisible + setEnabled"
 
 
+def test_start_all_hooks_qj_stats():
+    """UI「启动全部」必须初始化綦江统计记录器。
+
+    实测：`manager.start_all()` 里有 `_qj_stats_begin()`，但 **UI 的「启动全部」
+    是逐个 `_start(robot)`，不走 `manager.start_all()`** → 统计从未初始化，
+    日志里一条「綦江统计」都没有。幺地人统计早就挂在 `_on_start_all` 上，
+    綦江也必须挂那里。
+    """
+    import inspect
+    from robot.ui.robot_panel import RobotPanel
+    src = inspect.getsource(RobotPanel._on_start_all)
+    assert "_qj_stats_begin" in src,         "_on_start_all 必须调用 manager._qj_stats_begin()"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -159,6 +173,7 @@ def main():
         test_recorder_limit_triggers_stop,
         test_report_html_contains_winner_and_total,
         test_toggle_enables_input,
+        test_start_all_hooks_qj_stats,
     ]
     passed = failed = 0
     for t in tests:

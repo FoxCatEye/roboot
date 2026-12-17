@@ -842,6 +842,21 @@ class RobotPanel(QWidget):
                                    % (rec.total_players, rec.max_rounds))
         except Exception as e:
             logger.debug("[幺地人统计] 启动钩子异常：%s", e)
+        # **綦江鸡牌统计：启动时初始化记录器**（用户 12-17）
+        # 同幺地人：必须挂在这里，UI 的「启动全部」不走 manager.start_all()。
+        try:
+            fn_qj = getattr(self.manager, "_qj_stats_begin", None)
+            if callable(fn_qj):
+                fn_qj()
+                rec_qj = getattr(self.manager, "qj_recorder", None)
+                if rec_qj is not None:
+                    self._log_info(
+                        "綦江统计已启动：%d 台 / %s"
+                        % (len(rec_qj.robot_ids),
+                           ("%d 局" % rec_qj.max_rounds)
+                           if rec_qj.max_rounds else "不限局数"))
+        except Exception as e:
+            logger.debug("[綦江统计] 启动钩子异常：%s", e)
         started = 0
         # 启动时重置轮转队列：所有机器人从队首开始依次问询
         self.manager.reset_turn_queue()

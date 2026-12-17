@@ -1,3 +1,32 @@
+## [1.6.2] - 2026-12-17
+
+### 修复：綦江「统计」勾选后从未初始化（启动走的是 UI 的逐个 _start）
+
+#### 现象（实测 21:07 启动后巡检）
+`统计` 已勾选、局数 = 100、项目 = 綦江麻将，但日志里**一条「綦江统计」都没有**：
+```
+綦江统计开始=0   鸡牌上报=0
+```
+（配置里 `qj_stats_enabled=True / qj_stats_rounds=100` 都写进去了。）
+
+#### 根因
+`_qj_stats_begin()` 挂在 `manager.start_all()` 里，而 **UI 的「启动全部」
+是逐个 `_start(robot)`，根本不走 `manager.start_all()`**
+（`robot_panel.py` 里对幺地人统计早有这条注释）。幺地人统计是挂在
+`_on_start_all()` 上的，綦江漏了 → 记录器一直是 None，`_qj_try_report()`
+第一句就 return。
+
+#### 修复
+`_on_start_all()` 里补上 `_qj_stats_begin()` 钩子，并打一条
+「綦江统计已启动：N 台 / M 局」（`manager.start_all()` 里的保留，两条路都覆盖）。
+
+#### 验证
+- `test_qj_stats.py` 扩到 **10 项**全通过，新增
+  `test_start_all_hooks_qj_stats`（`_on_start_all` 必须调 `_qj_stats_begin`）。
+- `robot/tests/` 40 个文件：配置文件 md5 前后一致。
+
+**版本号：1.6.1 → 1.6.2**
+
 ## [1.6.1] - 2026-12-17
 
 ### 修复：綦江「统计」勾选后，局数输入框看得见但打不进字（disabled）
