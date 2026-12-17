@@ -1058,6 +1058,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 try:
                     if self._use_poco and self.poco_game is not None:
                         _gr = self.poco_game._dump()
+                        # **小局结算兜底**（用户 12-17 看真机画面确认 23:48）：
+                        # 结算面板「您赢了」上的按钮是 Btns/BtnNext（继续游戏），
+                        # 图片按钮没有中文 text。一台停在这里没点，另外两台
+                        # 就永远停在「已准备」干等（第3/8局开不了）。
+                        # 只要面板在、按钮在，就直接点掉。
+                        try:
+                            _pc = self.poco_game.button_center(
+                                "继续游戏", root=_gr)
+                            _em_c = self._primary_emulator_index()
+                            if (_pc is not None and _em_c is not None
+                                    and not getattr(self, "_continue_done",
+                                                    False)):
+                                if self._click_at(_em_c, _pc[0], _pc[1],
+                                                  times=1, device_coord=True):
+                                    self._continue_done = True
+                                    self._emit_log(
+                                        "INFO",
+                                        "小局结算面板 → 点【继续游戏】")
+                                    return None
+                        except Exception as _e_cn:
+                            logger.debug("[结算] 继续游戏异常：%s", _e_cn)
                         # **番鸡兜底**（用户 12-17 实测 21:17 卡死）
                         # 綦江麻将胡牌后游戏弹出「番鸡」按钮，**必须点它**才会
                         # 进入小局结算；原来只有少数分支会调 `_run_fanji_flow()`，

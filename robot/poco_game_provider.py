@@ -2114,6 +2114,34 @@ class PocoGameProvider:
             "hu": ("Hu",), "peng": ("Peng",), "gang": ("Gang",),
             "chi": ("Chi",), "guo": ("Guo",),
         }
+        # **结算面板按钮兜底**（用户 12-17 看真机画面确认）：
+        # 綦江小局结算面板（"您赢了"）的按钮节点是
+        #   Btns/BtnExit（申请解散）、Btns/BtnDesk（查看牌桌）、
+        #   Btns/BtnShare（分享一下）、Btns/BtnNext（**继续游戏**）
+        # 全是图片按钮、**没有中文 text** → 按"继续游戏"这个名字永远找不到
+        # → 三台卡死（一台停在结算面板，另外两台在「已准备」干等）。
+        _over_alias = {
+            "继续游戏": ("BtnNext", "Next"),
+            "继续": ("BtnNext", "Next"),
+            "查看牌桌": ("BtnDesk",),
+            "分享一下": ("BtnShare",),
+            "申请解散": ("BtnExit",),
+        }
+        _oa = _over_alias.get(name)
+        if _oa:
+            try:
+                for _o in self._find_by_path(root, self.PATHS["over"]):
+                    for _sub in self._iter_nodes(_o):
+                        _p = _sub.get("payload") or {}
+                        if not bool(_p.get("clickable")):
+                            continue
+                        _nm = str(_sub.get("name") or "")
+                        if any(_a == _nm for _a in _oa):
+                            _c2 = self._node_center(_sub)
+                            if _c2 is not None:
+                                return _c2
+            except Exception:
+                pass
         _aliases = _op_alias.get(name)
         if _aliases:
             try:

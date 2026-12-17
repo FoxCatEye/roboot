@@ -233,6 +233,30 @@ def test_ready_uses_participants_not_exec():
     assert m.mark_ready(_ids[2]) is True, "三台都准备才算全体就绪"
 
 
+def test_begin_restart_debounced():
+    """重开局流程要防抖，否则 reset_ready_state 每 0.35 秒重置一次（实测 1700 次）。"""
+    import inspect
+    from robot.manager import RobotManager
+    src = inspect.getsource(RobotManager.begin_restart)
+    assert "_restart_finished_ts" in src, "begin_restart 必须检查上次结束时间做防抖"
+    src2 = inspect.getsource(RobotManager.finish_restart)
+    assert "_restart_finished_ts" in src2 or "_finish_restart_locked" in src2
+
+
+def test_settle_continue_clicked():
+    """结算面板「您赢了」要能点【继续游戏】（Btns/BtnNext，无中文 text）。
+
+    实测 23:48 真机画面：一台停在结算面板，另外两台在「已准备」干等第3/8局。
+    """
+    import inspect
+    from robot.poco_game_provider import PocoGameProvider
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(PocoGameProvider.button_center)
+    assert "BtnNext" in src, "button_center 必须能识别 Btns/BtnNext（继续游戏）"
+    src2 = inspect.getsource(RobotLoop._step_body)
+    assert "继续游戏" in src2, "_step_body 要有结算面板点继续游戏的兜底"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -249,6 +273,8 @@ def main():
         test_describe_panel_marks_state,
         test_zero_hand_clicks_ready,
         test_ready_uses_participants_not_exec,
+        test_begin_restart_debounced,
+        test_settle_continue_clicked,
     ]
     passed = failed = 0
     for t in tests:

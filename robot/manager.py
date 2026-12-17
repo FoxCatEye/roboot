@@ -1517,6 +1517,18 @@ class RobotManager:
         with self._notify_cv:
             if self._restart_mode:
                 return
+            # **防抖**（用户 12-17 实测 23:19）：刚结束重开局流程后立刻又被
+            # begin_restart 拉进来 → `reset_ready_state()` 每 0.35 秒重置一次
+            # 准备状态 → 机器人2 永远停在「检测到已准备」，牌局零点击
+            # （5 分钟 1700 次重置）。8 秒内不允许重新进入。
+            _fts = float(getattr(self, "_restart_finished_ts", 0.0) or 0.0)
+            if _fts and (time.time() - _fts) < 8.0:
+                _n = int(getattr(self, "_restart_skip_n", 0)) + 1
+                self._restart_skip_n = _n
+                if _n <= 3:
+                    logger.info("[重开局] 刚结束 %.1fs，忽略本次 begin_restart(%s)",
+                                time.time() - _fts, robot_id)
+                return
             self._restart_mode = True
             self._restart_phase = PHASE_CHECK
             # 重开局时**所有玩家都重新开始**（用户 12-01）——
@@ -2681,10 +2693,19 @@ class RobotManager:
             return
         with self._notify_cv:
             self._finish_restart_locked()
+            # 记录结束时刻 → 供 begin_restart 防抖使用（见 begin_restart）
+            self._restart_finished_ts = time.time()
+            self._restart_skip_n = 0
         logger.info("重开局流程已结束（%s），恢复出牌问询", reason or "外部结束")
 
     def _finish_restart_locked(self) -> None:
         """结束重开局流程并重置调度（调用方需持有 _notify_cv）。"""
+        # 供 begin_restart 防抖使用（用户 12-17）
+        try:
+            self._restart_finished_ts = time.time()
+            self._restart_skip_n = 0
+        except Exception:
+            pass
         import time as _diag_t
         _t0 = _diag_t.time()
         logger.info("[诊断] _finish_restart_locked 入口（已持 _notify_cv，"
