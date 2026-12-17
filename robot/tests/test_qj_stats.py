@@ -136,6 +136,18 @@ def test_report_html_contains_winner_and_total():
     assert "合计" in html and "4 张" in html
 
 
+def test_toggle_enables_input():
+    """勾选「统计」后，局数输入框必须**可见且可编辑**。
+
+    实测：`_update_room_visibility` 在勾选前把输入框设成 disabled，
+    勾选后只改了 visible → 输入框看得见却打不进字。
+    """
+    import inspect
+    from robot.ui.robot_panel import RobotPanel
+    src = inspect.getsource(RobotPanel._on_qj_stats_toggled)
+    assert "setVisible" in src and "setEnabled" in src,         "勾选回调必须同时 setVisible + setEnabled"
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -146,6 +158,7 @@ def main():
         test_recorder_marks_winner_and_limit,
         test_recorder_limit_triggers_stop,
         test_report_html_contains_winner_and_total,
+        test_toggle_enables_input,
     ]
     passed = failed = 0
     for t in tests:

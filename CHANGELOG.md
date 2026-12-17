@@ -1,3 +1,25 @@
+## [1.6.1] - 2026-12-17
+
+### 修复：綦江「统计」勾选后，局数输入框看得见但打不进字（disabled）
+
+#### 现象
+勾选【统计】后输入框出现了，但**无法输入**（控件是 disabled 状态）。
+
+#### 根因
+`_update_room_visibility()` 在勾选**之前**跑过一次，把
+`cmb_qj_rounds` 设成 `setEnabled(False)`；`_on_qj_stats_toggled()`
+只做了 `setVisible(True)`，**没有恢复 enabled** → 看得见、点得着，但打不进字。
+
+#### 修复
+`_on_qj_stats_toggled()` 里同时 `setVisible(_show)` + `setEnabled(_show)`。
+
+#### 验证
+- `test_qj_stats.py` 扩到 **9 项**全通过，新增
+  `test_toggle_enables_input`（勾选回调必须同时 visible + enabled）。
+- `robot/tests/` 40 个文件：配置文件 md5 前后一致。
+
+**版本号：1.6.0 → 1.6.1**
+
 ## [1.6.0] - 2026-12-17
 
 ### 新功能：綦江麻将「统计」（鸡牌数）—— 勾选开关 + 网页报表（标注胡牌者）

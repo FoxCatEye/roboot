@@ -609,6 +609,10 @@ class RobotPanel(QWidget):
             pid = self.cmb_project.currentData() or ""
             _show = bool(checked) and pid == "qijiang_mahjong"
             self.cmb_qj_rounds.setVisible(_show)
+            # **同时要 setEnabled**（用户 12-17 实测）：`_update_room_visibility`
+            # 在勾选前跑过一次，把输入框设成 disabled；勾选后只改了 visible，
+            # 结果输入框看得见却**打不进字**。
+            self.cmb_qj_rounds.setEnabled(_show)
         except Exception:
             pass
         self._log_info("綦江统计已%s" % ("启用" if checked else "关闭"))
