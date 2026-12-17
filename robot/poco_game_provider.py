@@ -1316,7 +1316,8 @@ class PocoGameProvider:
         return clicks, detail
 
     def pdk_settle_action(self, root: Optional[dict] = None,
-                          allow_again: bool = True):
+                          allow_again: bool = True,
+                          allow_back: bool = True):
         """跑得快结算界面：返回 (动作名, 中心坐标)。
 
         动作：`agree`=同意（邀请弹窗）/ `continue`=继续游戏 / `again`=再来一局
@@ -1331,9 +1332,12 @@ class PocoGameProvider:
              **只允许房主/结算方点**：`allow_again=False` 时跳过，
              让本机去等「同意」（两台都点会互相把对方的邀请弹窗点掉，
              双双掉回大厅）。
-          ④ **绝不点「返回」**（用户 12-17 明确）：`Back` 会把机器人从房间
-             退到茶馆，两台立刻不同步。所以候选里**没有** `pdk_back` ——
-             识别界面仍用它（`detect_screen`），但**永远不点它**。
+          ④ 「返回」只在**大局结束的唯一出口**才点：8/8 局打完后
+             `PDKOverSinglePanel` 只剩 `Share` 和 `Back`（「返回」），
+             没有 Next / 再来一局 —— 这时它是唯一正向出口（回房间）。
+             其它任何情形（未知界面、还有「继续游戏」时）都**不点**，
+             否则会把机器人从房间退到茶馆、两边不同步。
+             `allow_back=False` 可完全禁用。
 
         **为什么需要**（用户 12-16 实测 15:45）：跑得快 `step()` 遇到结算界面
         直接 `return None`（`pdk_is_card_game` 为 False），没人点按钮，
@@ -1366,6 +1370,35 @@ class PocoGameProvider:
                 c = self._node_center(n)
                 if c:
                     return act, c
+        # ③ **大局结束时点【返回】**（用户 12-17 实测 16:18 死锁）
+        #
+        # 8/8 局打完后，小局结算面板 `PDKOverSinglePanel` 只剩两个按钮：
+        # `Share`（分享）和 `Back`（文本「返回」）—— 没有 Next（继续游戏），
+        # 也没有「再来一局」。此时「返回」是**唯一的正向出口**
+        # （回房间 → 房主开新局 → 其余「同意」）。
+        #
+        # 1.5.84 为了「绝不点返回」把 back 整个从候选里删掉后，
+        # 三台全部卡在「结算界面（settle_jiesuan）暂无可点按钮 → 等待」，
+        # 整局停摆。所以这里**有条件地**恢复：
+        #   · 必须已经确认**没有**「继续游戏」（上面的循环走完了）；
+        #   · 必须**没有**「再来一局」（下面不会有）；
+        #   · 只有 `PDKOverSinglePanel` 这个面板里的 Back 才点，
+        #     其它界面（尤其 unknown）仍然一律不点，避免把机器人退出房间。
+        if allow_back:
+            try:
+                _has_continue = bool(self._find_by_path(
+                    root, self.PATHS.get("pdk_continue") or []))
+            except Exception:
+                _has_continue = False
+            if not _has_continue:
+                try:
+                    for n in self._find_by_path(
+                            root, self.PATHS.get("pdk_back") or []):
+                        c = self._node_center(n)
+                        if c:
+                            return "back", c
+                except Exception:
+                    pass
         return None, None
 
     # ================== 跑得快：大厅 / 茶馆 / 房间号 ==================

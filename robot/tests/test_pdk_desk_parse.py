@@ -163,6 +163,58 @@ def test_raised_small_hand_without_baseline_is_blind():
         _hand_tree([("h3", 0.805133), ("h4", 0.838467)])) == []
 
 
+def _settle_tree(has_next, has_back):
+    """构造 PDKOverSinglePanel 结算面板（可含 Next / Back 按钮）。"""
+    btns = []
+    if has_next:
+        btns.append({"name": "Next", "payload": {},
+                     "children": [{"name": "text",
+                                   "payload": {"text": "继续游戏",
+                                               "pos": [0.35, 0.9]}}]})
+    if has_back:
+        btns.append({"name": "Back", "payload": {},
+                     "children": [{"name": "text",
+                                   "payload": {"text": "返回",
+                                               "pos": [0.65, 0.9]}}]})
+    panel = {"name": "PDKOverSinglePanel", "payload": {}, "children": [
+        {"name": "内容区", "payload": {}, "children": [
+            {"name": "Btns", "payload": {}, "children": [
+                {"name": "按钮", "payload": {}, "children": btns}]}]}]}
+    node = panel
+    for nm in ("面板区", "画布"):
+        node = {"name": nm, "payload": {}, "children": [node]}
+    return node
+
+
+def test_settle_back_is_last_resort():
+    """**大局结束只有「返回」时要点它**（用户 12-17 实测 16:18 死锁）。
+
+    8/8 局打完，`PDKOverSinglePanel` 只剩 Share 和 Back（文本「返回」），
+    没有「继续游戏」也没有「再来一局」。1.5.84 把 back 从候选里删掉后，
+    三台全卡在「结算界面（settle_jiesuan）暂无可点按钮 → 等待」。
+    """
+    p = _new_p()
+    act, c = p.pdk_settle_action(_settle_tree(has_next=False, has_back=True))
+    assert act == "back", "只有返回时必须返回 back，实际 %r" % (act,)
+    assert c is not None
+
+
+def test_settle_prefers_continue_over_back():
+    """有「继续游戏」时不能点「返回」（返回会退出房间）。"""
+    p = _new_p()
+    act, c = p.pdk_settle_action(_settle_tree(has_next=True, has_back=True))
+    assert act == "continue", "有继续游戏时应点 continue，实际 %r" % (act,)
+    assert c is not None
+
+
+def test_settle_back_can_be_disabled():
+    """allow_back=False 时仍然绝不点返回。"""
+    p = _new_p()
+    act, c = p.pdk_settle_action(_settle_tree(has_next=False, has_back=True),
+                                 allow_back=False)
+    assert (act, c) == (None, None), "allow_back=False 时不应点任何按钮"
+
+
 def test_raised_majority_detected():
     """**多数牌被提起时判定不能反转**（用户 12-16 死循环根因）。
 
@@ -198,6 +250,9 @@ def main():
         test_raised_all_detected,
         test_raised_small_hand_uses_cached_baseline,
         test_raised_small_hand_without_baseline_is_blind,
+        test_settle_back_is_last_resort,
+        test_settle_prefers_continue_over_back,
+        test_settle_back_can_be_disabled,
     ]
     failed = 0
     for t in tests:

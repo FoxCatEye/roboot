@@ -1111,6 +1111,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                             % (_pscr,
                                                {"continue": "继续游戏",
                                                 "agree": "同意",
+                                                "back": "返回（大局结束）",
                                                 "again": "再来一局"}.get(
                                                     _pact, _pact)),
                                             key="pdk_settle_body",

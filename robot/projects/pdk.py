@@ -267,6 +267,7 @@ class PdkHandler(ProjectHandler):
                         loop._emit_log_throttled(
                             "INFO", "跑得快：结算界面 → 点击「%s」"
                             % {"continue": "继续游戏", "agree": "同意",
+                               "back": "返回（大局结束）",
                                "again": "再来一局"}.get(_act, _act),
                             key="pdk_settle_click", interval=5.0)
                         try:
