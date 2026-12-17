@@ -951,7 +951,31 @@ class RobotManager:
             _have = set(self._mj_roles.keys()) & _need
             if len(_need) == 0:
                 return
-            if _have < _need:
+            # **已知庄家就别死等 `_exec` 收齐**（用户 12-17 实测 20:28）：
+            # 这局 `_exec` 里只有 robot_2（另外两台在待命区），
+            # 于是 `_have < _need` 判断失真 —— 第一次就拿着
+            # `{'robot_2': 'down'}` 去生成顺序 → 没有 dealer → 放弃，
+            # 牌局一动不动。现在：只要**已知庄家**，最多再等 2 秒收一下
+            # 其他身份就生成顺序（缺席的会按"有设备的机器人"补到末尾）。
+            _has_dealer = "dealer" in set(self._mj_roles.values())
+            if not _has_dealer:
+                # **没庄家就别急着生成**（否则必然 return False 直接放弃）
+                _ts0 = float(getattr(self, "_mj_roles_ts", 0.0) or 0.0)
+                if not _ts0:
+                    self._mj_roles_ts = time.time()
+                elif (time.time() - _ts0) > 15.0:
+                    self._mj_order_gave_up = True
+                    logger.warning(
+                        "等庄家身份超时 15s → 本局不再重试问询顺序"
+                        "（已上报：%s）", dict(self._mj_roles))
+                return
+            self._mj_roles_ts = 0.0
+            _dts = float(getattr(self, "_mj_dealer_ts", 0.0) or 0.0)
+            if not _dts:
+                self._mj_dealer_ts = time.time()
+                _dts = self._mj_dealer_ts
+            _dealer_wait_ok = (time.time() - _dts) > 2.0
+            if _have < _need and not _dealer_wait_ok:
                 # **等身份超时要能放弃**（用户 12-17）：若 `_exec` 里有一台
                 # 永远不上报（没连上 / 界面判不到），原来这里会永远 return，
                 # 上层每步重复上报、牌局零推进。超过 15 秒就放弃并点名。
@@ -1074,7 +1098,17 @@ class RobotManager:
                 _order.append(_rid)
         # 身份没识别全的（角色没匹配上）→ 按 _exec 顺序补到末尾
         # 同样要把"上报过身份但不在 _exec"的机器人补进来（见上面的说明）
-        for _rid in list(role_map.keys()) + list(self._exec):
+        # **再加"有设备、参与对局"的机器人**（用户 12-17）：`_exec` 可能只含
+        # 一两台（其余在待命区），漏掉的话那台永远轮不到出牌。
+        _pool = list(role_map.keys()) + list(self._exec)
+        try:
+            for _r in self._robots.values():
+                if (getattr(_r, "emulator_indexes", None)
+                        and not getattr(_r, "is_checker_only", False)):
+                    _pool.append(_r.id)
+        except Exception:
+            pass
+        for _rid in _pool:
             if _rid not in _order and (not _known or _rid in _known):
                 _order.append(_rid)
         if not _order:

@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
 
 # --- 测试隔离（**必须在导入项目模块之前**）-----------------------------------
 # `RobotManager.save()` 会把 ui.robot_list 写进真实 config/app_config.json。
+import time as _t  # noqa: E402
 import tempfile as _tempfile  # noqa: E402
 _TEST_TMP = _tempfile.mkdtemp(prefix="robot_test_")
 os.environ["APP_CONFIG_PATH"] = os.path.join(_TEST_TMP, "app_config.json")
@@ -106,10 +107,11 @@ def test_baoting_timeout_falls_back_to_default_order():
 
 
 def test_no_dealer_gives_up_once():
-    """身份齐了但没人识别成庄家 → 只放弃一次，不能每秒重算刷屏。
+    """身份齐了但没人识别成庄家 → 先等，超时后只放弃一次（不每秒重算）。
 
     实测 20:14：每秒 5 条「无人报听，进入对局」，牌局一动不动。
     """
+    import time as _t
     from robot.knowledge_base import KnowledgeBase
     from robot.manager import RobotManager
     m = RobotManager(knowledge_base=KnowledgeBase())
@@ -119,11 +121,13 @@ def test_no_dealer_gives_up_once():
     m._baoting_has = None
     m._default_play_order = None
     m._mj_order_gave_up = False
-    m._maybe_finalize_order()
-    assert getattr(m, "_mj_order_gave_up", False) is True,         "没人识别到庄家时应标记「本局放弃」，否则会无限重算"
+    m._mj_roles_ts = 0.0
+    m._maybe_finalize_order()               # 没庄家 → 先等
+    assert getattr(m, "_mj_order_gave_up", False) is False
     assert not getattr(m, "_default_play_order", None)
-    m._maybe_finalize_order()      # 再来一次：应直接返回，不抛异常
-    assert getattr(m, "_mj_order_gave_up", False) is True
+    m._mj_roles_ts = _t.time() - 16.0        # 模拟已等 16 秒
+    m._maybe_finalize_order()
+    assert getattr(m, "_mj_order_gave_up", False) is True,         "等庄家超时后应标记「本局放弃」，否则会无限重算刷屏"
 
 
 def test_clear_roles_resets_give_up():
@@ -155,22 +159,63 @@ def test_dealer_in_standby_still_builds_order():
 
 
 def test_missing_role_times_out():
-    """_exec 里有机器人永远不上报 → 15 秒后放弃，不能永远等。"""
+    """有庄家但 `_exec` 里有人永不上报 → 等 2 秒照样生成，不能永远等。
+
+    （顺序里缺席的机器人会被"有设备的机器人"补到末尾，保证谁都轮得到。）
+    """
     import time as _t
     from robot.knowledge_base import KnowledgeBase
     from robot.manager import RobotManager
     m = RobotManager(knowledge_base=KnowledgeBase())
-    m._exec = ["r1", "r2", "r3"]
-    m._mj_roles = {"r1": "dealer"}            # r2/r3 没上报
+    for _i in (11, 12, 13):
+        m.add_robot(name="R%s" % _i, project_id="qijiang_mahjong",
+                    emulator_indexes=[_i])
+    _ids = [r.id for r in m.list_robots()]
+    m._exec = list(_ids)
+    m._mj_roles = {_ids[0]: "dealer"}        # 另外两台没上报
     m._baoting_check_pending = False
     m._default_play_order = None
     m._mj_order_gave_up = False
     m._mj_roles_ts = 0.0
-    m._maybe_finalize_order()                 # 第一次：记时间戳
-    assert getattr(m, "_mj_order_gave_up", False) is False
-    m._mj_roles_ts = _t.time() - 16.0         # 模拟已等 16 秒
+    m._mj_dealer_ts = 0.0
+    m._maybe_finalize_order()                # 刚拿到庄家 → 再等
+    assert not getattr(m, "_default_play_order", None)
+    m._mj_dealer_ts = _t.time() - 3.0        # 已等 3 秒
     m._maybe_finalize_order()
-    assert getattr(m, "_mj_order_gave_up", False) is True,         "等身份超时后应放弃，否则会无限等待"
+    order = getattr(m, "_default_play_order", None)
+    assert order, "有庄家 + 等够 2 秒后必须生成顺序，不能永远等"
+    assert all(x in order for x in _ids), "缺席的机器人也要补进顺序"
+
+
+def test_dealer_known_finalizes_even_if_exec_partial():
+    """已知庄家就别死等 `_exec` 收齐（实测 20:28：`_exec` 只有 robot_2）。
+
+    那局 `_exec` 只含 robot_2（另两台在待命区），第一次上报时
+    只有 {'robot_2': 'down'} 就被拿去生成 → 没 dealer → 放弃 → 牌局不动。
+    现在：拿到 dealer 后最多等 2 秒收其他身份就生成，缺席的按"有设备的机器人"补末尾。
+    """
+    from robot.knowledge_base import KnowledgeBase
+    from robot.manager import RobotManager
+    m = RobotManager(knowledge_base=KnowledgeBase())
+    for _i in (11, 12, 14):
+        m.add_robot(name="R%s" % _i, project_id="qijiang_mahjong",
+                    emulator_indexes=[_i])
+    _ids = [r.id for r in m.list_robots()]
+    m._exec = [_ids[1]]                    # 只有第二台在执行区
+    m._baoting_check_pending = False
+    m._default_play_order = None
+    m._mj_order_gave_up = False
+    m._mj_dealer_ts = 0.0
+
+    m.report_mj_role(_ids[1], "down")      # 先来 down（还没有 dealer）
+    assert getattr(m, "_mj_order_gave_up", False) is False,         "还没拿到庄家不该直接放弃"
+    m.report_mj_role(_ids[0], "dealer")    # 庄家来了（此时 _exec 已收齐）
+    m._mj_dealer_ts = _t.time() - 3.0      # 模拟已等 3 秒
+    m._maybe_finalize_order()
+    order = getattr(m, "_default_play_order", None)
+    assert order, "已知庄家 + 等够 2 秒后必须生成顺序"
+    assert order[0] == _ids[0], "顺序应从庄家开始"
+    assert _ids[2] in order, "有设备但没上报身份的机器人也要补进顺序"
 
 
 def main():
@@ -182,6 +227,7 @@ def main():
         test_clear_roles_resets_give_up,
         test_dealer_in_standby_still_builds_order,
         test_missing_role_times_out,
+        test_dealer_known_finalizes_even_if_exec_partial,
     ]
     passed = failed = 0
     for t in tests:
