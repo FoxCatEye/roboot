@@ -8732,7 +8732,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         try:
             sch = getattr(self, "scheduler", None)
             if sch is not None:
-                n = sch.pdk_add_pass()
+                # 带上 robot_id：调度器用它**学习下家**
+                # （X 出牌后第一个点「不要」的人就是 X 的下家，用户 12-17）
+                n = sch.pdk_add_pass(getattr(self.robot, "id", "") or "")
                 self._emit_log(
                     "INFO", "跑得快：本机「不要」（本轮已连续 %d 次不要）" % n)
         except Exception:

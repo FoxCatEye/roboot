@@ -150,6 +150,39 @@ def test_turn_gen_increments_on_play():
     assert m.pdk_turn_gen() == g0 + 1
 
 
+def test_learn_from_first_pass_after_play():
+    """X 出牌后第一个点「不要」的人 = X 的下家（用户 12-17 确定性判据）。
+
+    这条替代了「本机 follow/cannot ⇒ 我是下家」的写法：
+    三台并发读控件树时，残留操作区节点会让没被问询的机器人也报 follow，
+    实测下家会在两台之间每 2 秒横跳一次。
+    """
+    m = _mgr()
+    m.pdk_set_last_play("PLAY", "r3")
+    m.pdk_add_pass("r1")                     # r1 先点「不要」
+    assert m.pdk_next_of("r3") == "r1"
+    m.pdk_add_pass("r2")                     # 之后 r2 再点，不改变结论
+    assert m.pdk_next_of("r3") == "r1"
+
+
+def test_learn_from_next_player_after_play():
+    """X 出牌后没人「不要」、直接是别人出牌 → 那个出牌的人就是 X 的下家。"""
+    m = _mgr()
+    m.pdk_set_last_play("P1", "r3")
+    m.pdk_set_last_play("P2", "r2")          # r2 接牌
+    assert m.pdk_next_of("r3") == "r2"
+
+
+def test_learn_ignores_self_action():
+    """同一台机器人自己再出牌/再不要，不算学习。"""
+    m = _mgr()
+    m.pdk_set_last_play("P1", "r3")
+    m.pdk_add_pass("r3")
+    assert m.pdk_next_of("r3") == ""
+    m.pdk_set_last_play("P2", "r3")
+    assert m.pdk_next_of("r3") == ""
+
+
 def test_choose_play_uses_learned_next():
     """学到 r2 是 r1 的下家 → next_count 取 r2 上报的张数（不是 right）。"""
     m = _mgr()
@@ -190,6 +223,9 @@ def main():
         test_learn_next_cleared_on_new_room,
         test_hand_count_roundtrip,
         test_turn_gen_increments_on_play,
+        test_learn_from_first_pass_after_play,
+        test_learn_from_next_player_after_play,
+        test_learn_ignores_self_action,
         test_choose_play_uses_learned_next,
         test_choose_play_falls_back_to_opposite_side,
         test_choose_play_two_players_uses_only_opponent,

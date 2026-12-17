@@ -626,11 +626,21 @@ class RobotManager:
 
     def pdk_set_last_play(self, play, by_robot: str = "") -> None:
         """记录全场**最近一手牌**（Play 对象），供所有机器人判断接牌。"""
+        _learn = ("", "")
         with self._turn_lock:
             self._pdk_last_play = play
             self._pdk_last_by = by_robot or ""
             self._pdk_turn_gen = int(getattr(self, "_pdk_turn_gen", 0)) + 1
+            # **动态学习下家**（用户 12-17）：X 出牌后，**第一个行动的人**
+            # （先出手 or 先点「不要」）就是 X 的下家。
+            # 这里是「上一个人出的牌还没人响应，另一个机器人就出牌了」的情形。
+            _prev = str(getattr(self, "_pdk_pending_from", "") or "")
+            if _prev and by_robot and _prev != by_robot:
+                _learn = (_prev, by_robot)
+            self._pdk_pending_from = by_robot or ""
             self._turn_lock.notify_all()
+        if _learn[0]:
+            self.pdk_learn_next(_learn[0], _learn[1])
         logger.info("[跑得快] 最近一手牌由 %s 打出：%s",
                     by_robot or "-", play)
 
@@ -649,12 +659,29 @@ class RobotManager:
         with self._turn_lock:
             return int(getattr(self, "_pdk_pass_count", 0) or 0)
 
-    def pdk_add_pass(self) -> int:
-        """累计一次「不要」，返回累计次数。"""
+    def pdk_add_pass(self, by_robot: str = "") -> int:
+        """累计一次「不要」，返回累计次数。
+
+        `by_robot` 用来**学习下家**（用户 12-17）：X 出牌后，第一个点
+        「不要」的人就是 X 的下家。游戏是按座位顺序逐个问询的，所以
+        「上一手之后第一个行动的人」一定就是出牌者的下家 —— 这比看
+        `pdk_state()==follow` 可靠得多（三台并发读控件树时，
+        非本回合的残留操作区节点会让没被问询的机器人也报 follow，
+        实测出现过「robot_3 的下家」在两台之间反复横跳）。
+        """
+        _learn = ("", "")
+        n = 0
         with self._turn_lock:
             self._pdk_pass_count = int(
                 getattr(self, "_pdk_pass_count", 0) or 0) + 1
-            return self._pdk_pass_count
+            n = self._pdk_pass_count
+            _prev = str(getattr(self, "_pdk_pending_from", "") or "")
+            if _prev and by_robot and _prev != by_robot:
+                _learn = (_prev, by_robot)
+                self._pdk_pending_from = ""      # 这一轮已经学完
+        if _learn[0]:
+            self.pdk_learn_next(_learn[0], _learn[1])
+        return n
 
     def pdk_reset_pass(self) -> None:
         """有人出牌 → 重置「不要」计数（新一轮开始）。"""

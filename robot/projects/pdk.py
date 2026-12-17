@@ -333,29 +333,17 @@ class PdkHandler(ProjectHandler):
             _st = poco.pdk_state(root)
             _st_name = {"lead": "首出", "follow": "接牌-可接",
                         "cannot": "接牌-不可接"}.get(_st, _st)
-            # **动态学习下家**（用户 12-17，对齐参考实现 `_run.py:395-417`）
+            # **动态学习下家**（用户 12-17）**不在这里做**。
             #
-            # 座位顺序**不固定**（房间重排、掉线重进都会换位），
-            # 硬编码「下家 = right」会指错人 → 漏掉真正报单的对手。
-            # 学的方法：**X 出牌成功后，下一个被问询（follow/cannot）的
-            # 机器人就是 X 的下家**。本机此刻正被问询 → 本机就是 X 的下家。
-            try:
-                _sch_l = getattr(loop, "scheduler", None)
-                if _sch_l is not None and _st in ("follow", "cannot"):
-                    _last_by = str(_sch_l.pdk_last_player() or "")
-                    _my_id = str(getattr(getattr(loop, "robot", None),
-                                         "id", "") or "")
-                    if _last_by and _my_id and _last_by != _my_id:
-                        _gen = int(_sch_l.pdk_turn_gen())
-                        if getattr(loop, "_pdk_learn_gen", -1) != _gen:
-                            loop._pdk_learn_gen = _gen
-                            if _sch_l.pdk_learn_next(_last_by, _my_id):
-                                loop._emit_log(
-                                    "INFO",
-                                    "跑得快【学习】%s 的下家 = %s（座位已刷新）"
-                                    % (_last_by, _my_id))
-            except Exception as _le:
-                logger.debug("[跑得快] 学习下家异常：%s", _le)
+            # 试过「本机 follow/cannot ⇒ 我就是上一手的下家」，但三台是
+            # **并发**读控件树的：非本回合的残留操作区节点
+            # （`operate/only_ShowCards` 不清理，见 `_pdk_op_visible` 的说明）
+            # 会让没被问询的机器人也报 follow → 实测「robot_3 的下家」
+            # 在 robot_1 / robot_2 之间每 2 秒横跳一次。
+            #
+            # 改成**确定性**判据，放在调度器里（`manager.pdk_add_pass()` /
+            # `pdk_set_last_play()`）：**X 出牌后第一个行动的人（出牌或点
+            # 「不要」）就是 X 的下家** —— 游戏按座位顺序逐个问询，这个是唯一解。
             # **上报本机手牌数**（用户 12-17）：学到的「下家」要真正可用，
             # 就得让别人能从调度器读到我的张数（参考实现是一进程握两家牌）。
             try:
