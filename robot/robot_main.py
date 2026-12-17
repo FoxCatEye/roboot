@@ -8685,6 +8685,51 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception as e:
             logger.debug("[跑得快] 提牌诊断异常：%s", e)
 
+    def _pdk_select_and_play(self, picks, cards) -> bool:
+        """提牌 → 点【出牌】→ 失败则**重读状态按新坐标重试一次**。
+
+        逐条对齐 `AI_robot/_run.py` 的 `select_and_play()`（3/3 批移植）：
+        把原来散在 `projects/pdk.py` 里的「提牌 / 点出牌 / 失败重试」
+        收敛成**一个入口**，避免各处重复且顺序不一致。
+
+        失败重试为什么必须重读控件树：连续出牌时上一手的落牌动画还没结束、
+        牌桌布局还在动 → 提牌点到的是**旧坐标** → 没提起 → 出牌无效。
+
+        Returns: 是否出牌成功
+        """
+        try:
+            self._pdk_toggle_cards(picks, cards, raise_up=True)
+            if self._pdk_click_play():
+                return True
+            # 等一拍，让落牌动画结束、布局稳定
+            time.sleep(1.2)
+            poco = getattr(self, "poco_game", None)
+            if poco is None:
+                return False
+            root2 = poco._dump()
+            cards2 = poco.pdk_hand_cards(root2) or []
+            st2 = poco.pdk_state(root2)
+            if not cards2 or st2 not in ("lead", "follow"):
+                return False
+            # 先把上一手残留的提起放回去，避免叠加成"多选"
+            try:
+                raised = poco.pdk_raised_cards(root2) or []
+                if raised:
+                    self._pdk_toggle_cards(
+                        [(s, r) for s, r, _t, _c in raised], cards2,
+                        raise_up=False)
+                    time.sleep(0.2)
+            except Exception:
+                pass
+            self._emit_log_throttled(
+                "INFO", "跑得快：出牌未生效 → 重读状态后按新坐标重试一次",
+                key="pdk_retry_fresh", interval=4.0)
+            self._pdk_toggle_cards(picks, cards2, raise_up=True)
+            return bool(self._pdk_click_play())
+        except Exception as e:
+            logger.debug("[跑得快] 提牌/出牌异常：%s", e)
+            return False
+
     def _pdk_click_play(self) -> bool:
         """点【出牌】并验证是否成功（出牌按钮消失即成功）。"""
         try:

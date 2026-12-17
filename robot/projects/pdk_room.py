@@ -114,8 +114,17 @@ class PdkRoomRestore(object):
         except Exception:
             scr = ""
         if scr == "lobby":
+            # 掉回大厅 → 下次进牌局要重新走一遍恢复流程（2/3 批移植）
+            try:
+                self.loop._pdk_in_game = False
+            except Exception:
+                pass
             return self._from_lobby(pg, root)
         if scr == "tea":
+            try:
+                self.loop._pdk_in_game = False
+            except Exception:
+                pass
             return self._from_tea(pg, root)
         return False
 

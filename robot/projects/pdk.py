@@ -321,6 +321,23 @@ class PdkHandler(ProjectHandler):
                 logger.debug("[跑得快] 回房流程异常：%s", _re)
             if not poco.pdk_is_card_game(root):
                 return None
+            # **进牌局 → 复位大厅/房间恢复状态**（2/3 批移植，
+            # 对齐 `AI_robot/_run.py:451-453`）：一旦真的进了牌局，说明房间
+            # 已就位 —— 之前为「掉回大厅」记下的房间号 / 下家映射 / 手牌数
+            # 都该作废，下次掉线要重新走「建房 → 按房号加入」的完整流程。
+            if not getattr(loop, "_pdk_in_game", False):
+                loop._pdk_in_game = True
+                try:
+                    _s0 = getattr(loop, "scheduler", None)
+                    if _s0 is not None and str(_s0.pdk_room_id() or ""):
+                        _s0.pdk_clear_room_id()
+                        _s0.pdk_clear_next()
+                        _s0.pdk_clear_hand_counts()
+                        loop._emit_log(
+                            "INFO", "跑得快：已进入牌局 → 复位房间号/"
+                                    "下家映射/手牌数")
+                except Exception:
+                    pass
             # ① 是否轮到本机
             if not poco.pdk_is_my_turn(root):
                 loop._emit_log_throttled(
@@ -347,6 +364,27 @@ class PdkHandler(ProjectHandler):
                 loop._emit_log(
                     "INFO", "跑得快：进入第 %d/%d 局"
                     % (_rnd, _rnd_total or 0))
+                # **新的大局开始 → 重置牌型统计**（2/3 批移植，对齐
+                # `AI_robot/_run.py` 末尾按牌型统计的用法）
+                if _rnd == 1:
+                    loop._pdk_kind_stats = {}
+                    loop._pdk_stats_done = False
+            # **一个大局打完 → 汇报牌型使用**（现场核对决策是否合理）
+            if (_rnd is not None and _rnd_total and _rnd >= _rnd_total
+                    and not getattr(loop, "_pdk_stats_done", False)):
+                loop._pdk_stats_done = True
+                try:
+                    from robot.engine.pdk_cards import KIND_NAMES as _KN
+                except Exception:
+                    _KN = {}
+                _stats = dict(getattr(loop, "_pdk_kind_stats", {}) or {})
+                if _stats:
+                    loop._emit_log(
+                        "INFO",
+                        "跑得快：本大局打完 %d 局，牌型使用 %s"
+                        % (_rnd_total,
+                           " / ".join("%s×%d" % (_KN.get(k, k), v)
+                                      for k, v in sorted(_stats.items()))))
             # **三种问询状态**（用户 11-12 提供的完整定义）：
             #   lead   首出玩家        → only_ShowCards：只能出牌
             #   follow 接牌-可接       → show_Normal  ：可出牌/不要/提示
@@ -599,41 +637,9 @@ class PdkHandler(ProjectHandler):
                 _try_kind = _try_play.kind if _try_play is not None else ""
             except Exception:
                 _try_kind = ""
-            loop._pdk_toggle_cards(picks, cards, raise_up=True)
-
-            # ④ 点【出牌】并验证
-            ok = loop._pdk_click_play()
-            if not ok:
-                # **重读状态后重试一次**（逐条对齐 `AI_robot/_run.py:481-489`）
-                #
-                # 连续出牌时，上一手的落牌动画还没结束、牌桌布局还在动 →
-                # 提牌点到的是**旧坐标** → 没提起 → 出牌无效。
-                # 等一拍、**重新读控件树拿新坐标**再重提一次，通常就能成；
-                # 这比"直接进诊断补点"更稳（诊断用的是出牌前的旧快照）。
-                try:
-                    time.sleep(1.2)
-                    _r2 = poco._dump()
-                    _c2 = poco.pdk_hand_cards(_r2) or []
-                    _st2 = poco.pdk_state(_r2)
-                except Exception:
-                    _c2, _st2 = [], ""
-                if _c2 and _st2 in ("lead", "follow"):
-                    try:
-                        # 先把上一手残留的提起放回去，避免叠加成"多选"
-                        _raised = poco.pdk_raised_cards(_r2) or []
-                        if _raised:
-                            loop._pdk_toggle_cards(
-                                [(s, r) for s, r, _t, _c in _raised],
-                                _c2, raise_up=False)
-                            time.sleep(0.2)
-                    except Exception:
-                        pass
-                    loop._emit_log_throttled(
-                        "INFO",
-                        "跑得快：出牌未生效 → 重读状态后按新坐标重试一次",
-                        key="pdk_retry_fresh", interval=4.0)
-                    loop._pdk_toggle_cards(picks, _c2, raise_up=True)
-                    ok = loop._pdk_click_play()
+            # ④ 提牌 + 点【出牌】+ 失败重读状态重试一次
+            #    （3/3 批移植：收敛到 RobotLoop._pdk_select_and_play）
+            ok = loop._pdk_select_and_play(picks, cards)
             if ok:
                 loop._emit_log("INFO", "跑得快：出牌成功，问询下家")
                 try:
@@ -641,6 +647,17 @@ class PdkHandler(ProjectHandler):
                 except Exception:
                     pass
                 loop._acted_this_step = True
+                # **牌型使用统计**（2/3 批移植）：大局结束时汇报，
+                # 用来现场核对决策是否合理（例如有没有一直在出单张）
+                try:
+                    _st = getattr(loop, "_pdk_kind_stats", None)
+                    if _st is None:
+                        _st = {}
+                        loop._pdk_kind_stats = _st
+                    if _try_kind:
+                        _st[_try_kind] = int(_st.get(_try_kind, 0)) + 1
+                except Exception:
+                    pass
                 loop._pdk_record_play(picks)
                 # **手牌出完 → 本局结束**（用户 11-12 需求2：
                 # 「跑得快对局结束标志：1 家手牌出完」）。
