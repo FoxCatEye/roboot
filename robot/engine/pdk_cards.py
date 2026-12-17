@@ -297,6 +297,14 @@ def can_beat(mine: Optional[Play], last: Optional[Play]) -> bool:
         if mine.units != last.units:
             return False
         return mine.rank > last.rank
+    # **三带二的两种形态不能互相压**（用户 12-16 明确）：
+    #   带 1 个对子（kicker_is_pair=True）≠ 带 2 张单牌（False），
+    #   只能同形态比大小。原来这里不比较该字段 → 会误判「能接」。
+    if mine.kind == "triple2":
+        if bool(getattr(mine, "kicker_is_pair", False)) != \
+                bool(getattr(last, "kicker_is_pair", False)):
+            return False
+        return mine.rank > last.rank
     # 三带类：比三张牌力
     return mine.rank > last.rank
 

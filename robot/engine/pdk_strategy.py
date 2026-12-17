@@ -56,6 +56,30 @@ _HANDS_EVAL_BUDGET = 20000       # 最多展开多少个状态
 _CHOOSE_TIME_BUDGET = 0.8
 
 
+def kb_score(hand, play) -> tuple:
+    """知识库口径的局面分：**(剩余手数, 剩余张数 + 10×剩余炸弹数)**，越小越好。
+
+    主键 = 出完这手后剩余手牌**还要几手**才出得完（回合成本，最关键）；
+    次键 = 剩余张数 + 10×剩余炸弹数（≈ 预计输分：剩 N 张 = N×底分，
+           每个还没出去的炸弹再 +10 分）。
+
+    对齐参考实现 `AI_robot/_me.py:214-230`。
+    「不破坏组合」在这里自然体现：为了凑三带二去拆连对/顺子，
+    剩余手牌会被切成更多手 → 主键变大 → 该候选被淘汰。
+    """
+    cnt: Dict[int, int] = {}
+    for c in parse_cards(hand):
+        cnt[c["rank"]] = cnt.get(c["rank"], 0) + 1
+    for c in (play.cards or []):
+        r = c["rank"] if isinstance(c, dict) else int(c)
+        cnt[r] = cnt.get(r, 0) - 1
+    rem = {r: n for r, n in cnt.items() if n > 0}
+    if not rem:
+        return (-1, 0)                 # 出完：最优
+    bombs = sum(1 for n in rem.values() if n >= 4)
+    return (estimate_hands(None, rem), sum(rem.values()) + 10 * bombs)
+
+
 def estimate_hands(groups: Dict[int, List], counts: Dict[int, int]) -> int:
     """计算剩余手牌最少需要**几手**才能走完（最优搜索，用户 12-02）。
 
@@ -354,9 +378,15 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
         elif r >= 13:        # K
             score += 2.0
 
-    # ⑤ 炸弹惩罚
-    if play.kind == "bomb":
-        score += 25.0
+    # ⑤ 炸弹：**取消「+25」硬惩罚**（用户 12-17）
+    #
+    # 原来用一个常数惩罚阻止出炸，但它会盖过「剩 1 张就赢」「一把走完」
+    # 等正向信号，导致该炸的时候不炸。
+    # 现在炸弹的价值由两处体现，更接近知识库/参考实现的口径：
+    #   · `choose_move()` 里的**结构化门控**：首出/接牌都优先非炸，
+    #     只有别无选择才甩炸弹；
+    #   · `kb_score()` 的次键：没出去的炸弹每个算 +10 分（预计输分）。
+    # 参考实现 `AI_robot/_me.py:214-230`、`_me.py:340/364-365`。
 
     # ⑥ **牌局阶段动态调整**（第③点）
     opp_min = ctx.get("opp_min_count")
@@ -434,7 +464,10 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
     #   能一次走完（对子/连对）则直接赢 → 收益最大。
     if _cliff_me:
         # 出完这手后剩 2 张（还没跳出扣分区）→ 鼓励出能多带牌的牌型
-        if play.kind in ("pair", "pair_seq", "three_two"):
+        # 注意：牌型名必须与 `pdk_moves` 实际产出的保持一致
+        # （三带二 = `triple2`，**没有 `three_two` / `three_one`**，
+        #  原来写成 three_two 导致这个加分**永远不生效** —— 用户 12-17 修）
+        if play.kind in ("pair", "pair_seq", "triple2"):
             score -= 6.0          # 能多带牌走更好
 
     # ⑥-0b2 **出完这手就剩 ≤1 张（安全）→ 加分**
@@ -532,8 +565,11 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
         # 因为残局每一手都很关键，拆散后剩一堆散牌会被对手关门。
         # 权重需压过 endgame 的 "出大牌" 倾向（rank*3.5）：
         # 残局宁可出对子（对手可能接不了）也不拆成散单。
+        # 牌型名同 `pdk_moves` 的产出（三带二 = `triple2`；没有 three_one）。
+        # 原来这里写 `three_one`/`three_two` → 死分支，残局的
+        # 「优先出完整组合」加分从来没生效过（用户 12-17 修）。
         if play.kind in ("pair", "triple", "straight", "pair_seq",
-                         "plane", "three_one", "three_two"):
+                         "plane", "triple2"):
             score -= 12.0
         # 拆组合出的单张 → 额外惩罚（残局更容易被关门）
         _pen = _split_penalty(play, groups, counts)
@@ -571,6 +607,7 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
         try:
             from robot.engine.pdk_phase import (
                 is_my_rank_max, opponent_may_have_pair, biggest_opp_rank,
+                recorder_to_counts,
             )
             # ⑦-a 这手是场上最大点 → 出了能稳拿出牌权
             if is_my_rank_max(play.rank, rec):
@@ -578,11 +615,11 @@ def evaluate(play: Play, hand, ctx: Optional[dict] = None) -> float:
                 # ⑦-a2 **必过牌**：若该点数在记牌器里为 0
                 #     （对手一张都没有）→ 出了绝对没人压得住 → 更值得出
                 try:
-                    _cnts = {}
-                    for _k, _v in (rec or {}).items():
-                        _r = _RANK_MAP.get(str(_k).lower())
-                        if _r:
-                            _cnts[_r] = int(_v)
+                    # 原来这里直接引用 `_RANK_MAP` —— 该名字**从未定义**，
+                    # 抛 NameError 后被外层 `except: pass` 吞掉，
+                    # 导致「必过牌」加分从来没生效过（用户 12-17 修）。
+                    # 正确做法：用 pdk_phase 的 `recorder_to_counts()` 统一换算。
+                    _cnts = recorder_to_counts(rec or {})
                     if _cnts.get(play.rank, 0) == 0:
                         score -= 3.0
                 except Exception:
@@ -701,6 +738,21 @@ def choose_move(hand, last: Optional[Play],
                 moves = [m for m in moves if m.rank == _mx]
     except Exception:
         pass
+
+    # **炸弹不主动出**（用户 12-17，对齐参考实现 `_me.py:340 / 364-365`）
+    #
+    # 炸弹是**唯一能压任何牌型**的牌，拆/甩掉就没了：
+    #   · 首出（自由出牌）：只要还有别的牌可出，就不用炸弹；
+    #   · 接牌：只要还有**非炸**能压过，就不用炸弹。
+    # 只有别无选择时才甩炸弹（此时 `_nonbomb` 为空，保留原候选）。
+    # 原来靠 `evaluate()` 里的「炸弹 +25」硬惩罚来阻止，会盖过
+    # 「剩 1 张就赢」等正向信号；改为结构化门控 + 次键体现价值。
+    try:
+        _nonbomb = [m for m in moves if m.kind != "bomb"]
+        if _nonbomb:
+            moves = _nonbomb
+    except Exception:
+        pass
     if "my_count" not in ctx:
         ctx["my_count"] = len(parse_cards(hand))
     ctx["is_lead"] = last is None
@@ -716,7 +768,7 @@ def choose_move(hand, last: Optional[Play],
         ctx["phase"] = "opening"
 
     best = None
-    best_score = None
+    best_key = None
     _deadline = time.time() + _CHOOSE_TIME_BUDGET
     _evaluated = 0
     # **按张数降序评估**（用户 12-02 性能优化）：
@@ -735,9 +787,19 @@ def choose_move(hand, last: Optional[Play],
                 pass
             break
         _evaluated += 1
+        # **排序口径 = 知识库主键/次键**（用户 12-17）：
+        #   主键「剩余还要几手」→ 次键「剩余张数 + 10×剩余炸弹数」→
+        #   最后才用 `evaluate()` 的启发式（残局出大牌/顶牌/探路/记牌器…）
+        #   做**细排**。这样启发式不会再盖过「手数更少 / 输分更小」这两条
+        #   最重要的规则（对齐参考实现 `AI_robot/_me.py:334-337` 的 score_key）。
+        try:
+            _kb = kb_score(hand, m)
+        except Exception:
+            _kb = (0, 0)
         s = evaluate(m, hand, ctx)
-        if best_score is None or s < best_score:
-            best, best_score = m, s
+        _key = (_kb[0], _kb[1], s)
+        if best_key is None or _key < best_key:
+            best, best_key = m, _key
     return best
 
 
