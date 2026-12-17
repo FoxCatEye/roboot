@@ -253,9 +253,18 @@ class PdkHandler(ProjectHandler):
                 _sch = getattr(loop, "scheduler", None)
                 _allow_again = True
                 try:
+                    # **谁点「再来一局」**（用户 12-17）：优先结算方
+                    # （`begin_restart` 指定的那台），否则退到房主
+                    # （`pdk_room_owner()` = 执行区第一台）。
+                    # 只认 `is_settle_actor()` 会出大问题：没进过重开局流程时
+                    # `_settle_actor` 是 None → 每台都判"我不是结算方" →
+                    # **没有任何一台去点「再来一局」** → 三台一起卡在大局结算
+                    # （实测 16:25 bigsettle_noinvite 等待 29 次）。
                     if _sch is not None:
-                        _allow_again = bool(
-                            _sch.is_settle_actor(loop.robot.id))
+                        _owner = str(_sch.pdk_room_owner() or "")
+                        _me = str(getattr(getattr(loop, "robot", None),
+                                          "id", "") or "")
+                        _allow_again = bool(_owner) and _owner == _me
                 except Exception:
                     _allow_again = True
                 _act, _c = poco.pdk_settle_action(root,

@@ -183,6 +183,21 @@ def test_learn_ignores_self_action():
     assert m.pdk_next_of("r3") == ""
 
 
+def test_room_owner_falls_back_to_first_exec():
+    """谁点「再来一局」：优先结算方，否则退到执行区第一台。
+
+    只认 `is_settle_actor()` 时，没进过重开局流程（`_settle_actor` 为 None）
+    会导致**没有任何一台**去点「再来一局」→ 三台一起卡在大局结算
+    （实测 16:25 bigsettle_noinvite 等待 29 次）。
+    """
+    m = _mgr()
+    m._exec = ["robot_3", "robot_1", "robot_2"]
+    m._settle_actor = None
+    assert m.pdk_room_owner() == "robot_1", "无结算方时应退到执行区第一台"
+    m._settle_actor = "robot_3"
+    assert m.pdk_room_owner() == "robot_3", "有结算方时用结算方"
+
+
 def test_choose_play_uses_learned_next():
     """学到 r2 是 r1 的下家 → next_count 取 r2 上报的张数（不是 right）。"""
     m = _mgr()
@@ -226,6 +241,7 @@ def main():
         test_learn_from_first_pass_after_play,
         test_learn_from_next_player_after_play,
         test_learn_ignores_self_action,
+        test_room_owner_falls_back_to_first_exec,
         test_choose_play_uses_learned_next,
         test_choose_play_falls_back_to_opposite_side,
         test_choose_play_two_players_uses_only_opponent,

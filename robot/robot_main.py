@@ -1093,9 +1093,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 # 双双掉回大厅。其余机器人只等「同意」。
                                 _allow_again = True
                                 try:
+                                    # 结算方 → 退房主（执行区第一台），见
+                                    # `projects/pdk.py` 里的同款说明：
+                                    # 只认 `is_settle_actor()` 时若没进过重开局
+                                    # 流程（`_settle_actor` 为 None），
+                                    # 三台都判"我不是结算方"→ 没人点「再来一局」
+                                    # → 一起卡在大局结算。
                                     if sch is not None:
-                                        _allow_again = bool(
-                                            sch.is_settle_actor(self.robot.id))
+                                        _owner = str(
+                                            sch.pdk_room_owner() or "")
+                                        _allow_again = bool(_owner) and (
+                                            _owner == self.robot.id)
                                 except Exception:
                                     _allow_again = True
                                 _pact, _pc = self.poco_game.pdk_settle_action(
