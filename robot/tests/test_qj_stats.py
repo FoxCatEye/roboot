@@ -257,6 +257,17 @@ def test_settle_continue_clicked():
     assert "继续游戏" in src2, "_step_body 要有结算面板点继续游戏的兜底"
 
 
+def test_settle_tap_prompt():
+    """「点击屏幕任意位置进入结算」提示要能识别（真机截图确认 00:00 卡在第6/8局）。"""
+    from robot.poco_game_provider import PocoGameProvider
+    pg = PocoGameProvider.__new__(PocoGameProvider)
+    tree = {"name": "画布", "payload": {}, "children": [
+        {"name": "Tip", "payload": {"text": "点击屏幕任意位置进入结算"}}]}
+    assert pg.settle_tap_prompt(tree) is True
+    assert pg.settle_tap_prompt({"name": "画布", "payload": {},
+                                 "children": []}) is False
+
+
 def main():
     tests = [
         test_ji_count_hands_and_hu,
@@ -275,6 +286,7 @@ def main():
         test_ready_uses_participants_not_exec,
         test_begin_restart_debounced,
         test_settle_continue_clicked,
+        test_settle_tap_prompt,
     ]
     passed = failed = 0
     for t in tests:

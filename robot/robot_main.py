@@ -1058,6 +1058,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 try:
                     if self._use_poco and self.poco_game is not None:
                         _gr = self.poco_game._dump()
+                        # **「点击屏幕任意位置进入结算」兜底**（用户 12-17 真机截图）
+                        # 綦江小局结束后先出现这句提示，点一下屏幕才进结算面板；
+                        # 不点就一直停在牌桌上（实测 00:00 第6/8局卡住）。
+                        try:
+                            if self.poco_game.settle_tap_prompt(_gr):
+                                _em_t = self._primary_emulator_index()
+                                if _em_t is not None and self._click_at(
+                                        _em_t, 1170, 540, times=1,
+                                        device_coord=True):
+                                    self._emit_log_throttled(
+                                        "INFO",
+                                        "「点击屏幕任意位置进入结算」→ 已点击屏幕",
+                                        key="settle_tap", interval=3.0)
+                                    return None
+                        except Exception as _e_tp:
+                            logger.debug("[结算] 点击屏幕异常：%s", _e_tp)
                         # **小局结算兜底**（用户 12-17 看真机画面确认 23:48）：
                         # 结算面板「您赢了」上的按钮是 Btns/BtnNext（继续游戏），
                         # 图片按钮没有中文 text。一台停在这里没点，另外两台

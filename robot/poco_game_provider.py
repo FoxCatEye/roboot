@@ -2505,6 +2505,24 @@ class PocoGameProvider:
             total += self._qj_count_state_cards(n)
         return total
 
+    def settle_tap_prompt(self, root: Optional[dict] = None) -> bool:
+        """屏幕上是否有「**点击屏幕任意位置**进入结算」提示（用户 12-17 真机截图）。
+
+        綦江小局结束后会出现这个提示（胡牌动画播完），**必须点一下屏幕**
+        才会进结算面板；不点就一直停在这里（实测 00:00 第6/8局）。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return False
+        try:
+            for n in self._iter_nodes(root):
+                tx = str((n.get("payload") or {}).get("text") or "")
+                if "点击屏幕任意位置" in tx:
+                    return True
+        except Exception:
+            pass
+        return False
+
     def qj_describe_panel(self, root: Optional[dict] = None,
                           limit: int = 60) -> str:
         """**诊断用**：把小局结算面板里鸡牌相关的结构压成一行文本。
