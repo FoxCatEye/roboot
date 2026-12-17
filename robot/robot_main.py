@@ -7772,6 +7772,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         改为行为闭环：点完界面没变化就会以同一个 sig 再进来一次，据此计数；
         达到 YDR_BTN_MAX_TRY 即判定该按钮被游戏置灰，调用方改点【过】破局。
+
+        **只在 `_ydr_click` 真的把点击送出去（返回 True）之后才调用**：
+        adb 未连接时点击直接返回 False、界面当然不会变，那不是「按钮置灰」
+        （用户 12-17 实测：adb 断连 1 分钟里计数涨到 71，重连后误判置灰）。
         """
         try:
             st = getattr(self, "_ydr_retry", None)
@@ -7784,6 +7788,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return int(n)
         except Exception:
             return 1
+
+    def _ydr_retry_peek(self, key: str, sig: str) -> int:
+        """查看同一 key + 同一 sig 已累计的无效点击次数（只读，不 +1）。
+
+        达到 YDR_BTN_MAX_TRY 后调用方改点【过】；计数由 `_ydr_retry_note`
+        在点击真正送出后累加，故 adb 断连/点击失败不会误触发置灰判定。
+        """
+        try:
+            st = getattr(self, "_ydr_retry", None)
+            if isinstance(st, dict):
+                old = st.get(key)
+                if old and old[0] == sig:
+                    return int(old[1])
+        except Exception:
+            pass
+        return 0
 
     def _ydr_retry_clear(self, key: str) -> None:
         """清掉某个动作的重试计数（已改点其它按钮 / 界面已推进）。"""
