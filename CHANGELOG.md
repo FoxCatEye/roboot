@@ -1,3 +1,67 @@
+## [1.5.86] - 2026-12-17
+
+### 跑得快 P2：按钮文本读 TMP + 去 TAB 空白、过时注释更正、大厅/茶馆自动回房
+
+承接 1.5.84 / 1.5.85。参考实现 `E:\Test_project\AI_robot\_run.py`（实机验证）。
+
+#### ① 按钮文本：必须读 `payload["text"]`，并去掉**所有**空白
+- **现象**：按文字找按钮经常找不到 —— 准备/同意/加入房间等中文按钮
+  **一个都点不到**；邀请弹窗的「同意」也定位失败 → 卡在结算界面。
+- **根因**（用户 12-16 两项实测）：
+  1. Unity 的 **TMPROUGUI** 节点 `name` 与 `texture` 都是空的，真正内容在
+     `payload["text"]`；`_node_texts()` 原来只读 name/texture → 完全取不到文字。
+  2. 按钮文本里的空白是 **TAB**（`'同\t意'` / `'拒\t绝'`），
+     只 `replace(" ", "")` 仍然匹配不到。
+- **修复**（`poco_game_provider.py`）：
+  - `_node_texts()` 增加 `payload["text"]`，返回前统一 `re.sub(r"\s+", "", t)`；
+  - `_texts_contain()` / `_find_button()` 的关键字侧同样去空白，两边一致。
+
+#### ② 更正过时注释
+- `projects/pdk.py`：迁移清单「步骤 5b 流程」标为已完成（`step()` 早已实现）；
+  接牌判断顺序注释原写「2 人局看对家（down）」—— **down 是本家位**，
+  实际实现是 `order = ["right"] if 人数<=2 else ["left","right"]`，已更正。
+- `robot_main._pdk_last_from_desk()` docstring 同步更正。
+
+#### ③ 掉回大厅/茶馆后**自动回房**（新增能力）
+- **现象**：机器人掉线被踢回大厅后，`step()` 里 `pdk_is_card_game()` 为 False
+  直接 `return None` → 主循环只会「等待」，**永远回不到牌局**，只能人工点回去。
+- **流程**（用户 12-16 指定，必须走茶馆）：
+  大厅 →【华龙**】→ 茶馆 → 房主点「跑得快[3] 12局」的【创建房间】
+  → 读房间号广播全场 → 其余机器人按房间号点【加入房间】。
+- **实现**：
+  - `poco_game_provider.py` 新增（移植自 `_run.py:77-309`）：
+    `click_text_center()`（按 TMP 文本找可点击祖先、去空白、支持 exact）、
+    `pdk_room_id()`、`pdk_room_screen()`（`lobby` / `tea` / `""`）、
+    `pdk_tea_items()`、`pdk_tea_create_center()`、`pdk_tea_join_center()`、
+    `pdk_tea_goto_center()`、`pdk_lobby_create_center()`、
+    `pdk_lobby_join_center()`、`_parent_map()`、`_pdk_sub_click()`。
+  - 新文件 `robot/projects/pdk_room.py`：`PdkRoomRestore.handle()` 单步推进
+    （大厅点华龙 / 有房间号点加入 / 无房间号时**只有房主建房**并轮询房间号）。
+  - `manager.py`：新增 `pdk_room_id()` / `pdk_set_room_id()` /
+    `pdk_clear_room_id()` / `pdk_room_owner()`（房间号全场共享）。
+  - `projects/pdk.py`：在 `pdk_is_card_game()` 之前接入回房流程，
+    开关 `robot.pdk_room_auto`（默认开）。
+- **纪律**（实机踩过的坑）：
+  · **只有房主建房**：茶馆里每台点「创建房间」都会各自建一间房；
+  · 茶馆的「返回大厅」只切画面、人还在房间 → 不据此判断离房，也**从不点它**；
+  · 茶馆判定**不要求有房间号**（分类视图没有），否则会误落到结算兜底里
+    一直点「返回」；
+  · 「创建房间」/「规则」是并排文字节点 → 必须点**可点击祖先**，
+    否则会一直开关规则面板；
+  · 每一步「能定位到控件才点」，定位不到就只等待。
+
+#### 验证
+- 新增 `robot/tests/test_pdk_room.py`：13 项全通过
+  （大厅/茶馆判定、房间号读取、TAB 去空白、exact 不误点标题、
+   点可点击祖先、占位桌位不建房、按房间号加入、非房主不建房、
+   牌局界面不动作）。
+- `robot/tests/` 全部 23 个测试文件：改动前后**逐文件结果完全一致**
+  （`git stash -u` 对比退出码与汇总行，无新增失败）。
+- pdk 相关：test_pdk_strategy 31、test_pdk_project 15、test_pdk_desk_parse 7、
+  test_pdk_prompt 7、test_pdk_room 13，合计 73 项全通过。
+
+**版本号：1.5.85 → 1.5.86**
+
 ## [1.5.85] - 2026-12-17
 
 ### 跑得快 P1 修复：评分口径按知识库主键/次键、三带二接牌形态、三处死代码

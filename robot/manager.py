@@ -494,6 +494,42 @@ class RobotManager:
             self._pdk_finished = False
             self._pdk_finished_by = ""
 
+    # ---- 跑得快：房间号（掉回大厅/茶馆后自动回房用，用户 12-17）----
+    #
+    # 只有房主建房，其余用房间号加入 —— 房间号必须全场共享，
+    # 否则每台都各自建一间、永远开不了局。
+    def pdk_room_id(self) -> str:
+        """全场共享的房间号（房主建房后写入）。"""
+        with self._turn_lock:
+            return str(getattr(self, "_pdk_room_id", "") or "")
+
+    def pdk_set_room_id(self, rid: str, by_robot: str = "") -> None:
+        """记录房间号（房主建房成功后调用）。"""
+        _rid = str(rid or "").strip()
+        if not _rid:
+            return
+        with self._turn_lock:
+            if str(getattr(self, "_pdk_room_id", "") or "") == _rid:
+                return
+            self._pdk_room_id = _rid
+        logger.info("[跑得快] 房间号 = %s（%s 建房）", _rid, by_robot or "-")
+
+    def pdk_clear_room_id(self) -> None:
+        """清空房间号（新房间/回大厅时）。"""
+        with self._turn_lock:
+            self._pdk_room_id = ""
+
+    def pdk_room_owner(self) -> str:
+        """谁负责建房：优先结算方（房主），否则执行区第一台。"""
+        _a = str(getattr(self, "_settle_actor", "") or "")
+        if _a:
+            return _a
+        try:
+            _pool = sorted(self._exec)
+        except Exception:
+            _pool = []
+        return _pool[0] if _pool else ""
+
     @property
     def pdk_step_lock(self):
         """跑得快出牌流程的串行锁（用户 11-13）。

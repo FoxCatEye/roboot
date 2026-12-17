@@ -12,7 +12,7 @@
 
 迁移完成度：
     [x] 步骤 5a choose_play（出牌决策 → pdk_strategy）
-    [ ] 步骤 5b 流程（_pdk_step / 抬牌 / 点击出牌）
+    [x] 步骤 5b 流程（step：GPS/结算/问询/抬牌/点击出牌/失败重试）
 """
 from __future__ import annotations
 
@@ -243,6 +243,29 @@ class PdkHandler(ProjectHandler):
                 loop._release_turn(acted=False)
                 loop._notify_siblings()
                 return None
+            # **掉回大厅/茶馆 → 自动回房**（用户 12-17）
+            #
+            # 原来这里直接 return None：机器人一旦掉线被踢回大厅，
+            # 主循环只会「等待」，永远回不到牌局。
+            # 流程（移植自参考实现 `AI_robot/_run.py`）：
+            #   大厅 →【华龙**】→ 茶馆 → 房主点「跑得快[3] 12局」的
+            #   【创建房间】并广播房间号 → 其余按房间号点【加入房间】。
+            # 只有能定位到控件才点，定位不到就什么都不做（继续等）。
+            try:
+                _auto_room = True
+                try:
+                    from config.app_config import get as _cfg
+                    _auto_room = bool(_cfg("robot.pdk_room_auto", True))
+                except Exception:
+                    _auto_room = True
+                if _auto_room:
+                    from robot.projects.pdk_room import PdkRoomRestore
+                    if PdkRoomRestore(loop).handle(root):
+                        loop._release_turn(acted=False)
+                        loop._notify_siblings()
+                        return None
+            except Exception as _re:
+                logger.debug("[跑得快] 回房流程异常：%s", _re)
             if not poco.pdk_is_card_game(root):
                 return None
             # ① 是否轮到本机
@@ -297,9 +320,13 @@ class PdkHandler(ProjectHandler):
             # （重连、别人代出、状态不同步都会导致判断错）。
             # 桌面控件是唯一可信来源。
             #
-            # 判断顺序（用户指定）：
-            #   · 3 人局：先看**左家**，左家没出再看**右家**
-            #   · 2 人局：看**对家**（down）
+            # 判断顺序（以 provider 的实际实现为准）：
+            #   · 3 人局：先看**左家**（left，上家），没出再看**右家**（right）
+            #   · 2 人局：看 **right**（唯一对手）
+            #   对应 `poco_game_provider.pdk_last_play_on_desk()`：
+            #   `order = ["right"] if 人数<=2 else ["left","right"]`。
+            #   （旧注释写「2 人局看对家 down」，与实现不符 —— 用户 12-17 更正；
+            #    跑得快的 down 是本家位，读它只会读到自己的牌。）
             last = loop._pdk_last_from_desk(root)
             if last is not None:
                 loop._emit_log(

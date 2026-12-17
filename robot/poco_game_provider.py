@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -664,24 +665,40 @@ class PocoGameProvider:
 
     # ---------------- 文字 / 坐标 ----------------
     def _node_texts(self, node: dict, depth: int = 2) -> List[str]:
-        """收集节点文字（name + 子节点 name/texture，深度受限）。"""
+        """收集节点文字（name + 子节点 name/**text**/texture，深度受限）。
+
+        **必须读 `payload["text"]`**（用户 12-16 重大发现）：
+        Unity 的 TMPROUGUI 节点 `name` 和 `texture` 都是空的，
+        真正内容在 **`payload["text"]`** 里 —— 局数 `0/12`、房间号、
+        以及**所有中文按钮字**（准备/同意/加入房间/创建房间…）。
+        原来只读 name/texture → 按文字找按钮一个都找不到。
+
+        **必须去掉所有空白**（用户 12-16 实测）：邀请弹窗按钮的文本实际是
+        `'同\\t意'`（**TAB** 分隔），只 `replace(" ", "")` 仍然匹配不到 →
+        统一用 `re.sub(r"\\s+", "", text)` 去掉**所有**空白再比较。
+        """
         out: List[str] = []
         if not isinstance(node, dict):
             return out
         payload = node.get("payload") or {}
         out.append(str(node.get("name") or ""))
         out.append(str(payload.get("name") or ""))
+        out.append(str(payload.get("text") or ""))
         out.append(str(payload.get("texture") or ""))
         if depth > 0:
             for ch in node.get("children") or []:
                 if isinstance(ch, dict):
                     out.extend(self._node_texts(ch, depth - 1))
-        return [t for t in out if t]
+        return [re.sub(r"\s+", "", t) for t in out if t]
 
     def _texts_contain(self, nodes: List[dict], kw: str) -> bool:
+        # 关键字同样去空白（`_node_texts()` 返回的文本已经归一）
+        _k = re.sub(r"\s+", "", str(kw or ""))
+        if not _k:
+            return False
         for n in nodes:
             for t in self._node_texts(n):
-                if kw in t:
+                if _k in t:
                     return True
         return False
 
@@ -729,9 +746,12 @@ class PocoGameProvider:
             _miss_key = None
         best = None
         best_click = False
+        # 关键字去空白（文本侧 `_node_texts()` 已归一，两边必须一致）
+        _kws = [re.sub(r"\s+", "", str(k or "")) for k in (keywords or [])]
+        _kws = [k for k in _kws if k]
         for node in self._iter_nodes(root):
             texts = self._node_texts(node, depth=1)
-            if any(any(kw in t for kw in keywords) for t in texts):
+            if any(any(kw in t for kw in _kws) for t in texts):
                 payload = node.get("payload") or {}
                 clk = bool(payload.get("clickable"))
                 if best is None or (clk and not best_click):
@@ -1347,6 +1367,214 @@ class PocoGameProvider:
                 if c:
                     return act, c
         return None, None
+
+    # ================== 跑得快：大厅 / 茶馆 / 房间号 ==================
+    #
+    # 移植自参考实现 `AI_robot/_run.py:77-309`（用户 12-16/12-17 实机验证）。
+    # 规则要点：
+    #   · **必须走茶馆**：大厅 →【华龙**】→ 茶馆 → 点「跑得快[3] 12局」的
+    #     【创建房间】/【加入房间】。茶馆里每台点「创建房间」都会各自建一间，
+    #     所以只有房主建房、其余用房间号加入。
+    #   · 茶馆里的「返回大厅」只是**切画面**，人还在房间内 → 不能用来判离房。
+    #   · 所有按钮文字都要读 `payload["text"]` 并**去掉所有空白**（TAB）。
+
+    @staticmethod
+    def _parent_map(root: dict) -> Dict[int, dict]:
+        """构建 id(子节点) → 父节点 的映射（向上找可点击祖先用）。"""
+        par: Dict[int, dict] = {}
+        if not isinstance(root, dict):
+            return par
+        stack = [root]
+        while stack:
+            n = stack.pop()
+            for ch in (n.get("children") or []):
+                if isinstance(ch, dict):
+                    par[id(ch)] = n
+                    stack.append(ch)
+        return par
+
+    def click_text_center(self, root, text: str, exact: bool = False):
+        """按 TMP 文本找按钮中心坐标：**去空白**比较，优先返回可点击祖先。
+
+        exact=True 时要求去空白后**完全等于**（避免误点含「同意」二字的标题，
+        如「玩家 X 要求开始2人对局，是否同意？」）。
+        """
+        if not root:
+            return None
+        _want = re.sub(r"\s+", "", str(text or ""))
+        if not _want:
+            return None
+        par = self._parent_map(root)
+        fallback = None
+        try:
+            for n in self._iter_nodes(root):
+                pl = n.get("payload") or {}
+                tx = re.sub(r"\s+", "", str(pl.get("text") or ""))
+                if (_want in tx) if not exact else (tx == _want):
+                    cur = n
+                    while cur is not None:
+                        cpl = cur.get("payload") or {}
+                        if cpl.get("clickable"):
+                            c = self._node_center(cur)
+                            if c:
+                                return c
+                            break
+                        cur = par.get(id(cur))
+                    if fallback is None:
+                        fallback = self._node_center(n)
+        except Exception:
+            return fallback
+        return fallback
+
+    def pdk_room_id(self, root: Optional[dict] = None):
+        """读房间号：`roomid` 子树里的纯数字 TMP 文本。"""
+        root = root if root is not None else self._dump()
+        if not root:
+            return None
+        try:
+            for n in self._iter_nodes(root):
+                if str(n.get("name") or "") != "roomid":
+                    continue
+                for sub in self._iter_nodes(n):
+                    tx = str((sub.get("payload") or {}).get("text") or "").strip()
+                    if tx.isdigit():
+                        return tx
+        except Exception:
+            pass
+        return None
+
+    def pdk_room_screen(self, root: Optional[dict] = None) -> str:
+        """判当前是否在大厅 / 茶馆：返回 `"lobby"` / `"tea"` / `""`。
+
+        · 大厅：同时存在 `createroom` 与 `addrooms` 两个底板按钮；
+        · 茶馆：有 `Item*` 桌位容器 + 「创建房间」或「加入房间」文案。
+          **不能要求必须有房间号**：茶馆有两种视图（所有桌位列表 / 某个玩法
+          分类视图），后者没有房间号，若判成非茶馆就会落到结算兜底里
+          一直点「返回」（用户 12-17 实测）。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return ""
+        names = set()
+        texts = set()
+        has_item = False
+        try:
+            for n in self._iter_nodes(root):
+                nm = str(n.get("name") or "")
+                names.add(nm)
+                if nm.startswith("Item"):
+                    has_item = True
+                t = str((n.get("payload") or {}).get("text") or "")
+                if t:
+                    texts.add(re.sub(r"\s+", "", t))
+        except Exception:
+            return ""
+        if "createroom" in names and "addrooms" in names:
+            return "lobby"
+        if has_item and ("创建房间" in texts or "加入房间" in texts):
+            return "tea"
+        return ""
+
+    def pdk_tea_items(self, root: Optional[dict] = None):
+        """茶馆桌位列表 → [(容器节点, 标签文字列表)]。"""
+        root = root if root is not None else self._dump()
+        out = []
+        if not root:
+            return out
+        try:
+            for n in self._iter_nodes(root):
+                if not str(n.get("name") or "").startswith("Item"):
+                    continue
+                labels = [re.sub(r"\s+", "",
+                                 str((s.get("payload") or {}).get("text") or ""))
+                          for s in self._iter_nodes(n)
+                          if (s.get("payload") or {}).get("text")]
+                out.append((n, labels))
+        except Exception:
+            return out
+        return out
+
+    def _pdk_sub_click(self, box: dict, kw: str):
+        """桌位容器内找含 kw 的按钮：**优先可点击祖先**，文字节点兜底。
+
+        12-17 实测：桌位里的「创建房间」「规则」是并排的两个文字节点
+        （x 相差约 0.05），只取文字节点中心容易点到旁边的「规则」。
+        """
+        par = self._parent_map(box)
+        try:
+            for sub in self._iter_nodes(box):
+                if kw not in re.sub(r"\s+", "",
+                                    str((sub.get("payload") or {}).get("text") or "")):
+                    continue
+                cur = sub
+                while cur is not None:
+                    if (cur.get("payload") or {}).get("clickable"):
+                        c = self._node_center(cur)
+                        if c:
+                            return c
+                        break
+                    cur = par.get(id(cur))
+                return self._node_center(sub)
+        except Exception:
+            return None
+        return None
+
+    def pdk_tea_create_center(self, root=None, template: str = "跑得快[3]"):
+        """茶馆里【创建房间】坐标（只找**还空着**、有「创建房间」的桌位）。"""
+        root = root if root is not None else self._dump()
+        for box, labels in self.pdk_tea_items(root):
+            if not any(template in x for x in labels):
+                continue
+            if "创建房间" not in labels:
+                continue
+            c = self._pdk_sub_click(box, "创建房间")
+            if c:
+                return c
+        return None
+
+    def pdk_tea_join_center(self, root=None, room: str = ""):
+        """茶馆里按**房间号**找桌位并返回【加入房间】坐标。"""
+        root = root if root is not None else self._dump()
+        _room = str(room or "").strip()
+        for box, labels in self.pdk_tea_items(root):
+            if not any("跑得快" in x for x in labels):
+                continue
+            if _room and _room not in labels:
+                continue
+            c = self._pdk_sub_click(box, "加入房间")
+            if c:
+                return c
+        return None
+
+    def pdk_tea_goto_center(self, root=None):
+        """大厅里点【华龙**】进茶馆的坐标。"""
+        return self.click_text_center(root, "华龙", exact=False)
+
+    def pdk_lobby_create_center(self, root=None):
+        """大厅里点 `createroom`（创建房间底板）的坐标。"""
+        root = root if root is not None else self._dump()
+        try:
+            for n in self._iter_nodes(root):
+                if str(n.get("name") or "") == "createroom":
+                    c = self._node_center(n)
+                    if c:
+                        return c
+        except Exception:
+            pass
+        return None
+
+    def pdk_lobby_join_center(self, root=None):
+        """大厅里点 `addrooms`（加入房间）的坐标。"""
+        root = root if root is not None else self._dump()
+        try:
+            for n in self._iter_nodes(root):
+                if str(n.get("name") or "") == "addrooms":
+                    c = self._node_center(n)
+                    if c:
+                        return c
+        except Exception:
+            pass
+        return None
 
     def get_snapshot(self, root: Optional[dict] = None):
         """用 Poco 控件构造 GameSnapshot（手牌/坐标）。

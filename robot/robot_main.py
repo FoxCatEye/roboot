@@ -8252,8 +8252,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         用户规则（11-13）：接牌不看机器人自己的决策记录，
         而是读控件里实际上桌的牌：
-          · 3 人局：先看左家（desktop/left/single），没出再看右家
-          · 2 人局：看对家（desktop/down/single）
+          · 3 人局：先看**左家**（desktop/left/single），没出再看**右家**
+          · 2 人局：看 **right**（唯一对手）
+        以 `poco_game_provider.pdk_last_play_on_desk()` 的实现为准
+        （`order = ["right"] if 人数<=2 else ["left","right"]`）。
+        **旧注释写的「2 人局看对家 down」是错的**：down 是本家位，
+        读它只会读到自己的牌（用户 12-17 更正）。
         """
         try:
             from robot.engine import pdk_cards as _pdk
