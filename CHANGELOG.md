@@ -1,3 +1,51 @@
+## [1.5.106] - 2026-12-17
+
+### 修复：庄家不在执行区时问询顺序永远生成不了（1.5.105 的 WARNING 现场抓到）
+
+#### 现象（实测 20:18:26，綦江麻将 3 房）
+1.5.105 新加的那条 WARNING 直接把真相打出来了：
+```
+身份已收齐但生成问询顺序失败（多半是没人识别到庄家）→ 本局不再重试。
+上报到的身份：{'robot_1': 'dealer', 'robot_2': 'down'}
+```
+**`robot_1` 明明是 dealer**，顺序却生成不了。
+
+#### 根因
+`set_default_play_order()` 里先做了一次过滤：
+```python
+for _rid, _role in role_map.items():
+    if _rid in self._exec:        # ← 只认执行区
+        _by_role[_role] = _rid
+if "dealer" not in _by_role:
+    return False
+```
+`robot_1` 当时**不在 `_exec`**（在待命区）→ dealer 被滤掉 → 直接返回 False。
+另外 `_n = len(self._exec)` 拿的也不是"实际人数"，会把 3 人局当 2 人局。
+
+#### 修复
+1. `set_default_play_order()`：
+   - 过滤条件从 `_rid in self._exec` 改成 `_rid in self._robots`
+     （上报上来的都是真实机器人；manager 为空时不过滤，兼容老单测）；
+   - 人数 `_n = len(_by_role) or len(self._exec)`（按**实际上报身份的人数**算）；
+   - 兜底补齐时也把"上报过身份但不在 `_exec`"的机器人补进顺序。
+2. `_maybe_finalize_order()`：`_exec` 里若有机器人**永远不上报身份**，
+   原来会无限 `return`；现在记起始时间，**超过 15 秒**就放弃并点名缺谁。
+
+#### 关于庄家识别路径
+用户 12-17 提供并确认：
+`画布/面板区/麻将牌桌/内容区/房间面板管理/房间面板/Heads/下方/GameStates/States/Zhuang`
+—— 与代码里 `PATHS["mj_zhuang_down"]` **完全一致**，识别路径本身没问题，
+问题只在上面那层"身份被过滤掉"。
+
+#### 验证
+- `test_mj_order_fallback.py` 扩到 **7 项**全通过，新增
+  · `test_dealer_in_standby_still_builds_order`（庄家在待命区也能生成顺序）
+  · `test_missing_role_times_out`（有机器人永不上报 → 15 秒放弃）
+- 原有 `test_mj_order.py` 8 项仍全通过。
+- `robot/tests/` 全部 39 个文件：配置文件 md5 前后一致。
+
+**版本号：1.5.105 → 1.5.106**
+
 ## [1.5.105] - 2026-12-17
 
 ### 修复：1.5.104 之后改成「无人报听，进入对局」每秒刷屏、牌局不动

@@ -73,8 +73,14 @@ def _mgr_with_roles():
     from robot.knowledge_base import KnowledgeBase
     from robot.manager import RobotManager
     m = RobotManager(knowledge_base=KnowledgeBase())
-    m._exec = ["r1", "r2", "r3", "r4"]
-    m._mj_roles = {"r1": "dealer", "r2": "down", "r3": "up", "r4": "up2"}
+    # 用**真实机器人**（set_default_play_order 现在只认 _robots 里存在的 id，
+    # 不再只认 _exec —— 见 1.5.106 的说明）
+    for _i in (11, 12, 13, 14):
+        m.add_robot(name="R%s" % _i, project_id="qijiang_mahjong",
+                    emulator_indexes=[_i])
+    _ids = [r.id for r in m.list_robots()]
+    m._exec = list(_ids)
+    m._mj_roles = dict(zip(_ids, ["dealer", "down", "up", "up2"]))
     m._baoting_check_pending = True
     m._baoting_has = None
     m._baoting_check_ts = 0.0
@@ -130,6 +136,43 @@ def test_clear_roles_resets_give_up():
     assert m._mj_order_gave_up is False
 
 
+def test_dealer_in_standby_still_builds_order():
+    """庄家不在 _exec（在待命区）时也要能生成顺序。
+
+    实测 20:18：`上报到的身份：{'robot_1': 'dealer', 'robot_2': 'down'}`，
+    但 robot_1 当时不在 `_exec` → 被过滤 → 没有 dealer → 顺序设不上。
+    """
+    from robot.knowledge_base import KnowledgeBase
+    from robot.manager import RobotManager
+    m = RobotManager(knowledge_base=KnowledgeBase())
+    m.add_robot(name="A", project_id="qijiang_mahjong", emulator_indexes=[11])
+    m.add_robot(name="B", project_id="qijiang_mahjong", emulator_indexes=[12])
+    ids = [r.id for r in m.list_robots()]
+    m._exec = [ids[1]]                      # 只有第二台在执行区
+    role_map = {ids[0]: "dealer", ids[1]: "down"}
+    assert m.set_default_play_order(role_map) is True,         "庄家即使不在 _exec 也要能生成顺序"
+    assert m._default_play_order[0] == ids[0], "顺序应从庄家开始"
+
+
+def test_missing_role_times_out():
+    """_exec 里有机器人永远不上报 → 15 秒后放弃，不能永远等。"""
+    import time as _t
+    from robot.knowledge_base import KnowledgeBase
+    from robot.manager import RobotManager
+    m = RobotManager(knowledge_base=KnowledgeBase())
+    m._exec = ["r1", "r2", "r3"]
+    m._mj_roles = {"r1": "dealer"}            # r2/r3 没上报
+    m._baoting_check_pending = False
+    m._default_play_order = None
+    m._mj_order_gave_up = False
+    m._mj_roles_ts = 0.0
+    m._maybe_finalize_order()                 # 第一次：记时间戳
+    assert getattr(m, "_mj_order_gave_up", False) is False
+    m._mj_roles_ts = _t.time() - 16.0         # 模拟已等 16 秒
+    m._maybe_finalize_order()
+    assert getattr(m, "_mj_order_gave_up", False) is True,         "等身份超时后应放弃，否则会无限等待"
+
+
 def main():
     tests = [
         test_role_log_deduped,
@@ -137,6 +180,8 @@ def main():
         test_baoting_timeout_falls_back_to_default_order,
         test_no_dealer_gives_up_once,
         test_clear_roles_resets_give_up,
+        test_dealer_in_standby_still_builds_order,
+        test_missing_role_times_out,
     ]
     passed = failed = 0
     for t in tests:

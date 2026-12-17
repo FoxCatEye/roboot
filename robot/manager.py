@@ -949,8 +949,22 @@ class RobotManager:
                 return
             _need = set(self._exec)
             _have = set(self._mj_roles.keys()) & _need
-            if _have < _need or len(_need) == 0:
-                return  # 身份未收齐
+            if len(_need) == 0:
+                return
+            if _have < _need:
+                # **等身份超时要能放弃**（用户 12-17）：若 `_exec` 里有一台
+                # 永远不上报（没连上 / 界面判不到），原来这里会永远 return，
+                # 上层每步重复上报、牌局零推进。超过 15 秒就放弃并点名。
+                _ts0 = float(getattr(self, "_mj_roles_ts", 0.0) or 0.0)
+                if not _ts0:
+                    self._mj_roles_ts = time.time()
+                elif (time.time() - _ts0) > 15.0:
+                    self._mj_order_gave_up = True
+                    logger.warning(
+                        "等身份上报超时 15s（缺 %s）→ 本局不再重试问询顺序",
+                        sorted(_need - _have))
+                return
+            self._mj_roles_ts = 0.0
             _pending = getattr(self, "_baoting_check_pending", False)
             _has = getattr(self, "_baoting_has", None)
             if _pending and _has is None:
@@ -1029,12 +1043,22 @@ class RobotManager:
         if not role_map:
             return False
         _by_role = {}
+        # 只有"确实登记过机器人"时才按 id 过滤；单测里 manager 可能是空的
+        # （老测试直接用假 id），这时不过滤，保持旧行为。
+        _known = set(self._robots.keys())
         for _rid, _role in role_map.items():
-            if _rid in self._exec:
+            # **不要用 `_exec` 过滤上报身份**（用户 12-17 实测 20:18）：
+            # 机器人1 明明是 `dealer`，但它当时不在 `_exec`（在待命区）→
+            # 被这里滤掉 → `_by_role` 里没有 dealer → 直接 return False →
+            # 顺序永远设不上（日志：「身份已收齐但生成问询顺序失败……
+            # 上报到的身份：{'robot_1': 'dealer', 'robot_2': 'down'}」）。
+            # 上报上来的都是真实存在的机器人，只要它还在 _robots 里就算数。
+            if not _known or _rid in _known:
                 _by_role[_role] = _rid
         if "dealer" not in _by_role:
             return False
-        _n = len(self._exec)
+        # 人数按**实际上报身份的人数**算（`_exec` 可能只含一部分机器人）
+        _n = len(_by_role) or len(self._exec)
         if _n >= 4:
             _seq = ["dealer", "down", "up", "up2"]
         elif _n == 3:
@@ -1049,8 +1073,9 @@ class RobotManager:
             if _rid:
                 _order.append(_rid)
         # 身份没识别全的（角色没匹配上）→ 按 _exec 顺序补到末尾
-        for _rid in self._exec:
-            if _rid not in _order:
+        # 同样要把"上报过身份但不在 _exec"的机器人补进来（见上面的说明）
+        for _rid in list(role_map.keys()) + list(self._exec):
+            if _rid not in _order and (not _known or _rid in _known):
                 _order.append(_rid)
         if not _order:
             return False
