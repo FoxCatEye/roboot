@@ -59,6 +59,13 @@ def _em():
     em._poco_port_map = {}
     em._poco_calls = []
     em.poco_disconnect = lambda serial: em._poco_calls.append(serial) or True
+    em._scrcpy_calls = []
+
+    class _SS(object):
+        def scrcpy_disconnect(self, serial):
+            em._scrcpy_calls.append(serial)
+            return True
+    em.screenshot_service = _SS()
     return em, inst
 
 
@@ -70,6 +77,14 @@ def test_disconnect_also_drops_poco():
         "断开时应调用 poco_disconnect，实际 %r" % (em._poco_calls,)
     assert inst.connected is False, "断开后 connected 必须是 False"
     assert inst.adb_port in em.adb.disconnected, "断开时应做 adb disconnect"
+
+
+def test_disconnect_stops_scrcpy():
+    """断开时也要停 scrcpy 拉流（否则切换设备时两边抢 adb forward →
+    出现「scrcpy 握手失败: video socket 关闭」，实测 18:24:33）。"""
+    em, inst = _em()
+    assert em.disconnect(11) is True
+    assert em._scrcpy_calls == [inst.serial],         "断开时应停掉该设备的 scrcpy，实际 %r" % (em._scrcpy_calls,)
 
 
 def test_disconnect_unknown_index_is_safe():
@@ -96,6 +111,7 @@ def test_poco_connect_keeps_adb_fill():
 def main():
     tests = [
         test_disconnect_also_drops_poco,
+        test_disconnect_stops_scrcpy,
         test_disconnect_unknown_index_is_safe,
         test_refresh_does_not_auto_connect,
         test_poco_connect_keeps_adb_fill,

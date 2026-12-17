@@ -260,7 +260,13 @@ class ScrcpyCapture:
             self._read_config()
             return True
         except Exception as e:
-            logger.error(f"scrcpy 握手失败: {e}")
+            # **不要用 ERROR**（用户 12-17）：切换绑定设备/重连时，
+            # 旧的 scrcpy 会话正在关闭、adb forward 还没重建，
+            # 第一次握手常会拿到 "video socket 关闭"，紧接着重试就成功
+            # （实测 18:24:33 失败 → 18:24:35 成功）。
+            # 打成 ERROR 会让人以为程序崩了。真正 3 次都失败时，
+            # 调用方会打 "scrcpy 不可用：连接/握手失败（重试3次）"（ERROR）。
+            logger.warning(f"scrcpy 握手失败（会自动重试）: {e}")
             self._cleanup_connect()
             return False
 

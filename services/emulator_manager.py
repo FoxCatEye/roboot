@@ -350,6 +350,17 @@ class EmulatorManager:
         if not getattr(inst, "is_phone", False) and inst.adb_port:
             self.adb.disconnect(inst.adb_port)
         inst.connected = False
+        # **同时停掉该设备的 scrcpy 拉流**（用户 12-17）：
+        # 切换机器人绑定设备时，旧设备的 scrcpy 会话不会自己退出，
+        # 它会继续占着 adb forward；新设备再预热时两边抢端口 →
+        # 出现 "scrcpy 握手失败: video socket 关闭"。
+        try:
+            _ss = getattr(self, "screenshot_service", None)
+            _dc = getattr(_ss, "scrcpy_disconnect", None)
+            if callable(_dc):
+                _dc(inst.serial)
+        except Exception as e:
+            logger.debug("断开 scrcpy 失败（%s）：%s", inst.serial, e)
         # 清理该模拟器的长驻 shell 通道
         try:
             self.adb.close_channel(inst.serial)

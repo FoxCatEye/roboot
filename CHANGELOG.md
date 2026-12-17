@@ -1,3 +1,41 @@
+## [1.5.98] - 2026-12-17
+
+### 修复：切换机器人绑定设备时 `scrcpy 握手失败: video socket 关闭`
+
+#### 现象（用户 12-17 反馈，日志 18:24:33）
+切换机器人绑定的设备（新增真机 `b6x8959pnbvsce45` / 索引 -2）时：
+```
+18:24:30 [scrcpy] 已提交后台预热：BLT0222914051043
+18:24:31 真机 b6x8959pnbvsce45 已连接
+18:24:31 [scrcpy] 已提交后台预热：b6x8959pnbvsce45
+18:24:33 [ERROR] core.scrcpy_capture: scrcpy 握手失败: video socket 关闭   ← 一条 ERROR
+18:24:35 scrcpy 握手成功: codec=h264 1920x864                              ← 2 秒后自己好了
+```
+紧接着 18:24:45 → 18:24:53 → 18:25:03 → 18:25:07 → 18:25:39 → 18:25:41
+出现 **Poco「连接成功 → 已断开」反复横跳**（还换了端口 5001 → 5002）。
+
+#### 根因
+1. **旧设备的 scrcpy 会话不会随断开退出**：`EmulatorManager.disconnect()` 只做
+   `adb disconnect`（1.5.94 起还断 Poco），**没停 scrcpy**。切换绑定设备时旧
+   会话仍在后台跑、占着 adb forward，新设备预热时两边抢同一个转发端口 →
+   第一次握手拿到 "video socket 关闭"。
+2. 这条失败**只是第 1 次重试**（外层本来就重试 3 次，2 秒后成功），却用
+   `logger.error` 打出来 —— 看起来像程序崩了，实际是自愈的。
+
+#### 修复
+1. `services/emulator_manager.disconnect()`：**同时 `scrcpy_disconnect(serial)`**，
+   把旧会话彻底停掉，避免和新设备抢端口。
+2. `core/scrcpy_capture._connect()`：单次握手失败降级为 **WARNING**
+   （"scrcpy 握手失败（会自动重试）"）；只有 3 次全失败时调用方才会打
+   ERROR（"scrcpy 不可用：连接/握手失败（重试3次）"）。
+
+#### 验证
+- `test_emu_connect.py` 扩到 **5 项**全通过，新增
+  `test_disconnect_stops_scrcpy`（断开时必须停掉该设备的 scrcpy）。
+- `robot/tests/` 全部 26 个测试文件：改动前后逐文件结果一致。
+
+**版本号：1.5.97 → 1.5.98**
+
 ## [1.5.97] - 2026-12-17
 
 ### 修复：打满 8/8 局后三台空转在「阶段=check」8 分钟 —— 跑得快绕开重开局状态机
