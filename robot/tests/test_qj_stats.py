@@ -27,9 +27,23 @@ with open(os.environ["APP_CONFIG_PATH"], "w", encoding="utf-8") as _f:
 
 
 # ---------------------------------------------------------------- 工具
-def _card(name, has_state=True):
-    ch = [{"name": "State", "payload": {}}] if has_state else []
-    return {"name": name, "payload": {}, "children": ch}
+# 结构按 22:31 真机诊断还原：
+#   Hands 下每个牌张 bar 有 Bg+Card；**鸡牌**多一个 State
+#   HuCard/Card1 下胡牌牌张是 Bg+Card+**Hu**（没有 State）
+#   HuCard/CardJi 下是 Bg+Card+State（用户明确**不计**）
+def _bar(name, state=False):
+    kids = [{"name": "Bg", "children": []},
+            {"name": "Card", "children": []}]
+    if state:
+        kids.append({"name": "State", "children": []})
+    return {"name": name, "payload": {}, "children": kids}
+
+
+def _hu_bar(name):
+    return {"name": name, "payload": {}, "children": [
+        {"name": "Bg", "children": []},
+        {"name": "Card", "children": []},
+        {"name": "Hu", "children": []}]}
 
 
 def _wrap(inner, path):
@@ -43,15 +57,15 @@ _QJ = ["画布", "面板区", "麻将牌桌", "内容区", "房间面板管理",
        "房间面板", "OverPanel", "内容区", "Items", "bar_0", "Cards"]
 
 
-def _tree(hands=0, card1=0, cardji=0, no_hands_state=0):
+def _tree(hands=0, hands_state=0, card1=0, cardji=0, cardji_state=0):
     hands_node = {"name": "Hands", "payload": {}, "children": [
-        _card("bar_%d" % i) for i in range(hands)
-    ] + [_card("bar_x%d" % i, has_state=False) for i in range(no_hands_state)]}
+        _bar("h%d" % i, state=(i < hands_state)) for i in range(hands)]}
     hucard = {"name": "HuCard", "payload": {}, "children": [
         {"name": "Card1", "payload": {}, "children": [
-            _card("c%d" % i) for i in range(card1)]},
+            _hu_bar("c%d" % i) for i in range(card1)]},
         {"name": "CardJi", "payload": {}, "children": [
-            _card("j%d" % i) for i in range(cardji)]},
+            _bar("j%d" % i, state=(i < cardji_state))
+            for i in range(cardji)]},
     ]}
     cards = {"name": "Cards", "payload": {}, "children": [hands_node, hucard]}
     return _wrap(cards, _QJ[:-1])
@@ -66,21 +80,22 @@ def _p():
 
 # ---------------------------------------------------------------- 用例
 def test_ji_count_hands_and_hu():
-    """手牌 3 张 + 胡牌区 2 张 = 5 张鸡牌。"""
+    """鸡牌 = 手牌里带 State 的张数（实测 Card1 里没有 State）。"""
     p = _p()
-    assert p.qj_ji_count(_tree(hands=3, card1=2)) == 5
+    assert p.qj_ji_count(_tree(hands=5, hands_state=3, card1=2)) == 3
 
 
 def test_ji_count_excludes_cardji():
     """**CardJi 下的 State 不计**（用户明确要求）。"""
     p = _p()
-    assert p.qj_ji_count(_tree(hands=2, card1=1, cardji=4)) == 3
+    assert p.qj_ji_count(_tree(hands=2, hands_state=2, cardji=4,
+                               cardji_state=4)) == 2
 
 
 def test_ji_count_ignores_cards_without_state():
     """没有 State 的牌张不计。"""
     p = _p()
-    assert p.qj_ji_count(_tree(hands=2, no_hands_state=3)) == 2
+    assert p.qj_ji_count(_tree(hands=5, hands_state=2)) == 2
 
 
 def test_ji_count_missing_panel_returns_minus1():
@@ -92,8 +107,9 @@ def test_ji_count_missing_panel_returns_minus1():
 def test_is_hu_by_hucard():
     """本家结算面板出现 HuCard → 判定本家胡牌。"""
     p = _p()
-    assert p.qj_is_hu(_tree(hands=2, card1=2)) is True
+    assert p.qj_is_hu(_tree(hands=2, card1=2)) is True,         "Card1 里有带 Hu 的牌张 → 本家胡牌"
     assert p.qj_is_hu(_tree(hands=2)) is False
+    assert p.qj_is_hu(_tree(hands=2, cardji=2, cardji_state=2)) is False,         "只有 CardJi（番鸡牌）不算胡牌"
 
 
 def test_recorder_marks_winner_and_limit():
@@ -179,7 +195,8 @@ def test_step_body_has_fanji_fallback():
 def test_describe_panel_marks_state():
     """诊断输出要能看出每个牌张节点有没有 State 子节点。"""
     p = _p()
-    txt = p.qj_describe_panel(_tree(hands=2, card1=1, cardji=1))
+    txt = p.qj_describe_panel(_tree(hands=2, hands_state=1, card1=1,
+                                    cardji=1, cardji_state=1))
     assert "Hands" in txt and "Card1" in txt and "CardJi" in txt
     assert "!" in txt, "有 State 的牌张应带标记，方便核对口径"
 

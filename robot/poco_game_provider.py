@@ -2519,8 +2519,15 @@ class PocoGameProvider:
     def qj_is_hu(self, root: Optional[dict] = None) -> bool:
         """本家这一小局是否**胡牌**。
 
-        判据：`HuCard/Card1` 子树里**有 `State` 的牌张数 > 0**
-        （`HuCard` 节点本身在没胡时也存在，只是 Card1 里没有牌）。
+        实测结构（22:31 诊断）：
+```
+Hands[1] = Hands{13,12,…,1}  → 每个牌张 bar 有子节点 Bg+Card，
+                               **鸡牌**多一个 `State`（例：`3{Bg,Card,State}`）
+Card1[2] = Card1{Bg,Card,Hu} ← 胡牌牌张带 `Hu`（**没有 State**）
+CardJi[2]= CardJi{Bg,Card,State} ← 番鸡牌，用户明确**不计**
+```
+        所以判据是：`HuCard/Card1` 里存在**带 `Hu` 或 `Card` 子节点的牌张**
+        —— 原来我看 `State`，而 Card1 里根本没有 State → 三台都不算胡牌。
         """
         root = root if root is not None else self._dump()
         if not root:
@@ -2528,8 +2535,12 @@ class PocoGameProvider:
         try:
             for n in self._find_by_path(
                     root, self._QJ_CARDS + ["HuCard", "Card1"]):
-                if self._qj_count_state_cards(n) > 0:
-                    return True
+                for sub in self._iter_nodes(n):
+                    _kids = {str((c or {}).get("name") or "")
+                             for c in (sub.get("children") or [])
+                             if isinstance(c, dict)}
+                    if _kids & {"Hu", "Card"}:
+                        return True
             return False
         except Exception:
             return False

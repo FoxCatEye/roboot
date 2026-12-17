@@ -1,3 +1,33 @@
+## [1.5.113] - 2026-12-17
+
+### 修复：綦江统计「胡牌者」判定错误（State → Hu）+ 口径按真机结构确认
+
+#### 真机诊断（22:31，`綦江统计诊断` 日志）
+```
+Hands[1]=Hands{13,12,…,1} → 每个牌张 bar 有子节点 Bg+Card；
+                            **鸡牌**多一个 State（例：3{Bg,Card,State}）
+Card1[2]=Card1{Bg,Card,Hu} ← 胡牌牌张带 **Hu**，**没有 State**
+CardJi[2]=CardJi{Bg,Card,State} ← 番鸡牌（用户明确**不计**）
+```
+
+#### 根因
+`qj_is_hu()` 原来判「Card1 下有 State 的牌张 > 0」，可 Card1 里**根本没有
+State**（State 是鸡牌标记）→ 三台全被判成"没胡"→ 报表里一个「🐔胡」都没有。
+`qj_ji_count()` 的口径其实是对的：Hands 里带 State 的牌张（这局机器人3=1）。
+
+#### 修复
+`qj_is_hu()` 改成：`HuCard/Card1` 里存在**带 `Hu` 或 `Card` 子节点的牌张**
+→ 本家胡牌。`CardJi`（番鸡牌）**不算胡牌**。
+
+#### 验证
+- `test_qj_stats.py` 的测试树**按真机结构重写**（bar 节点 = Bg+Card[+State]，
+  Card1 = Bg+Card+Hu，CardJi = Bg+Card+State），12 项全通过，其中：
+  · 鸡牌 = 手牌里带 State 的张数（Card1 里的 State 计 0）；
+  · `test_is_hu_by_hucard` 新增「只有 CardJi 不算胡牌」断言。
+- `robot/tests/` 40 个文件：配置文件 md5 前后一致。
+
+**版本号：1.5.112 → 1.5.113**
+
 ## [1.5.112] - 2026-12-17
 
 ### 綦江鸡牌统计：加「口径诊断」日志（为对准 State / 胡牌者结构）+ 版本号更正
