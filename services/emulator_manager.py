@@ -125,10 +125,17 @@ class EmulatorManager:
         """
         instances = {}
         try:
-            cmd = f'"{self.manager_path}" info -v all'
-            r = subprocess.run(cmd, shell=True, capture_output=True, timeout=15,
+            # 参数用列表形式、不经 shell（用户 12-18 实测）：管理器路径含空格，
+            # 拼成带引号的字符串交给 shell 会偶发失败或输出为空，导致
+            # "Expecting value" 解析错误 → 实例列表为空 → 模拟器区不显示设备。
+            cmd = [self.manager_path, "info", "-v", "all"]
+            r = subprocess.run(cmd, capture_output=True, timeout=15,
                                creationflags=_NO_WINDOW)
             output = r.stdout.decode("utf-8", errors="replace")
+            if not output.strip():
+                r = subprocess.run(cmd, capture_output=True, timeout=20,
+                                   creationflags=_NO_WINDOW)
+                output = r.stdout.decode("utf-8", errors="replace")
 
             import json
             data = json.loads(output)

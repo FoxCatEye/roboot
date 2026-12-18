@@ -1,3 +1,39 @@
+## [1.5.123] - 2026-12-18
+
+### 修复：模拟器区不显示设备（实例刷新命令偶发失败）
+
+#### 现象（用户反馈）
+模拟器区内**设备不显示**，点【连接】没反应；应用侧三台 Poco 控件树恒为 0，
+日志空转、牌局推进不了。
+
+#### 根因
+`services/emulator_manager.refresh()` 把管理器命令拼成带引号的**字符串**再交给
+shell：
+```
+cmd = f'"{self.manager_path}" info -v all'
+subprocess.run(cmd, shell=True, ...)
+```
+管理器路径含空格，这种拼法偶发失败 / stdout 为空 →
+`json.loads('')` 抛 `Expecting value: line 1 column 1 (char 0)` →
+实例列表为空 → UI 不显示任何设备。
+
+实测日志（15:38 / 15:54 / 15:56 / 15:57 反复出现）：
+```
+[ERROR] Failed to refresh emulator instances: Command '"D:...MuMuManager.exe" info -...
+[ERROR] Failed to refresh emulator instances: Expecting value: line 1 column 1 (char 0)
+```
+而同一命令在命令行直接执行是正常的（返回完整 JSON）→ 证明是**调用方式**问题。
+
+#### 修复
+1. 改用**列表形式参数、不经 shell**：`[manager_path, "info", "-v", "all"]`；
+2. 输出为空时**重试一次**（15s → 20s 超时），避免偶发空输出直接失败。
+
+#### 验证
+- `inspect.getsource(refresh)` 确认已是列表形式 + 含重试分支。
+- 重启后模拟器区应正常显示 3 台设备，Poco 可连。
+
+**版本号：1.5.122 → 1.5.123**
+
 ## [1.5.122] - 2026-12-18
 
 ### 修复：重开局时 1 台卡在「结算界面 + 邀请弹窗」（反复出现多次的顽固 bug）
