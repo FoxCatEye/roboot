@@ -3389,7 +3389,14 @@ class RobotManager:
             from robot.stats import qj_stats as _Q
             rec.finish()
             rec.save_json(_Q.default_report_path().replace(".html", ".json"))
-            path = _Q.save_html(rec, _Q.default_report_path())
+            # 表头用机器人名称（用户 12-18）
+            _names = {}
+            try:
+                for _rid, _rob in self._robots.items():
+                    _names[_rid] = getattr(_rob, "name", "") or _rid
+            except Exception:
+                pass
+            path = _Q.save_html(rec, _Q.default_report_path(), names=_names)
             if path:
                 logger.info("[綦江统计] 报表已生成：%s", path)
                 _Q.open_in_browser(path)

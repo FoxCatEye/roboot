@@ -127,12 +127,16 @@ class QjStatsRecorder(object):
                    self.max_rounds or "不限"))
 
 
-def build_html(rec: QjStatsRecorder, title: str = "綦江麻将鸡牌统计") -> str:
+def build_html(rec: QjStatsRecorder, title: str = "綦江麻将鸡牌统计",
+               names: Optional[dict] = None) -> str:
     """生成网页报表（小局 × 机器人，**标注胡牌者**，末尾合计）。"""
     ids = list(rec.robot_ids) or sorted(
         {rid for row in rec.rows.values() for rid in row})
+    # **表头用机器人名称**（用户 12-18）：robot_1 → 机器人1
+    nm = dict(names or {})
     rounds = sorted(rec.rows)
-    head = "".join("<th>%s</th>" % _e(_short(rid)) for rid in ids)
+    head = "".join("<th>%s</th>" % _e(nm.get(rid) or _short(rid))
+                   for rid in ids)
     body = []
     for r in rounds:
         row = rec.rows.get(r) or {}
@@ -192,13 +196,14 @@ def _short(rid: str) -> str:
 
 
 def save_html(rec: QjStatsRecorder, path: str,
-              title: str = "綦江麻将鸡牌统计") -> Optional[str]:
+              title: str = "綦江麻将鸡牌统计",
+              names: Optional[dict] = None) -> Optional[str]:
     try:
         d = os.path.dirname(os.path.abspath(path))
         if d and not os.path.isdir(d):
             os.makedirs(d)
         with io.open(path, "w", encoding="utf-8") as f:
-            f.write(build_html(rec, title))
+            f.write(build_html(rec, title, names))
         return path
     except Exception as e:
         logger.warning("[綦江统计] 保存报表失败：%s", e)
