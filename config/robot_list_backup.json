@@ -4,7 +4,7 @@
     "name": "机器人1",
     "project_id": "qijiang_mahjong",
     "emulator_indexes": [
-      11
+      -2
     ],
     "dry_run": false,
     "is_checker_only": false,
@@ -16,7 +16,7 @@
     "name": "机器人2",
     "project_id": "qijiang_mahjong",
     "emulator_indexes": [
-      12
+      11
     ],
     "dry_run": false,
     "is_checker_only": false,

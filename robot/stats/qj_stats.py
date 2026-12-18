@@ -95,6 +95,33 @@ class QjStatsRecorder(object):
         """达到上限 → 该停了（0 = 不设上限）。"""
         return bool(self.max_rounds) and self.rounds_done() >= self.max_rounds
 
+    def max_zero_streak(self, robot_id: str) -> int:
+        """某台机器人**最高连续无鸡次数**（用户 12-18）。
+
+        按小局号升序统计：鸡牌数 == 0 记一次，遇到 >0 清零，取历史最大。
+        """
+        best = cur = 0
+        for rnd in sorted(self.rows):
+            it = self.rows[rnd].get(robot_id) or {}
+            if it.get("ji") is None:
+                continue
+            if int(it.get("ji", 0)) == 0:
+                cur += 1
+                best = max(best, cur)
+            else:
+                cur = 0
+        return best
+
+    def zero_streak_now(self, robot_id: str) -> int:
+        """某台机器人**当前**连续无鸡次数（末尾连续 0 的个数）。"""
+        cur = 0
+        for rnd in sorted(self.rows):
+            it = self.rows[rnd].get(robot_id) or {}
+            if it.get("ji") is None:
+                continue
+            cur = cur + 1 if int(it.get("ji", 0)) == 0 else 0
+        return cur
+
     def total_of(self, robot_id: str) -> int:
         return sum(int(it.get("ji", 0))
                    for row in self.rows.values()
@@ -155,9 +182,10 @@ def build_html(rec: QjStatsRecorder, title: str = "綦江麻将鸡牌统计",
     totals = []
     for rid in ids:
         hu_n = sum(1 for r in rounds if rec.hu_of(r) == rid)
-        totals.append("<td>%d 张%s</td>"
+        totals.append("<td>%d 张%s<br>最高连续无鸡 %d 次</td>"
                       % (rec.total_of(rid),
-                         "（胡 %d 次）" % hu_n if hu_n else ""))
+                         "（胡 %d 次）" % hu_n if hu_n else "",
+                         rec.max_zero_streak(rid)))
     dur = max(0, int((rec.finished or time.time()) - (rec.started or 0)))
     return """<!doctype html><html><head><meta charset="utf-8">
 <title>%(title)s</title>

@@ -964,7 +964,15 @@ class RobotPanel(QWidget):
         except Exception:
             pass
         self._graceful_done = False
-        self._log_info("幺地人统计：打完当前局后停止（最长等 %.0f 秒）" % _GRACE_SEC)
+        self._log_info("统计：打完当前局后停止（最长等 %.0f 秒）" % _GRACE_SEC)
+        # **硬超时兜底**（用户 12-18 反馈"手动停止也失效"）：
+        # 轮询定时器万一失效（或被 _finish_graceful_stop 提前置空），
+        # 到点就没有任何东西去停 → 表现为"点停止没反应"。
+        # 这里额外挂一个单次定时器，32 秒后无论如何强制停止。
+        try:
+            QTimer.singleShot(32000, self._force_stop_now)
+        except Exception as _e_fs:
+            logger.debug("[优雅停止] 硬超时挂载失败：%s", _e_fs)
         n = 0
         for robot in self.manager.list_robots():
             if not self._is_running(robot):
@@ -1045,6 +1053,21 @@ class RobotPanel(QWidget):
                     fn()
             except Exception as e:
                 logger.debug("[统计] %s 异常：%s", _name, e)
+
+    def _force_stop_now(self) -> None:
+        """优雅停止硬超时兜底：无条件把还在跑的机器人停掉（用户 12-18）。"""
+        try:
+            running = [r for r in self.manager.list_robots()
+                       if self._is_running(r)]
+            if running:
+                self._log_info(
+                    "优雅停止硬超时（32s）→ 强制停止 %d 个机器人"
+                    % len(running))
+                self._stop_async(running, on_done=self._end_stats)
+            else:
+                self._end_stats()
+        except Exception as e:
+            logger.debug("[优雅停止] 硬超时兜底异常：%s", e)
 
     def _finish_graceful_stop(self, reason: str = "") -> None:
         """结束优雅停止：停定时器 + 生成报表。"""
