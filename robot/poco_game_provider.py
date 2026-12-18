@@ -2505,6 +2505,38 @@ class PocoGameProvider:
             total += self._qj_count_state_cards(n)
         return total
 
+    def invite_ok_center(self, root: Optional[dict] = None):
+        """**重开局邀请弹窗**的「确定/接受」按钮中心（用户 12-18 真机确认）。
+
+        实测 5003（screen=settle_jiesuan）弹窗结构：
+```
+RoomInvitePanel (0.5,0.5) → Contens (0.5,0.5) → InBtns (0.65872,0.57332)
+    cancel  clk=True pos=[0.59632,0.57332] sz=[0.1248,0.1005]   ← 取消
+    ok      clk=True pos=[0.72112,0.57332] sz=[0.1248,0.1005]   ← **要点的**
+```
+        弹窗盖住结算面板 → 机器人一直点【继续游戏】被弹窗吃掉 →
+        卡在结算界面（另两台已正常进房），这个 bug 反复出现多次。
+
+        Returns: (x, y) 设备坐标；没有弹窗返回 None。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return None
+        try:
+            for node in self._find_by_path(root, self.PATHS["invite"]):
+                for sub in self._iter_nodes(node):
+                    pl = sub.get("payload") or {}
+                    if not bool(pl.get("clickable")):
+                        continue
+                    if str(sub.get("name") or "").lower() != "ok":
+                        continue
+                    c = self._node_center(sub)
+                    if c is not None:
+                        return c
+        except Exception:
+            pass
+        return None
+
     def settle_tap_prompt(self, root: Optional[dict] = None) -> bool:
         """屏幕上是否有「**点击屏幕任意位置**进入结算」提示（用户 12-17 真机截图）。
 

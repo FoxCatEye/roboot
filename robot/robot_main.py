@@ -1074,6 +1074,24 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                     return None
                         except Exception as _e_tp:
                             logger.debug("[结算] 点击屏幕异常：%s", _e_tp)
+                        # **重开局邀请弹窗优先点掉**（用户 12-18 真机确认，
+                        # 反复出现多次的顽固 bug）：弹窗盖住结算面板，
+                        # 机器人一直点【继续游戏】被弹窗吃掉 → 卡在结算界面，
+                        # 另两台已正常进房。弹窗里的按钮是 InBtns/ok。
+                        try:
+                            _iv = self.poco_game.invite_ok_center(_gr)
+                            _em_i = self._primary_emulator_index()
+                            if (_iv is not None and _em_i is not None
+                                    and (time.time() - float(getattr(
+                                        self, "_invite_ts", 0.0))) > 5.0):
+                                if self._click_at(_em_i, _iv[0], _iv[1],
+                                                  times=1, device_coord=True):
+                                    self._invite_ts = time.time()
+                                    self._emit_log(
+                                        "INFO", "重开局邀请弹窗 → 点【确定】")
+                                    return None
+                        except Exception as _e_iv:
+                            logger.debug("[邀请] 处理异常：%s", _e_iv)
                         # **小局结算兜底**（用户 12-17 看真机画面确认 23:48）：
                         # 结算面板「您赢了」上的按钮是 Btns/BtnNext（继续游戏），
                         # 图片按钮没有中文 text。一台停在这里没点，另外两台
