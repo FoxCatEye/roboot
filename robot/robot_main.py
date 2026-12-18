@@ -2481,9 +2481,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _sc.finish_restart("看门狗：卡循环一级自愈")
                 except Exception:
                     pass
+                # **按"启动时的流程"重新判断状态**（用户 12-18）：
+                # 直接复用 `_step_startup_detect()` —— 和点【启动】后首次执行
+                # 完全一样：截图 → 检测当前界面 → 按界面类型做对应动作
+                # （对局中就恢复问询、准备界面就点准备、结算就点结算…），
+                # 而不是只清状态机。
+                try:
+                    self._step_startup_detect()
+                except Exception as _e_sd:
+                    logger.debug("[看门狗] 启动检测复用异常：%s", _e_sd)
                 self._emit_log(
                     "WARNING",
-                    "看门狗：已 %d 秒无动作 → 一级自愈（清重开局+复位兜底锁）"
+                    "看门狗：已 %d 秒无动作 → 一级自愈（重新检测界面状态）"
                     % int(idle))
             elif idle > 180.0:
                 self._emit_log(
