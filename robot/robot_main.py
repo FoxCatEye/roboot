@@ -1074,6 +1074,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                     return None
                         except Exception as _e_tp:
                             logger.debug("[结算] 点击屏幕异常：%s", _e_tp)
+                        # **准备按钮兜底**（用户 12-18 实测 16:14）：
+                        # 胡牌 → 重开局流程后，三台都停在准备界面
+                        # （screen=ready，准备按钮在 (1170,827)），
+                        # 但**没有任何一台去点它**（日志「点【准备】」= 0 次），
+                        # 应用就一直"检查邀请弹窗/等已准备"空转。
+                        try:
+                            _rd = self.poco_game.button_center("准备", root=_gr)
+                            _em_r = self._primary_emulator_index()
+                            if (_rd is not None and _em_r is not None
+                                    and (time.time() - float(getattr(
+                                        self, "_ready_ts", 0.0))) > 5.0):
+                                if self._click_at(_em_r, _rd[0], _rd[1],
+                                                  times=1, device_coord=True):
+                                    self._ready_ts = time.time()
+                                    self._emit_log(
+                                        "INFO", "准备界面 → 点【准备】")
+                                    return None
+                        except Exception as _e_rd:
+                            logger.debug("[准备] 兜底点击异常：%s", _e_rd)
                         # **重开局邀请弹窗优先点掉**（用户 12-18 真机确认，
                         # 反复出现多次的顽固 bug）：弹窗盖住结算面板，
                         # 机器人一直点【继续游戏】被弹窗吃掉 → 卡在结算界面，
