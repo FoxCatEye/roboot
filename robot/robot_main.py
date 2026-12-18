@@ -1062,6 +1062,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         # 原来这行在所有兜底之后，而 1.5.124 的准备兜底
                         # 会先 return None → 上报永远跑不到 → 报表全 0
                         # （实测 胡牌 42 次、鸡牌上报 0 次）。
+                        self._watchdog_tick()
                         self._qj_try_report(_gr)
                         # **重开局流程残留兜底**（用户 12-18 实测 16:46）：
                         # 三台其实都在 playing（对局中），但重开局流程还停在
@@ -2447,6 +2448,51 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         self._mj_role_logged = role
         return True
+
+    def _watchdog_tick(self) -> None:
+        """**卡循环自愈看门狗**（用户 12-18 需求）。
+
+        判据：距最后一次真实点击（`_click_at` 成功）超过
+          · 60 秒 → 一级自愈：结束重开局流程 + 复位所有兜底节流锁
+            （`_continue_ts/_fanji_ts/_invite_ts/_ready_ts` 置 0），
+            让结算/番鸡/邀请/准备兜底**立刻重新尝试**；
+          · 180 秒 → 二级自愈：`self.stop()`，交给应用的自动重启机制
+            重建 RobotLoop（状态机彻底重置）。
+        每级只打一次日志，避免刷屏。
+        """
+        try:
+            now = time.time()
+            base = float(getattr(self, "_progress_ts", 0.0) or 0.0)
+            if not base:
+                self._progress_ts = now
+                return
+            idle = now - base
+            if idle > 60.0 and not getattr(self, "_wd_lv1", False):
+                self._wd_lv1 = True
+                for _a in ("_continue_ts", "_fanji_ts", "_invite_ts",
+                           "_ready_ts"):
+                    try:
+                        setattr(self, _a, 0.0)
+                    except Exception:
+                        pass
+                try:
+                    _sc = getattr(self, "scheduler", None)
+                    if _sc is not None and _sc.is_restart_mode():
+                        _sc.finish_restart("看门狗：卡循环一级自愈")
+                except Exception:
+                    pass
+                self._emit_log(
+                    "WARNING",
+                    "看门狗：已 %d 秒无动作 → 一级自愈（清重开局+复位兜底锁）"
+                    % int(idle))
+            elif idle > 180.0:
+                self._emit_log(
+                    "WARNING",
+                    "看门狗：已 %d 秒无动作 → 二级自愈（重启本机器人 loop）"
+                    % int(idle))
+                self.stop()
+        except Exception as _e_wd:
+            logger.debug("[看门狗] 异常：%s", _e_wd)
 
     def _qj_try_report(self, root) -> None:
         """綦江麻将：进入**小局结算界面** → 上报本家鸡牌数（用户 12-17）。
@@ -11502,6 +11548,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         (1426,1006) 点到了底部）。
         """
         times = max(1, int(times))
+        # 记录"最后一次真正有动作"的时间（看门狗用）
+        try:
+            self._progress_ts = time.time()
+        except Exception:
+            pass
         # **已请求停止 → 不再点击**（用户 12-17）：
         # 「优雅停止超时，强制停止剩余 N 个机器人」之后 3 秒还能看到
         # 「幺地人：已点击【过】」（实测 19:27:20 强制停止 → 19:27:23 仍在点）。
