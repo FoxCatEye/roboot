@@ -1058,6 +1058,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 try:
                     if self._use_poco and self.poco_game is not None:
                         _gr = self.poco_game._dump()
+                        # **统计上报必须最先做**（用户 12-18）：
+                        # 原来这行在所有兜底之后，而 1.5.124 的准备兜底
+                        # 会先 return None → 上报永远跑不到 → 报表全 0
+                        # （实测 胡牌 42 次、鸡牌上报 0 次）。
+                        self._qj_try_report(_gr)
                         # **「点击屏幕任意位置进入结算」兜底**（用户 12-17 真机截图）
                         # 綦江小局结束后先出现这句提示，点一下屏幕才进结算面板；
                         # 不点就一直停在牌桌上（实测 00:00 第6/8局卡住）。
@@ -1165,7 +1170,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             logger.debug("[番鸡] 兜底检查异常：%s", _e_fj)
                         # **綦江麻将：小局结算 → 上报鸡牌数**（用户 12-17）
                         # 复用这次 dump，不额外增加一次控件树拉取。
-                        self._qj_try_report(_gr)
                         _gc = (self.poco_game.gps_popup_close_center(_gr)
                                if _gr else None)
                         if _gc is not None:
