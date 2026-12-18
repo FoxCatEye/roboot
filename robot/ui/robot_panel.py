@@ -928,12 +928,21 @@ class RobotPanel(QWidget):
         """是否应走优雅停止（幺地人 + 统计开启 + 有机器人运行）。"""
         try:
             from config.app_config import get as _cfg_get
-            if str(_cfg_get("robot.project_id", "") or "") != "yaodiren":
-                return False
-            if not bool(_cfg_get("robot.stats_enabled", False)):
-                return False
-            rec = getattr(self.manager, "ydr_recorder", None)
-            if rec is None:
+            # **綦江也要走幺地人那套优雅停止**（用户 12-18）：
+            # 统计达标 → 先打完当前小局再停（最长 30 秒），到点强制停，
+            # 停止收尾里统一生成统计报表。
+            _pid = str(_cfg_get("robot.project_id", "") or "")
+            if _pid == "yaodiren":
+                if not bool(_cfg_get("robot.stats_enabled", False)):
+                    return False
+                if getattr(self.manager, "ydr_recorder", None) is None:
+                    return False
+            elif _pid == "qijiang_mahjong":
+                if not bool(_cfg_get("robot.qj_stats_enabled", False)):
+                    return False
+                if getattr(self.manager, "qj_recorder", None) is None:
+                    return False
+            else:
                 return False
             return any(self._is_running(r) for r in self.manager.list_robots())
         except Exception:
