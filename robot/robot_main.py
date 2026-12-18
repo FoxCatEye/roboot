@@ -1084,11 +1084,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 "继续游戏", root=_gr)
                             _em_c = self._primary_emulator_index()
                             if (_pc is not None and _em_c is not None
-                                    and not getattr(self, "_continue_done",
-                                                    False)):
+                                    and (time.time() - float(getattr(
+                                        self, "_continue_ts", 0.0))) > 5.0):
                                 if self._click_at(_em_c, _pc[0], _pc[1],
                                                   times=1, device_coord=True):
+                                    # **时间窗节流**（同番鸡）：一次性锁会让
+                                    # 第一次点击没生效时永久死等（实测 13:45
+                                    # 机器人1 卡在 settle_continue，继续游戏按钮
+                                    # (1887,984) 还在，另两台 ready_done 干等）。
                                     self._continue_done = True
+                                    self._continue_ts = time.time()
                                     self._emit_log(
                                         "INFO",
                                         "小局结算面板 → 点【继续游戏】")
