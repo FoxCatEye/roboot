@@ -1106,9 +1106,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                     == "qijiang_mahjong"
                                     and self.poco_game.button_center(
                                         "fanji", root=_gr) is not None
-                                    and not getattr(self, "_fanji_done", False)):
+                                    and (time.time() - float(getattr(
+                                        self, "_fanji_ts", 0.0))) > 5.0):
                                 if self._run_fanji_flow():
-                                    # 幂等：点完置标记，下一小局回到牌局再复位
+                                    # **时间窗节流**（用户 12-17 实时监控发现死锁）：
+                                    # 原来是一次性锁 `_fanji_done`，第一次点若没
+                                    # 真正生效（结算面板上 Fanji 节点仍在），
+                                    # 锁已置位 → 永不重试；而复位条件 hand_n>0
+                                    # 在卡死时永不成立 → 机器人1 永远卡住
+                                    # （实测 01:06：screen=playing 但 fanji 按钮
+                                    #  仍在，另两台干等）。改成每 5 秒允许再点一次。
+                                    self._fanji_ts = time.time()
                                     self._fanji_done = True
                                     return None
                         except Exception as _e_fj:
