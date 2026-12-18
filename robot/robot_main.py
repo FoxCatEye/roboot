@@ -1063,6 +1063,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         # 会先 return None → 上报永远跑不到 → 报表全 0
                         # （实测 胡牌 42 次、鸡牌上报 0 次）。
                         self._qj_try_report(_gr)
+                        # **重开局流程残留兜底**（用户 12-18 实测 16:46）：
+                        # 三台其实都在 playing（对局中），但重开局流程还停在
+                        # agree 阶段，机器人反复「未找到「同意」按钮 → 问询检查员
+                        # 「再来一局」是否成功 → 稍后再试」→ 死循环。
+                        # 界面已经是牌局，就该强制结束重开局流程。
+                        try:
+                            if self.poco_game.detect_screen(_gr) == "playing":
+                                _sc0 = getattr(self, "scheduler", None)
+                                if (_sc0 is not None
+                                        and _sc0.is_restart_mode()):
+                                    _sc0.finish_restart("界面已在牌局中（兜底）")
+                                    self._emit_log(
+                                        "INFO",
+                                        "界面已在牌局中 → 结束重开局流程")
+                        except Exception as _e_rr:
+                            logger.debug("[重开局] 兜底异常：%s", _e_rr)
                         # **「点击屏幕任意位置进入结算」兜底**（用户 12-17 真机截图）
                         # 綦江小局结束后先出现这句提示，点一下屏幕才进结算面板；
                         # 不点就一直停在牌桌上（实测 00:00 第6/8局卡住）。
