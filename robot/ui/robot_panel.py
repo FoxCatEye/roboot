@@ -925,7 +925,13 @@ class RobotPanel(QWidget):
         self._stop_async(_running, on_done=_done)
 
     def _should_graceful_stop(self) -> bool:
-        """是否应走优雅停止（幺地人 + 统计开启 + 有机器人运行）。"""
+        """是否应走优雅停止。
+
+        **已按用户 12-18 要求取消优雅停止**：点【停止】/统计达标都要求
+        **立即停止**，不再"打完当前局再停"（该机制多次导致点停止没反应）。
+        保留函数与代码路径，直接返回 False，需要恢复时改这里即可。
+        """
+        return False
         try:
             from config.app_config import get as _cfg_get
             # **綦江也要走幺地人那套优雅停止**（用户 12-18）：
