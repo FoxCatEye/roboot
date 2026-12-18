@@ -3372,6 +3372,20 @@ class RobotManager:
                         "（胡）" if is_hu else "")
         return ok
 
+    def request_stop_all(self, reason: str = "") -> None:
+        """**请求停止全部机器人**（用户 12-18）。
+
+        统计达到设定局数时，机器人不该只停自己（其余还在打），
+        而要等同于用户点【停止】——由 UI 的刷新定时器消费这个请求。
+        """
+        self._stop_all_req = reason or "停止全部"
+
+    def take_stop_all_request(self) -> str:
+        """取出（并清空）停止全部请求；没有则返回空串。"""
+        r = getattr(self, "_stop_all_req", "") or ""
+        self._stop_all_req = ""
+        return r
+
     def qj_stats_should_stop(self) -> bool:
         rec = getattr(self, "qj_recorder", None)
         return bool(rec is not None and rec.should_stop())

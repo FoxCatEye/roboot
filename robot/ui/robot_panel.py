@@ -2501,6 +2501,19 @@ class RobotPanel(QWidget):
         dlg.exec_()
 
     def refresh(self) -> None:
+        # **消费"停止全部"请求**（用户 12-18）：机器人侧检测到统计达标时
+        # 通过 manager.request_stop_all() 下单，这里统一走 UI 的停止流程
+        # （与用户点机器人区【停止】完全等价，且会生成统计报表）。
+        try:
+            _rs = getattr(self.manager, "take_stop_all_request", None)
+            if callable(_rs):
+                _reason = _rs()
+                if _reason:
+                    self._log_info(_reason + " → 停止全部机器人")
+                    self._on_stop_all()
+                    return
+        except Exception as e:
+            logger.debug("[停止全部] 消费请求异常：%s", e)
         """刷新机器人区，并同步右侧决策日志面板的增删。"""
         self._refresh_table()
         self._update_toggle_btn()

@@ -2546,9 +2546,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                    "（本家胡牌）" if _hu else ""))
             try:
                 if sch.qj_stats_should_stop():
+                    # **停止全部**（用户 12-18）：原来只 self.stop()，
+                    # 其余机器人还在打 → 统计该结束了却继续开局。
+                    # 改为请求 UI 执行【停止】（等价于点机器人区的停止按钮），
+                    # 停止流程会顺带生成统计报表。
                     self._emit_log(
-                        "WARN", "綦江统计：已达设定局数 → 停止本机器人")
-                    self.stop()
+                        "WARN", "綦江统计：已达设定局数 → 停止全部机器人")
+                    try:
+                        sch.request_stop_all("綦江统计：已达设定局数")
+                    except Exception:
+                        self.stop()
             except Exception:
                 pass
         except Exception as e:
