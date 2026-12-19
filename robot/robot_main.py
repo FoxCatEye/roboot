@@ -1062,7 +1062,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         # 原来这行在所有兜底之后，而 1.5.124 的准备兜底
                         # 会先 return None → 上报永远跑不到 → 报表全 0
                         # （实测 胡牌 42 次、鸡牌上报 0 次）。
-                        self._watchdog_tick()
+                        try:
+                            _scr_wd = self.poco_game.detect_screen(_gr)
+                        except Exception:
+                            _scr_wd = ""
+                        self._watchdog_tick(_scr_wd)
                         self._qj_try_report(_gr)
                         # **重开局流程残留兜底**（用户 12-18 实测 16:46）：
                         # 三台其实都在 playing（对局中），但重开局流程还停在
@@ -2449,7 +2453,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._mj_role_logged = role
         return True
 
-    def _watchdog_tick(self) -> None:
+    def _watchdog_tick(self, screen: str = "") -> None:
         """**卡循环自愈看门狗**（用户 12-18 需求）。
 
         判据：距最后一次真实点击（`_click_at` 成功）超过
@@ -2462,9 +2466,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """
         try:
             now = time.time()
-            base = float(getattr(self, "_progress_ts", 0.0) or 0.0)
+            # **判据改为"界面长时间不变"**（用户 12-19 实测 10:54）：
+            # 原来用"最后一次点击时间"，可应用每步都在点（读手牌/兜底点击），
+            # `_progress_ts` 一直被刷新 → 卡在大局结算几分钟也不触发自愈。
+            # 现在以 screen 是否变化为准：界面变了才算有进展。
+            _last = getattr(self, "_wd_screen", None)
+            if _last != screen:
+                self._wd_screen = screen
+                self._wd_screen_ts = now
+                self._wd_lv1 = False
+                return
+            base = float(getattr(self, "_wd_screen_ts", 0.0) or 0.0)
             if not base:
-                self._progress_ts = now
+                self._wd_screen_ts = now
                 return
             idle = now - base
             if idle > 60.0 and not getattr(self, "_wd_lv1", False):

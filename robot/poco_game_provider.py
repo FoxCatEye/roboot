@@ -1775,6 +1775,36 @@ class PocoGameProvider:
         root = root if root is not None else self._dump()
         if not root:
             return None
+        # **BtnNext 全树扫描**（用户 12-19 实测 10:54）：大局结算面板
+        # （【第9/8局】, screen=settle_jiesuan）的 BtnNext 不在
+        # OverPanel/内容区/Btns 下，按路径查找落空 → 三台一起卡在结算界面。
+        # 这里对可点节点做全树名字匹配，节点没有 size 时用 pos 换算中心。
+        _ALIAS = {
+            "继续游戏": ("BtnNext", "Next"),
+            "继续": ("BtnNext", "Next"),
+            "再来一局": ("BtnOneGame", "OneGame"),
+        }
+        _al = _ALIAS.get(name)
+        if _al:
+            try:
+                for _n in self._iter_nodes(root):
+                    _pl = _n.get("payload") or {}
+                    if not bool(_pl.get("clickable")):
+                        continue
+                    if str(_n.get("name") or "") not in _al:
+                        continue
+                    _c = self._node_center(_n)
+                    if _c is None:
+                        _ps = _pl.get("pos")
+                        _w = float(getattr(self, "_screen_w", 0) or 0)
+                        _h = float(getattr(self, "_screen_h", 0) or 0)
+                        if _ps and _w > 0 and _h > 0:
+                            _c = (int(float(_ps[0]) * _w),
+                                  int(float(_ps[1]) * _h))
+                    if _c is not None:
+                        return _c
+            except Exception:
+                pass
         # **换三张「确定」**（用户 11-11）：.../游戏/Rules/HuanSanZhang/Ok/图片
         # 游戏已预选好三张牌，机器人只需点 Ok（确定）。
         # **报听/报叫**（用户 11-12 提供路径）：节点名 `BaoJiao2`，
