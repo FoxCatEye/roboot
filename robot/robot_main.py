@@ -10327,12 +10327,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 「全部准备完成，新一局开始」这条路径也会调 _clear_melds()，
             # 若这里无条件重置 → 刚准备好的状态立刻被清空 → 三台又去点【准备】
             # → 再"全部准备完成" → 无限循环（实测 140 次重置/分钟、点击 94 次/分）。
-            if "新的大局开始" in reason:
-                try:
-                    if self.scheduler is not None:
-                        self.scheduler.reset_ready_state("新的大局开始")
-                except Exception:
-                    pass
+            # **不再在这里重置准备状态**（用户 12-19 实测死循环 131 次/分）：
+            # 多个调用点（含"全部准备完成"路径 robot_main.py:4338）都用
+            # reason="新的大局开始，清空副露" 调 _clear_melds()，只要在这里重置，
+            # 就会出现：全部准备完成 → 清准备状态 → 又点【准备】 → 全部准备完成
+            # → 无限循环。
+            # 合法的重置时机只有两处，已各自调用：
+            #   · 检测到小局结算界面（robot_main.py:2905）
+            #   · 胡牌进入重开局流程（manager.begin_restart）
             # **新一局 → 清空出牌顺序**（用户 16:23）：
             # 顺序是"本小局"观察到的，下一局要重新积累。
             try:
