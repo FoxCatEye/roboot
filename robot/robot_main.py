@@ -1159,7 +1159,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                     self._continue_ts = time.time()
                                     self._emit_log(
                                         "INFO",
-                                        "小局结算面板 → 点【继续游戏】")
+                                        "结算面板(%s) → 点【继续游戏】"
+                                        % (self.poco_game.detect_screen(_gr)
+                                           or "?"))
                                     return None
                         except Exception as _e_cn:
                             logger.debug("[结算] 继续游戏异常：%s", _e_cn)
@@ -2476,6 +2478,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 self._wd_screen_ts = now
                 self._wd_lv1 = False
                 return
+            # **Poco 掉线自动重连**（用户 12-19）：控件树连续为空/unknown
+            # 说明 Poco 服务挂了（游戏本身可能还正常，实测 16736 就是这种）。
+            # 连续 6 次（约 60 秒）→ 重连一次。
+            if screen in ("", "unknown"):
+                self._wd_empty = int(getattr(self, "_wd_empty", 0)) + 1
+                if self._wd_empty >= 6:
+                    self._wd_empty = 0
+                    try:
+                        self.poco_game.connect()
+                        self._emit_log("WARNING",
+                                       "Poco 连续无控件树 → 已尝试重连")
+                    except Exception as _e_pc:
+                        logger.debug("[Poco] 重连异常：%s", _e_pc)
+            else:
+                self._wd_empty = 0
             base = float(getattr(self, "_wd_screen_ts", 0.0) or 0.0)
             if not base:
                 self._wd_screen_ts = now
