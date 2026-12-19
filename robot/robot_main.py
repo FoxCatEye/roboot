@@ -2525,12 +2525,39 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     "WARNING",
                     "看门狗：已 %d 秒无动作 → 一级自愈（重新检测界面状态）"
                     % int(idle))
-            elif idle > 180.0:
-                self._emit_log(
-                    "WARNING",
-                    "看门狗：已 %d 秒无动作 → 二级自愈（重启本机器人 loop）"
-                    % int(idle))
-                self.stop()
+            elif idle > 60.0:
+                # **不再二级自愈**（用户 12-19 要求取消）：原来是 180 秒
+                # self.stop() 重启 loop。现在每 60 秒重复执行一级自愈，
+                # 并额外**直接点掉结算按钮**（继续游戏/再来一局），
+                # 因为只重判界面不会自己点按钮。
+                self._wd_screen_ts = now
+                self._wd_lv1 = False
+                try:
+                    _poco = self.poco_game
+                    _em = self._primary_emulator_index()
+                    _hit = None
+                    for _nm in ("继续游戏", "再来一局", "准备"):
+                        try:
+                            _hit = _poco.button_center(_nm)
+                        except Exception:
+                            _hit = None
+                        if _hit is not None:
+                            if _em is not None:
+                                self._click_at(_em, _hit[0], _hit[1],
+                                               times=1, device_coord=True)
+                            self._emit_log(
+                                "WARNING",
+                                "看门狗：已 %d 秒无动作 → 一级自愈：点【%s】@%s"
+                                "（emu=%s）" % (int(idle), _nm, _hit, _em))
+                            break
+                    if _hit is None:
+                        self._emit_log(
+                            "WARNING",
+                            "看门狗：已 %d 秒无动作 → 一级自愈：未找到"
+                            "结算/准备按钮（screen=%s）"
+                            % (int(idle), screen or "?"))
+                except Exception as _e_wd2:
+                    logger.debug("[看门狗] 一级自愈点击异常：%s", _e_wd2)
         except Exception as _e_wd:
             logger.debug("[看门狗] 异常：%s", _e_wd)
 
