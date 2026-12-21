@@ -32,25 +32,5 @@
     "is_checker_only": true,
     "confirm_mode": false,
     "zone": "standby"
-  },
-  {
-    "id": "robot_4",
-    "name": "机器人4",
-    "project_id": "rongchang_mahjong",
-    "emulator_indexes": [],
-    "dry_run": false,
-    "is_checker_only": false,
-    "confirm_mode": false,
-    "zone": "standby"
-  },
-  {
-    "id": "robot_5",
-    "name": "机器人5",
-    "project_id": "rongchang_mahjong",
-    "emulator_indexes": [],
-    "dry_run": false,
-    "is_checker_only": false,
-    "confirm_mode": false,
-    "zone": "standby"
   }
 ]

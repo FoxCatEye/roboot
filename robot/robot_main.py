@@ -2386,26 +2386,24 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         if not (self._use_poco and self.poco_game is not None):
             return False
-        # **过渡态超时保护**（用户 12-21 实测死锁）：
-        #   过渡态期间所有机器人每轮都在这里 `return True` **静默跳过**
-        #   （不打任何日志），一旦 `_baoting_check_pending` 因为身份/报听
-        #   结果收不齐而永远为真，全场就永久卡死 —— 日志里除看门狗外
-        #   一片空白，看门狗也找不到"结算/准备按钮"救不回来。
-        #   实测：日志「报听检查：庄家有「请出牌」→ 无报听，进入对局」之后
-        #   就再无任何机器人日志。这里 20 秒仍未结束就强制清除。
-        _now_bt = time.time()
-        if not getattr(self, "_bt_transition_since", 0.0):
-            self._bt_transition_since = _now_bt
-        elif _now_bt - self._bt_transition_since > 20.0:
-            self._bt_transition_since = 0.0
-            try:
-                sch._baoting_check_pending = False
-                sch._mj_order_gave_up = True
-            except Exception:
-                pass
-            self._emit_log(
-                "WARNING",
-                "报听检查过渡态超过 20 秒未结束 → 强制清除，恢复正常对局流程")
+        # **每轮主动驱动一次"定顺序"**（用户 12-21 实测死锁，按用户规则修）：
+        #   报听检查的结果只决定**顺序**：
+        #     · 未检查到报听 → 庄家出牌（庄家优先顺序）
+        #     · 检查到报听   → 报听玩家逐个点报听，全部点完 → 庄家出牌
+        #   这两条判定都在 `manager._maybe_finalize_order()` 里，但它**只在
+        #   "有人上报身份/报听结果"时被调用** —— 一旦双方都不再上报，
+        #   里面的 12 秒超时兜底永远不会被执行 → `_baoting_check_pending`
+        #   永为真 → 每轮在这里静默 `return True`（零日志）→ 全场死锁。
+        #   所以这里每轮主动调一次 `_maybe_finalize_order()`，
+        #   让既有的超时兜底与顺序生成真正跑起来（不改变用户规则）。
+        try:
+            _fin = getattr(sch, "_maybe_finalize_order", None)
+            if callable(_fin):
+                _fin()
+        except Exception as _e_fin:
+            logger.debug("[报听检查] 驱动定顺序异常：%s", _e_fin)
+        # 驱动之后若过渡态已结束 → 立刻恢复正常对局流程
+        if not getattr(sch, "_baoting_check_pending", False):
             return False
         _role = ""
         try:
@@ -2591,13 +2589,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _es = getattr(_sc2, "end_stage", None)
                         if callable(_es):
                             _es()
-                        # **强制清报听检查过渡态**（用户 12-21）：它是"静默
-                        # 死锁"的头号元凶 —— 为真时机器人每轮直接跳过且
-                        # 不打日志，看门狗不救就永远卡着。
-                        try:
-                            _sc2._baoting_check_pending = False
-                        except Exception:
-                            pass
+                        # **主动驱动报听检查定顺序**（用户 12-21）：
+                        # 不强制清除过渡态（那会破坏"有人报听→等闲家逐个
+                        # 点报听→庄家出牌"的规则），而是让既有的
+                        # `_maybe_finalize_order()` 真正跑起来：它按
+                        # 「未检查到报听→庄家优先」/「有报听→闲家先报听」
+                        # 生成顺序，并有 12 秒超时兜底。
+                        _fin2 = getattr(_sc2, "_maybe_finalize_order", None)
+                        if callable(_fin2):
+                            _fin2()
                 except Exception as _e_rst:
                     logger.debug("[看门狗] 调度状态重置异常：%s", _e_rst)
                 # **按"启动时的流程"重新判断状态**（用户 12-18）：
