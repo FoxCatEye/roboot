@@ -1,3 +1,40 @@
+## [1.5.148] - 2026-12-21
+
+### 验证性回退：`_watchdog_tick` 整体回到 1.5.132（荣昌"能跑一会儿然后卡住"的头号嫌疑）
+
+#### 排查结论：不是綦江麻将的改动，是綦江之后（1.5.133~1.5.147）的共用代码
+- 綦江功能的共用改动**全部有守卫**：`_qj_try_report()` 开头
+  `if kb.id != "qijiang_mahjong": return`；`request_stop_all()` 唯一调用方
+  `robot_main.py:2741` 也带綦江判断 → 不会误伤荣昌。
+- 綦江最后一次改动（`1e0d225` / 1.5.132）之后又提交了 15 个**共用代码**改动，
+  其中 `_watchdog_tick` 从 **54 行涨到 213 行**（涨 4 倍）。
+
+#### 头号嫌疑：1.5.145 在看门狗里硬重置调度状态
+```python
+scheduler.reset_turn_queue()      # 重建轮转队列
+scheduler.clear_robot_tasks()     # 清待办
+scheduler.end_stage()             # 清阶段
+self._stage_reported_once = False
+```
+每 60 秒执行一次。荣昌麻将的对局推进**完全依赖轮转队列 + 阶段状态**，
+每 60 秒被重置一次 = 永远推不完一局 → 表现为「能跑一会儿然后卡住」、
+「报听检查后无任何日志」。
+
+#### 本次改动
+`RobotLoop._watchdog_tick` **整段回退到 1.5.132 版本**（54 行），
+1.5.134~1.5.147 在该方法内堆的以下内容一并撤掉：
+界面不变判据、`_progress_ts` 参与判定、界面上报心跳、调度硬重置、
+`_act_by_screen` 完整兜底、`_maybe_finalize_order` 驱动、重复触发。
+
+**不受影响**：1.5.139 / 1.5.140 的幺地人修复在 `robot/stats/ydr_strategy.py`
+与 `robot/projects/yaodiren.py`，与本方法无关。
+
+#### 验证
+`test_qj_stats.py` 17 / `test_mj_order.py` 8 / `test_restart_flow.py` 10 全通过。
+待真机确认荣昌能否长时间连续运行。
+
+**版本号：1.5.147 → 1.5.148**
+
 ## [1.5.147] - 2026-12-21
 
 ### 修正 1.5.146：报听过渡态不做"强制清除"，改为每轮驱动定顺序

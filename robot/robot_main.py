@@ -2475,7 +2475,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._mj_role_logged = role
         return True
 
-    def _watchdog_tick(self, screen: str = "") -> None:
+    def _watchdog_tick(self) -> None:
+
+        # **注意：本方法已整体回退到 1.5.132 版本**（用户 12-21 验证后决定）。
+        # 1.5.134~1.5.147 在这方法里堆了 4 倍代码（54→213 行），其中
+        # 1.5.145 的「每 60 秒 reset_turn_queue()/clear_robot_tasks()/
+        # end_stage()」会把轮转队列和阶段状态反复重置 ——
+        # 荣昌麻将的对局推进完全依赖这两者，等于每 60 秒被打断一次，
+        # 永远推不完一局（表现为"能跑一会儿然后卡住"）。
+        # 现在整段回到 1.5.132（用户确认正常的版本）。
+        # 1.5.139/1.5.140 的幺地人修复在 ydr_strategy.py / projects/yaodiren.py，
+        # 与本方法无关，不受影响。
         """**卡循环自愈看门狗**（用户 12-18 需求）。
 
         判据：距最后一次真实点击（`_click_at` 成功）超过
@@ -2488,63 +2498,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """
         try:
             now = time.time()
-            # **判据改为"界面长时间不变"**（用户 12-19 实测 10:54）：
-            # 原来用"最后一次点击时间"，可应用每步都在点（读手牌/兜底点击），
-            # `_progress_ts` 一直被刷新 → 卡在大局结算几分钟也不触发自愈。
-            # 现在以 screen 是否变化为准：界面变了才算有进展。
-            _last = getattr(self, "_wd_screen", None)
-            if _last != screen:
-                self._wd_screen = screen
-                self._wd_screen_ts = now
-                self._wd_lv1 = False
-                return
-            # **界面上报心跳**（用户 12-21 实测：报听检查后流程卡住）：
-            # 机器人只在**界面变化**时上报，换三张/报听检查结束后界面一直停在
-            # "playing" → 再不上报 → 调查员收到「当前 0 个上报」无限等待。
-            # 这里每 10 秒补报一次当前界面，保证调查员总有新上报可汇总。
-            if screen:
-                try:
-                    _sch_hb = getattr(self, "scheduler", None)
-                    _is_ck_hb = False
-                    if _sch_hb is not None:
-                        try:
-                            _is_ck_hb = bool(_sch_hb.is_checker_only(
-                                self.robot.id))
-                        except Exception:
-                            _is_ck_hb = False
-                    _hb_ts = float(getattr(self, "_report_ts", 0.0) or 0.0)
-                    if (not _is_ck_hb) and (now - _hb_ts) > 10.0:
-                        self._report_ts = now
-                        if _sch_hb is not None:
-                            _sch_hb.report_screen(self.robot.id, screen)
-                except Exception as _e_hb:
-                    logger.debug("[上报心跳] 异常：%s", _e_hb)
-            # **Poco 掉线自动重连**（用户 12-19）：控件树连续为空/unknown
-            # 说明 Poco 服务挂了（游戏本身可能还正常，实测 16736 就是这种）。
-            # 连续 6 次（约 60 秒）→ 重连一次。
-            if screen in ("", "unknown"):
-                self._wd_empty = int(getattr(self, "_wd_empty", 0)) + 1
-                if self._wd_empty >= 6:
-                    self._wd_empty = 0
-                    try:
-                        self.poco_game.connect()
-                        self._emit_log("WARNING",
-                                       "Poco 连续无控件树 → 已尝试重连")
-                    except Exception as _e_pc:
-                        logger.debug("[Poco] 重连异常：%s", _e_pc)
-            else:
-                self._wd_empty = 0
-            base = float(getattr(self, "_wd_screen_ts", 0.0) or 0.0)
+            base = float(getattr(self, "_progress_ts", 0.0) or 0.0)
             if not base:
-                self._wd_screen_ts = now
+                self._progress_ts = now
                 return
-            # **真实点击也算有进展**（用户 12-21 实测误报）：只看 screen 是否
-            # 变化，会在"长时间停在同一个界面但一直在出牌"时每 60 秒误触发
-            # 一级自愈（实测荣昌麻将 2房 第2/10局，14:46 出牌 21 次却报
-            # 「已 60 秒无动作 → 未找到结算/准备按钮」）。
-            # 取"界面变化时间"与"最后一次真实点击(_click_at 成功)"中较新的。
-            _click_ts = float(getattr(self, "_progress_ts", 0.0) or 0.0)
-            idle = now - max(base, _click_ts)
+            idle = now - base
             if idle > 60.0 and not getattr(self, "_wd_lv1", False):
                 self._wd_lv1 = True
                 for _a in ("_continue_ts", "_fanji_ts", "_invite_ts",
@@ -2559,47 +2517,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _sc.finish_restart("看门狗：卡循环一级自愈")
                 except Exception:
                     pass
-                # **硬重置调度状态**（用户 12-21 实测：报听后全场静默）：
-                # 两台都在 acquire_turn 失败（轮次队列卡在一个不再动作的
-                # owner 上）→ 只打 debug 日志、一秒钟都不出牌，日志里除
-                # 看门狗外**一行都没有**。一级自愈原来只重置几个节流时间戳，
-                # 根本救不回来。这里补上：
-                #   · reset_turn_queue() 重建轮转队列并唤醒所有等待者
-                #   · 清本机 _stage_reported_once（否则永远等"检查员通知"）
-                #   · 清 pending 待办，避免反复取到同一个失败任务
-                # 清本机所有可能"静默吞掉本回合"的标志
-                for _fl in ("_stage_reported_once", "_ready_done_flag",
-                            "_continue_done", "_hu_done", "_baoting",
-                            "_baoting_done", "_first_action_check",
-                            "_bt_transition_since", "_must_discard_after_meld"):
-                    try:
-                        setattr(self, _fl, False if _fl != "_bt_transition_since"
-                                else 0.0)
-                    except Exception:
-                        pass
-                try:
-                    _sc2 = getattr(self, "scheduler", None)
-                    if _sc2 is not None:
-                        _rq = getattr(_sc2, "reset_turn_queue", None)
-                        if callable(_rq):
-                            _rq()
-                        _cl = getattr(_sc2, "clear_robot_tasks", None)
-                        if callable(_cl):
-                            _cl()
-                        _es = getattr(_sc2, "end_stage", None)
-                        if callable(_es):
-                            _es()
-                        # **主动驱动报听检查定顺序**（用户 12-21）：
-                        # 不强制清除过渡态（那会破坏"有人报听→等闲家逐个
-                        # 点报听→庄家出牌"的规则），而是让既有的
-                        # `_maybe_finalize_order()` 真正跑起来：它按
-                        # 「未检查到报听→庄家优先」/「有报听→闲家先报听」
-                        # 生成顺序，并有 12 秒超时兜底。
-                        _fin2 = getattr(_sc2, "_maybe_finalize_order", None)
-                        if callable(_fin2):
-                            _fin2()
-                except Exception as _e_rst:
-                    logger.debug("[看门狗] 调度状态重置异常：%s", _e_rst)
                 # **按"启动时的流程"重新判断状态**（用户 12-18）：
                 # 直接复用 `_step_startup_detect()` —— 和点【启动】后首次执行
                 # 完全一样：截图 → 检测当前界面 → 按界面类型做对应动作
@@ -2613,78 +2530,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     "WARNING",
                     "看门狗：已 %d 秒无动作 → 一级自愈（重新检测界面状态）"
                     % int(idle))
-            elif idle > 60.0:
-                # **不再二级自愈**（用户 12-19 要求取消）：原来是 180 秒
-                # self.stop() 重启 loop。现在每 60 秒重复执行一级自愈，
-                # 并额外**直接点掉结算按钮**（继续游戏/再来一局），
-                # 因为只重判界面不会自己点按钮。
-                self._wd_screen_ts = now
-                self._wd_lv1 = False
-                # 每 60 秒重复时同样硬重置一次轮转队列（见上一分支注释）
-                try:
-                    self._stage_reported_once = False
-                    _sc3 = getattr(self, "scheduler", None)
-                    if _sc3 is not None:
-                        _rq3 = getattr(_sc3, "reset_turn_queue", None)
-                        if callable(_rq3):
-                            _rq3()
-                except Exception:
-                    pass
-                try:
-                    _poco = self.poco_game
-                    _em = self._primary_emulator_index()
-                    # **对局中卡住 → 先试着点操作按钮**（用户 12-21）：
-                    # 一级自愈原来只会找「继续游戏/再来一局/准备」，
-                    # 在 screen=playing 时这三个都不存在 → 每 60 秒打一条
-                    # "未找到结算/准备按钮"什么也救不回来（实测 16:09–16:11
-                    # 两台各刷 3 次）。牌局里真正可能漏点的是【胡/杠/碰】，
-                    # 这里补上：能定位到就点，点完本轮算有进展。
-                    if (screen == self.SCREEN_PLAYING
-                            and self._use_poco and _poco is not None):
-                        try:
-                            if self._try_action_button_with_retry():
-                                self._turn_prompt_fail_count = 0
-                                self._emit_log(
-                                    "WARNING",
-                                    "看门狗：已 %d 秒无动作 → 一级自愈："
-                                    "补点操作按钮（胡/杠/碰）" % int(idle))
-                                return
-                        except Exception as _e_ab:
-                            logger.debug("[看门狗] 补点操作按钮异常：%s", _e_ab)
-                    _hit = None
-                    for _nm in ("继续游戏", "再来一局", "准备"):
-                        try:
-                            _hit = _poco.button_center(_nm)
-                        except Exception:
-                            _hit = None
-                        if _hit is not None:
-                            if _em is not None:
-                                self._click_at(_em, _hit[0], _hit[1],
-                                               times=1, device_coord=True)
-                            self._emit_log(
-                                "WARNING",
-                                "看门狗：已 %d 秒无动作 → 一级自愈：点【%s】@%s"
-                                "（emu=%s）" % (int(idle), _nm, _hit, _em))
-                            break
-                    if _hit is None:
-                        # **完整界面处理兜底**（用户 12-21）：
-                        # 原来这里只找 继续游戏/再来一局/准备 三个按钮，
-                        # 找不到就打一条日志完事 —— 报听/换三张/定缺/出牌
-                        # 这些流程一条都不执行，等于什么都没救。
-                        # 现在改为调用 `_act_by_screen()`：它按界面类型
-                        # 完整执行（准备→点准备、换三张→选牌确定、定缺→
-                        # 选花色、结算→点按钮、playing→结束重开局恢复问询）。
-                        self._emit_log(
-                            "WARNING",
-                            "看门狗：已 %d 秒无动作 → 一级自愈："
-                            "结算/准备按钮未命中（screen=%s）→ 转完整界面处理"
-                            % (int(idle), screen or "?"))
-                        try:
-                            self._act_by_screen(screen)
-                        except Exception as _e_abs:
-                            logger.debug("[看门狗] 完整界面处理异常：%s", _e_abs)
-                except Exception as _e_wd2:
-                    logger.debug("[看门狗] 一级自愈点击异常：%s", _e_wd2)
+            elif idle > 180.0:
+                self._emit_log(
+                    "WARNING",
+                    "看门狗：已 %d 秒无动作 → 二级自愈（重启本机器人 loop）"
+                    % int(idle))
+                self.stop()
         except Exception as _e_wd:
             logger.debug("[看门狗] 异常：%s", _e_wd)
 
