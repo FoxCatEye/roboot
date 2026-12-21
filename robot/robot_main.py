@@ -5111,7 +5111,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """把本机界面类型映射到全局状态（3 种之一）。无法判定返回空。"""
         return self._SCREEN_TO_PHASE.get(screen, "")
 
-    def _consensus_phase_from_reports(self, max_age: float = 10.0) -> str:
+    def _consensus_phase_from_reports(self, max_age: float = 60.0) -> str:
         """**从各机器人上报里汇总全场共识**（用户 12-01）。
 
         规则同 `_consensus_phase`：多数派；平票按
@@ -5120,6 +5120,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         自己没有设备，不上报。
 
         **时效过滤**（bug 修复 12-01）：只采信 `max_age` 秒内的上报。
+        **max_age 由 10 秒放宽到 60 秒**（用户 12-21 实测卡死）：机器人只在
+        界面**变化**时上报，调查员按 15 秒节流轮询；10 秒 TTL 会让
+        「14:29:11 上报、14:29:22 轮询」时全部过期 → `_phase` 为空 →
+        调查员无限「等待各机器人上报界面判定（当前 2 个上报）」。
+        上报是按机器人覆盖写的，界面一变就会刷新，60 秒 TTL 不会误用旧状态。
         原来不过滤时效 → 过期的"游戏中"上报被当成当前状态广播
         → 机器人1/2 一直"采用广播状态=游戏中，继续问询"→ 死循环
         （实测 14:23 准备了却广播游戏中）。
@@ -5132,9 +5137,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return ""
         try:
-            _exec = set(getattr(sch, "_exec", None) or [])
+            # **用"参与对局者"而不是 _exec**（用户 12-21）：实测 机器人1
+            # zone=standby（不在 _exec）但确实在对局中，它的上报被过滤掉 →
+            # 只剩 1 台参与汇总，稍有延迟就没有共识 → 调查员一直等。
+            _pf = getattr(sch, "_participants", None)
+            _exec = set(_pf() if callable(_pf) else
+                        (getattr(sch, "_exec", None) or []))
         except Exception:
-            _exec = set()
+            try:
+                _exec = set(getattr(sch, "_exec", None) or [])
+            except Exception:
+                _exec = set()
         _now = time.time()
         _counts = {}
         for _rid, _rep in (_reports or {}).items():
@@ -5150,6 +5163,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             _ph = self._screen_to_phase(_rep.get("screen", ""))
             if _ph:
                 _counts[_ph] = _counts.get(_ph, 0) + 1
+        if not _counts:
+            # **兜底：TTL 过滤后没剩任何上报时，改用不过期的汇总**
+            # （用户 12-21）：机器人只在界面变化时上报，长时间停留同一界面
+            # 会让所有上报都超过 max_age → 调查员永远等不到共识 → 卡死。
+            # 这里退回"不过期"的汇总：只要还有上报就产出阶段，
+            # 真正换界面时机器人会覆盖写上报，不会误用旧状态。
+            try:
+                for _rid, _rep in (_reports or {}).items():
+                    if _exec and _rid not in _exec:
+                        continue
+                    _ph2 = self._screen_to_phase(_rep.get("screen", ""))
+                    if _ph2:
+                        _counts[_ph2] = _counts.get(_ph2, 0) + 1
+            except Exception:
+                pass
         if not _counts:
             return ""
         _order = {"settle": 0, "prepare": 1, "playing": 2}
