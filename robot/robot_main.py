@@ -1330,6 +1330,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     if self._use_poco and self.poco_game is not None:
                         _bc = self.poco_game._dump()
                     if _bc and self._handle_baoting_check_transition(_bc):
+                        self._emit_log_throttled(
+                            "WARN",
+                            "[门控1] 卡在报听检查过渡态"
+                            "（_baoting_check_pending=True）→ 本轮跳过，未进入出牌流程",
+                            key="gate1_bt_trans", interval=5.0)
                         self._notify_siblings()
                         return None
                 except Exception as _e:
@@ -1340,6 +1345,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 阶段），每台都应尽快上报自己的庄家身份。
                 try:
                     if self._report_role_for_order():
+                        self._emit_log_throttled(
+                            "WARN",
+                            "[门控2] 卡在问询顺序未就绪"
+                            "（_report_role_for_order=True）→ 本轮跳过，未进入出牌流程",
+                            key="gate2_role", interval=5.0)
                         self._notify_siblings()
                         return None
                 except Exception as e:
@@ -1353,6 +1363,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 if self._has_pre_game_phase():
                     try:
                         if self._check_pre_game_phases():
+                            self._emit_log_throttled(
+                                "WARN",
+                                "[门控3] 卡在前置阶段（准备/换三张/定缺）"
+                                "→ 本轮跳过，未进入出牌流程",
+                                key="gate3_pre", interval=5.0)
                             self._notify_siblings()
                             return None
                     except Exception as e:
@@ -1374,6 +1389,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 正常轮转：轮到自己才操作
         if not self._acquire_turn():
             # 没抢到轮次也要通知，否则持有轮次的那方若正好在等通知就会互等
+            self._emit_log_throttled(
+                "WARN", "[门控4] 抢轮次失败（队首不是本机）→ 本轮跳过",
+                key="gate4_turn", interval=5.0)
             self._notify_siblings()
             return None
         try:

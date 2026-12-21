@@ -1,3 +1,30 @@
+## [1.5.149] - 2026-12-21
+
+### 定位卡点：在 4 个"静默跳过"门控上加诊断日志
+
+#### 背景
+1.5.148 回退 `_watchdog_tick` 后，荣昌仍会"跑一会儿然后卡住"。
+现场实测（17:18）：**机器人2 屏幕 `detect_action()=discard`（明确该它出牌）**，
+但日志里 17:15 之后**一条 robot_main 日志都没有**，只有 provider 层
+「请出牌未命中」每 10 秒一条 → 说明机器人在 `_step_body()` 里**静默 return**。
+
+#### `_step_body()` 里 4 个静默跳过点（原来全都不打日志）
+| # | 位置 | 原行为 |
+|---|---|---|
+| 门控1 | `_handle_baoting_check_transition()` | 返回 True → `return None`，**零日志** |
+| 门控2 | `_report_role_for_order()` | 返回 True → `return None`，基本零日志 |
+| 门控3 | `_check_pre_game_phases()` | 返回 True → `return None`，节流日志 |
+| 门控4 | `_acquire_turn()` 失败 | 只有 `logger.debug`，**正常日志级别看不到** |
+
+#### 本次改动（只加日志，不改任何行为）
+四处都加 `_emit_log_throttled(WARN, "[门控N] ...", interval=5.0)`，
+下次卡住时能一眼看出卡在哪一道门。
+
+#### 验证
+`test_qj_stats.py` 17 项全通过。
+
+**版本号：1.5.148 → 1.5.149**
+
 ## [1.5.148] - 2026-12-21
 
 ### 验证性回退：`_watchdog_tick` 整体回到 1.5.132（荣昌"能跑一会儿然后卡住"的头号嫌疑）
