@@ -1,3 +1,54 @@
+## [1.5.140] - 2026-12-21
+
+### 修复：出牌决策漏传碰牌区分组 + 吃碰操作后 dump 缓存未失效
+
+#### 问题（用户 12-21 指出，代码核对确认）
+1. 出牌决策里碰区的**卯数/坨数是错的**（实测 5卯32坨 被算成 4卯28坨）
+2. 吃碰杀吐操作后 1 秒内的出牌诊断，读到的仍是**操作前的碰区**
+
+#### 根因 1：`decide_discard` 漏传 `meld_groups`
+`robot/projects/yaodiren.py:62`
+```python
+meldzone = poco.ydr_meldzone_cards(root)          # 只有打散的 tex 列表
+return pick_discard(hand, meldzone, is_zhuang, visible)   # 第5参 meld_groups 没传
+```
+`pick_discard(hand, meldzone=None, is_zhuang=False, visible_cards=None, meld_groups=None)`
+的第 5 个参数就是 `meld_groups`。不传 → 内部 `_meld_tuo_mao(meldzone, None)`
+走「按 tex 顺序硬猜」的兜底路径，该路径**要求同牌相邻**，而碰区牌在 tex 列表里是
+打散的 → 吃卯/碰卯识别失败 → 卯/坨少算。
+
+代码自己早在 `yaodiren.py:730` 注释里警告过同样的问题：
+> 碰牌区牌在 tex 列表里是打散的，按 tex 顺序猜会把 8坨3卯 误算成 3坨2卯 → 误弹扣牌
+
+扣牌判定那条链**正确传了** `meld_groups=_mg`，出牌这条链漏了。
+
+**影响**：下叫判定的 `mm`（碰区实际卯）偏小 → `actual` 少 1 →
+「打梅子55 可立即下叫」被误判为不下叫，转而按层排序打了 二五25。
+
+#### 根因 2：`_dump()` step 级缓存，操作后不刷新
+`poco_game_provider.py:552`
+```python
+if getattr(self, "_step_root_valid", False):
+    if self._step_root is not None:
+        return self._step_root      # 同一 step 内复用第一次的树
+```
+step 边界 = `robot_main.py:884 begin_step()` / `892 end_step()`（每次 `_step_body` 一次）。
+吃碰杀吐点击后若同一 step 内再 dump → 返回**操作前的旧树**
+（实测 15:36:34 点 pong → 15:36:35 出牌诊断，仍读到碰之前 4 垒）。
+
+#### 修复
+1. `decide_discard` 增加 `meld_groups = poco.ydr_meld_groups(root)` 并作为第 5 参传给
+   `pick_discard`（异常时传 None，保持向后兼容）。
+2. `loop._ydr_click(target, act)` 成功后立即 `poco.end_step()` 失效 step 缓存，
+   使后续 dump（吃二级弹窗、碰牌区、出牌诊断）拿到**操作后的新树**。
+
+#### 验证
+- 模块导入正常；`test_qj_stats.py` 17 项全通过。
+- 待真机验证：碰后出牌诊断里的碰区应为操作后的垒数；
+  `[出牌诊断] 候选下叫判定` 应出现 `梅子55:下叫✓` 并被选中。
+
+**版本号：1.5.139 → 1.5.140**
+
 ## [1.5.139] - 2026-12-19
 
 ### 幺地人出牌：增加「立即下叫优先」（不放宽任何判定规则）

@@ -55,11 +55,21 @@ class YaodirenHandler(ProjectHandler):
             meldzone = poco.ydr_meldzone_cards(root)
             is_zhuang = bool(loop._ydr_is_zhuang(root))
             visible = poco.ydr_all_visible_cards(root)
+            # **碰牌区分组必须一起传**（用户 12-21）：
+            # 只传 meldzone（打散的 tex 列表）时，_meld_tuo_mao() 会走
+            # "按张数硬猜"的兜底，要求同牌相邻 → 吃卯/碰卯识别失败 →
+            # 碰区卯数/坨数少算（实测 5卯32坨 被算成 4卯28坨）→
+            # 下叫判定的 mm 偏小 → 该打梅子55 却打二五25。
+            try:
+                meld_groups = poco.ydr_meld_groups(root)
+            except Exception:
+                meld_groups = None
         except Exception:
             return None
         try:
             from robot.stats.ydr_strategy import pick_discard
-            return pick_discard(hand, meldzone, is_zhuang, visible)
+            return pick_discard(hand, meldzone, is_zhuang, visible,
+                                meld_groups)
         except Exception:
             return None
 
@@ -787,6 +797,15 @@ class YaodirenHandler(ProjectHandler):
                         key="ydr_no_btn_%s" % act, interval=5.0)
                     return True
                 if loop._ydr_click(target, act):
+                    # **点击成功后失效 step 内的 dump 缓存**（用户 12-21）：
+                    # `_dump()` 有 step 级缓存（_step_root_valid），操作后在同一
+                    # step 内再 dump 会返回**操作前的旧树** → 吃二级弹窗、
+                    # 碰牌区都读不到最新状态（实测 碰后 1 秒的出牌诊断
+                    # 仍读到碰之前的 4 垒碰区）。
+                    try:
+                        poco.end_step()
+                    except Exception:
+                        pass
                     if _no_confirm:
                         loop._emit_log(
                             "INFO", "幺地人【操作】%s 直接执行（不需确认）" % act)
