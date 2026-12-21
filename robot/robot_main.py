@@ -2497,7 +2497,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if not base:
                 self._wd_screen_ts = now
                 return
-            idle = now - base
+            # **真实点击也算有进展**（用户 12-21 实测误报）：只看 screen 是否
+            # 变化，会在"长时间停在同一个界面但一直在出牌"时每 60 秒误触发
+            # 一级自愈（实测荣昌麻将 2房 第2/10局，14:46 出牌 21 次却报
+            # 「已 60 秒无动作 → 未找到结算/准备按钮」）。
+            # 取"界面变化时间"与"最后一次真实点击(_click_at 成功)"中较新的。
+            _click_ts = float(getattr(self, "_progress_ts", 0.0) or 0.0)
+            idle = now - max(base, _click_ts)
             if idle > 60.0 and not getattr(self, "_wd_lv1", False):
                 self._wd_lv1 = True
                 for _a in ("_continue_ts", "_fanji_ts", "_invite_ts",
