@@ -2539,6 +2539,32 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _sc.finish_restart("看门狗：卡循环一级自愈")
                 except Exception:
                     pass
+                # **硬重置调度状态**（用户 12-21 实测：报听后全场静默）：
+                # 两台都在 acquire_turn 失败（轮次队列卡在一个不再动作的
+                # owner 上）→ 只打 debug 日志、一秒钟都不出牌，日志里除
+                # 看门狗外**一行都没有**。一级自愈原来只重置几个节流时间戳，
+                # 根本救不回来。这里补上：
+                #   · reset_turn_queue() 重建轮转队列并唤醒所有等待者
+                #   · 清本机 _stage_reported_once（否则永远等"检查员通知"）
+                #   · 清 pending 待办，避免反复取到同一个失败任务
+                try:
+                    self._stage_reported_once = False
+                except Exception:
+                    pass
+                try:
+                    _sc2 = getattr(self, "scheduler", None)
+                    if _sc2 is not None:
+                        _rq = getattr(_sc2, "reset_turn_queue", None)
+                        if callable(_rq):
+                            _rq()
+                        _cl = getattr(_sc2, "clear_robot_tasks", None)
+                        if callable(_cl):
+                            _cl()
+                        _es = getattr(_sc2, "end_stage", None)
+                        if callable(_es):
+                            _es()
+                except Exception as _e_rst:
+                    logger.debug("[看门狗] 调度状态重置异常：%s", _e_rst)
                 # **按"启动时的流程"重新判断状态**（用户 12-18）：
                 # 直接复用 `_step_startup_detect()` —— 和点【启动】后首次执行
                 # 完全一样：截图 → 检测当前界面 → 按界面类型做对应动作
@@ -2559,6 +2585,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 因为只重判界面不会自己点按钮。
                 self._wd_screen_ts = now
                 self._wd_lv1 = False
+                # 每 60 秒重复时同样硬重置一次轮转队列（见上一分支注释）
+                try:
+                    self._stage_reported_once = False
+                    _sc3 = getattr(self, "scheduler", None)
+                    if _sc3 is not None:
+                        _rq3 = getattr(_sc3, "reset_turn_queue", None)
+                        if callable(_rq3):
+                            _rq3()
+                except Exception:
+                    pass
                 try:
                     _poco = self.poco_game
                     _em = self._primary_emulator_index()
