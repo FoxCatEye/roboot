@@ -1,3 +1,49 @@
+## [1.5.150] - 2026-12-21
+
+### 修复：报听检查过渡态永远清不掉 → 荣昌全场死锁（卡点已用 1.5.149 日志锁定）
+
+#### 现象（1.5.149 诊断日志定位）
+```
+17:24:55 [INFO] 换三张：已点确定；全部机器人完成，进入下一阶段
+17:24:55 [WARN] [门控3] 卡在前置阶段（准备/换三张/定缺）→ 本轮跳过
+17:24:56 [WARN] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）→ 本轮跳过
+17:25:02 [WARN] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）→ 本轮跳过
+…（每 5~6 秒一条，持续到 17:27+）
+```
+关键线索：换三张完成后 **一次都没有出现**「报听检查：庄家有「请出牌」→ …」
+—— 说明庄家本机检测根本没执行。
+
+#### 根因：`manager._maybe_finalize_order()` 的早退顺序错误
+```python
+if getattr(self, "_default_play_order", None): return
+if getattr(self, "_mj_order_gave_up", False): return
+...
+_has_dealer = "dealer" in set(self._mj_roles.values())
+if not _has_dealer:
+    ...
+    return              # ← 没识别到庄家身份就 return
+...
+# 报听检查 12 秒超时兜底在这里，永远执行不到
+```
+只要 `mj_banker_side()` 判不出庄家身份，`_baoting_check_pending` 就**永远清不掉**，
+`_handle_baoting_check_transition()` 每轮返回 True → 所有机器人静默跳过、
+零出牌、零日志 → 全场死锁。这也解释了为什么"能跑一会儿然后卡住"：
+换三张那一局之后再也进不了对局。
+
+#### 修复（按用户规则：未检查到报听 → 庄家出牌）
+把**报听检查 12 秒超时兜底提到 `_maybe_finalize_order()` 最前面**，
+在「已定过 / 已放弃 / 没庄家身份」三个早退**之前**执行：
+超时即 `_baoting_check_pending=False`、`_baoting_has=False`，
+并打 WARNING「报听检查超时 12s（庄家未上报结果 / 未识别到庄家身份）
+→ 按「无人报听」继续，庄家出牌」。
+
+配合 1.5.147 的「每轮驱动 `_maybe_finalize_order()`」，最迟 12 秒内必定解开。
+
+#### 验证
+`test_mj_order.py` 8 / `test_qj_stats.py` 17 全通过。
+
+**版本号：1.5.149 → 1.5.150**
+
 ## [1.5.149] - 2026-12-21
 
 ### 定位卡点：在 4 个"静默跳过"门控上加诊断日志

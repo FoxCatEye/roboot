@@ -943,6 +943,26 @@ class RobotManager:
           · 非荣昌系（_baoting_check_pending=False）：身份收齐即设庄家优先顺序。
         """
         with self._turn_lock:
+            # **报听检查过渡态：超时兜底必须放在最前面**（用户 12-21 实测死锁）
+            #   下面有三个早退：`_default_play_order` 已定、`_mj_order_gave_up`、
+            #   「没识别到庄家身份 → return」。前两个还好，**第三个是致命的**：
+            #   只要 `mj_banker_side()` 判不出庄家，`_baoting_check_pending`
+            #   就永远清不掉 → `_handle_baoting_check_transition()` 每轮
+            #   返回 True → 所有机器人静默跳过、零出牌、零日志
+            #   （实测 17:24:55「换三张：已点确定；全部机器人完成」之后，
+            #    一次「报听检查」日志都没有，门控1 每 5 秒刷一次）。
+            #   按用户规则：**未检查到报听 → 按「无人报听」继续，庄家出牌**。
+            if (getattr(self, "_baoting_check_pending", False)
+                    and getattr(self, "_baoting_has", None) is None):
+                _ts_bt = float(getattr(self, "_baoting_check_ts", 0.0) or 0.0)
+                if not _ts_bt:
+                    self._baoting_check_ts = time.time()
+                elif (time.time() - _ts_bt) > 12.0:
+                    self._baoting_check_pending = False
+                    self._baoting_has = False
+                    logger.warning(
+                        "报听检查超时 12s（庄家未上报结果 / 未识别到庄家身份）"
+                        "→ 按「无人报听」继续，庄家出牌")
             # **已经定过就不要再算**（用户 12-17 实测 20:14）：
             # 身份齐了但 `set_default_play_order()` 因"没识别到庄家"返回 False
             # → `_default_play_order` 永远是空 → 每次上报都重算一遍，
