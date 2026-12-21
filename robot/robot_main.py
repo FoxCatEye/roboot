@@ -2478,6 +2478,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 self._wd_screen_ts = now
                 self._wd_lv1 = False
                 return
+            # **界面上报心跳**（用户 12-21 实测：报听检查后流程卡住）：
+            # 机器人只在**界面变化**时上报，换三张/报听检查结束后界面一直停在
+            # "playing" → 再不上报 → 调查员收到「当前 0 个上报」无限等待。
+            # 这里每 10 秒补报一次当前界面，保证调查员总有新上报可汇总。
+            if screen:
+                try:
+                    _sch_hb = getattr(self, "scheduler", None)
+                    _is_ck_hb = False
+                    if _sch_hb is not None:
+                        try:
+                            _is_ck_hb = bool(_sch_hb.is_checker_only(
+                                self.robot.id))
+                        except Exception:
+                            _is_ck_hb = False
+                    _hb_ts = float(getattr(self, "_report_ts", 0.0) or 0.0)
+                    if (not _is_ck_hb) and (now - _hb_ts) > 10.0:
+                        self._report_ts = now
+                        if _sch_hb is not None:
+                            _sch_hb.report_screen(self.robot.id, screen)
+                except Exception as _e_hb:
+                    logger.debug("[上报心跳] 异常：%s", _e_hb)
             # **Poco 掉线自动重连**（用户 12-19）：控件树连续为空/unknown
             # 说明 Poco 服务挂了（游戏本身可能还正常，实测 16736 就是这种）。
             # 连续 6 次（约 60 秒）→ 重连一次。
