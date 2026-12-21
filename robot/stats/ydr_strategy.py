@@ -1397,6 +1397,42 @@ def pick_discard(hand: List, meldzone: Optional[List] = None,
             _rem_key = _remain_cnt(t)
             _xj_cands.append((_layer[0], _layer[1], _rem_key,
                               -int(s2["tuo"]), _fan_key, t))
+        # **立即下叫优先**（用户 12-19 实测：碰区5卯32坨 + 手牌
+        # 四六46*2+和牌13+梅子55+二五25+三四34，打梅子55 即可下叫，
+        # 但原逻辑按"层"排序把 二五25 当纯单牌打了 → 破坏理论卯
+        # 二五25+三四34 → 散牌变 2 张 → 不下叫）。
+        # 这里用**现有严格 check_xiajiao**（判定规则一点不改）逐张试打，
+        # 有能立即下叫的就优先选它，没有再退回原层排序。
+        try:
+            _xj_try = []
+            _cnt_t = {}
+            for _x in tex:
+                _cnt_t[_x] = _cnt_t.get(_x, 0) + 1
+            for _t in sorted(set(tex)):
+                if _cnt_t.get(_t, 0) >= 3:
+                    continue          # 软杀/软吐成员不可打
+                if _fan_protected_t(_t):
+                    continue          # 未绝张番牌不可打
+                _rm = list(tex)
+                _rm.remove(_t)
+                if not _rm:
+                    continue
+                _ok2, _w2 = check_xiajiao([str(x) for x in _rm],
+                                          is_zhuang, meldzone)
+                _xj_try.append((_t, _ok2, _w2))
+            _logger.info("[出牌诊断] 候选下叫判定: %s",
+                         ["%s:%s" % (C.card_name(_t),
+                                     ("下叫✓" if _ok2 else "否"))
+                          for _t, _ok2, _w2 in _xj_try])
+            for _t, _ok2, _w2 in _xj_try:
+                if _ok2:
+                    _logger.info("[出牌诊断] 立即下叫 → 打%s（%s）",
+                                 C.card_name(_t), _w2)
+                    return str(_t), ("下叫导向（立即下叫：打%s → %s）"
+                                     % (C.card_name(_t), _w2))
+        except Exception as _e_xj:
+            _logger.debug("[出牌诊断] 下叫判定异常：%s", _e_xj)
+
         if _xj_cands:
             _xj_cands.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4]))
             t = _xj_cands[0][5]
