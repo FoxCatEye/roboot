@@ -1,3 +1,41 @@
+## [1.5.146] - 2026-12-21
+
+### 修复：报听检查后全场静默死锁 + 看门狗自愈只查两个按钮
+
+#### 问题 1：日志「报听检查：庄家有「请出牌」→ 无报听，进入对局」后就卡住
+之后**再没有任何机器人日志**（除看门狗），两台机器人一动不动。
+
+**根因**：`_handle_baoting_check_transition()` 在 `sch._baoting_check_pending`
+为真期间，每轮**直接 `return True` 静默跳过**（一行日志都不打）。
+一旦这个标志因为"身份/报听结果收不齐"或 `set_default_play_order()` 失败
+而永远为真，全场就永久卡死，且**没有任何日志能看出来**。
+
+**修复**：过渡态加 20 秒超时 —— 超过 20 秒仍未结束就强制
+`_baoting_check_pending=False` + `_mj_order_gave_up=True`，
+并打 WARNING「报听检查过渡态超过 20 秒未结束 → 强制清除，恢复正常对局流程」。
+
+#### 问题 2：看门狗一级自愈只检查「结算/准备」按钮
+实测日志 `看门狗：已 60 秒无动作 → 一级自愈：未找到结算/准备按钮（screen=playing）`。
+**它只做了两件事**：找【继续游戏/再来一局/准备】三个按钮（1.5.144 后又加了
+胡/杠/碰），**找不到就打一条日志结束** —— 报听、换三张、定缺、出牌这些流程
+一条都没执行，所以永远救不回来。
+
+**修复**：
+1. 一级自愈失败后不再只打日志，改为调用 `_act_by_screen(screen)`
+   做**完整界面处理**：准备→点准备、换三张→选牌确定、定缺→选花色、
+   结算→点按钮、playing→结束重开局恢复问询。
+2. 一级自愈同时**硬清本机所有"静默吞掉本回合"的标志**：
+   `_stage_reported_once / _ready_done_flag / _continue_done / _hu_done /
+   _baoting / _baoting_done / _first_action_check / _bt_transition_since /
+   _must_discard_after_meld`；
+   并强制 `scheduler._baoting_check_pending = False`
+   （配合 1.5.145 的 `reset_turn_queue()` + `clear_robot_tasks()` + `end_stage()`）。
+
+#### 验证
+`test_qj_stats.py` 17 项全通过；待真机确认报听检查后能继续出牌。
+
+**版本号：1.5.145 → 1.5.146**
+
 ## [1.5.145] - 2026-12-21
 
 ### 修复：报听后全场静默 —— 看门狗一级自愈救不回来

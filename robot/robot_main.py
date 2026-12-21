@@ -2382,8 +2382,30 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """
         sch = getattr(self, "scheduler", None)
         if sch is None or not getattr(sch, "_baoting_check_pending", False):
+            self._bt_transition_since = 0.0
             return False
         if not (self._use_poco and self.poco_game is not None):
+            return False
+        # **过渡态超时保护**（用户 12-21 实测死锁）：
+        #   过渡态期间所有机器人每轮都在这里 `return True` **静默跳过**
+        #   （不打任何日志），一旦 `_baoting_check_pending` 因为身份/报听
+        #   结果收不齐而永远为真，全场就永久卡死 —— 日志里除看门狗外
+        #   一片空白，看门狗也找不到"结算/准备按钮"救不回来。
+        #   实测：日志「报听检查：庄家有「请出牌」→ 无报听，进入对局」之后
+        #   就再无任何机器人日志。这里 20 秒仍未结束就强制清除。
+        _now_bt = time.time()
+        if not getattr(self, "_bt_transition_since", 0.0):
+            self._bt_transition_since = _now_bt
+        elif _now_bt - self._bt_transition_since > 20.0:
+            self._bt_transition_since = 0.0
+            try:
+                sch._baoting_check_pending = False
+                sch._mj_order_gave_up = True
+            except Exception:
+                pass
+            self._emit_log(
+                "WARNING",
+                "报听检查过渡态超过 20 秒未结束 → 强制清除，恢复正常对局流程")
             return False
         _role = ""
         try:
@@ -2547,10 +2569,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #   · reset_turn_queue() 重建轮转队列并唤醒所有等待者
                 #   · 清本机 _stage_reported_once（否则永远等"检查员通知"）
                 #   · 清 pending 待办，避免反复取到同一个失败任务
-                try:
-                    self._stage_reported_once = False
-                except Exception:
-                    pass
+                # 清本机所有可能"静默吞掉本回合"的标志
+                for _fl in ("_stage_reported_once", "_ready_done_flag",
+                            "_continue_done", "_hu_done", "_baoting",
+                            "_baoting_done", "_first_action_check",
+                            "_bt_transition_since", "_must_discard_after_meld"):
+                    try:
+                        setattr(self, _fl, False if _fl != "_bt_transition_since"
+                                else 0.0)
+                    except Exception:
+                        pass
                 try:
                     _sc2 = getattr(self, "scheduler", None)
                     if _sc2 is not None:
@@ -2563,6 +2591,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _es = getattr(_sc2, "end_stage", None)
                         if callable(_es):
                             _es()
+                        # **强制清报听检查过渡态**（用户 12-21）：它是"静默
+                        # 死锁"的头号元凶 —— 为真时机器人每轮直接跳过且
+                        # 不打日志，看门狗不救就永远卡着。
+                        try:
+                            _sc2._baoting_check_pending = False
+                        except Exception:
+                            pass
                 except Exception as _e_rst:
                     logger.debug("[看门狗] 调度状态重置异常：%s", _e_rst)
                 # **按"启动时的流程"重新判断状态**（用户 12-18）：
@@ -2632,11 +2667,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 "（emu=%s）" % (int(idle), _nm, _hit, _em))
                             break
                     if _hit is None:
+                        # **完整界面处理兜底**（用户 12-21）：
+                        # 原来这里只找 继续游戏/再来一局/准备 三个按钮，
+                        # 找不到就打一条日志完事 —— 报听/换三张/定缺/出牌
+                        # 这些流程一条都不执行，等于什么都没救。
+                        # 现在改为调用 `_act_by_screen()`：它按界面类型
+                        # 完整执行（准备→点准备、换三张→选牌确定、定缺→
+                        # 选花色、结算→点按钮、playing→结束重开局恢复问询）。
                         self._emit_log(
                             "WARNING",
-                            "看门狗：已 %d 秒无动作 → 一级自愈：未找到"
-                            "结算/准备按钮（screen=%s）"
+                            "看门狗：已 %d 秒无动作 → 一级自愈："
+                            "结算/准备按钮未命中（screen=%s）→ 转完整界面处理"
                             % (int(idle), screen or "?"))
+                        try:
+                            self._act_by_screen(screen)
+                        except Exception as _e_abs:
+                            logger.debug("[看门狗] 完整界面处理异常：%s", _e_abs)
                 except Exception as _e_wd2:
                     logger.debug("[看门狗] 一级自愈点击异常：%s", _e_wd2)
         except Exception as _e_wd:
