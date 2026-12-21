@@ -885,9 +885,20 @@ class PocoGameProvider:
             if not _hit:
                 _txts = [str(n.get("text") or n.get("name") or "")
                          for n in tips[:5]]
-                logger.warning("[诊断/请出牌] turn_tip 路径命中 %d 节点"
-                               "但文本不含'请出牌'：%s → False",
-                               len(tips), _txts)
+                # **节流**（用户 12-21 实测）：这条是"路径命中但文本不对"的
+                # 诊断，正常对局里也会持续出现 → 原来每步 3 条 WARNING，
+                # 几小时把 app.log 写到 100MB+、实测 16 万条/10 分钟。
+                try:
+                    _k = "_tt_diag_ts"
+                    _now = time.time()
+                    if _now - float(getattr(self, _k, 0.0)) > 30.0:
+                        setattr(self, _k, _now)
+                        logger.warning(
+                            "[诊断/请出牌] turn_tip 路径命中 %d 节点"
+                            "但文本不含'请出牌'：%s → False",
+                            len(tips), _txts)
+                except Exception:
+                    pass
             return _hit
         # 兜底：全树找「请出牌」
         _fb = self._button_center_by_keywords(root, ["请出牌"]) is not None

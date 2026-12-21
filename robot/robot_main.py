@@ -2562,6 +2562,24 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 try:
                     _poco = self.poco_game
                     _em = self._primary_emulator_index()
+                    # **对局中卡住 → 先试着点操作按钮**（用户 12-21）：
+                    # 一级自愈原来只会找「继续游戏/再来一局/准备」，
+                    # 在 screen=playing 时这三个都不存在 → 每 60 秒打一条
+                    # "未找到结算/准备按钮"什么也救不回来（实测 16:09–16:11
+                    # 两台各刷 3 次）。牌局里真正可能漏点的是【胡/杠/碰】，
+                    # 这里补上：能定位到就点，点完本轮算有进展。
+                    if (screen == self.SCREEN_PLAYING
+                            and self._use_poco and _poco is not None):
+                        try:
+                            if self._try_action_button_with_retry():
+                                self._turn_prompt_fail_count = 0
+                                self._emit_log(
+                                    "WARNING",
+                                    "看门狗：已 %d 秒无动作 → 一级自愈："
+                                    "补点操作按钮（胡/杠/碰）" % int(idle))
+                                return
+                        except Exception as _e_ab:
+                            logger.debug("[看门狗] 补点操作按钮异常：%s", _e_ab)
                     _hit = None
                     for _nm in ("继续游戏", "再来一局", "准备"):
                         try:
@@ -9333,8 +9351,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 logger.debug("[报听] 点击异常：%s", _e)
 
         # 报听状态（荣昌麻将系列）：不主动出牌，由游戏自动出牌。
-        # 操作区的杠/胡由 _try_action_button 负责，不在此处。
+        #
+        # **必须先查操作区的杠/胡**（用户 12-21 实测死锁）：
+        #   原注释写"操作区的杠/胡由 _try_action_button 负责，不在此处"，
+        #   但实际 `_step_inner` 这里**直接 return None**，而真正查杠/胡的
+        #   `step_baoting` 只被死方法 `_step_probe` 调用 ——
+        #   于是报听后屏幕上的【胡】【过】按钮**永远没人点**，
+        #   倒计时归零 → 牌局死锁（实测 16:10–16:13 荣昌麻将 2 房
+        #   第4/10局：机器人2 屏幕明明有【胡】(1507,669)，日志却每 5 秒
+        #   只打"不主动出牌"，机器人1 一直"暂未轮到我出牌"）。
         if self._baoting_skip_discard():
+            try:
+                if self._try_action_button_with_retry():
+                    self._turn_prompt_fail_count = 0
+                    self._mark_activity()
+                    self._emit_log(
+                        "INFO", "报听：检测到操作并已执行，本轮结束")
+                    return None
+            except Exception as _e_bt:
+                logger.debug("[报听] 操作检查异常：%s", _e_bt)
             self._emit_log_throttled(
                 "INFO", "报听状态：不主动出牌（游戏自动出牌，仅检查杠/胡）",
                 key="baoting_skip_inner", interval=5.0)
