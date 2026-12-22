@@ -1424,6 +1424,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     logger.warning("[%s] step 调度异常：%r", self.robot.name, e)
         # 正常轮转：轮到自己才操作
         if not self._acquire_turn():
+            # **抢不到轮次时仍要处理前置阶段**（用户 12-21）：
+            #   准备 / 换三张 / 定缺是**每台机器人各自的界面**，
+            #   与"轮到我出牌/探测"无关，不该受轮次限制。
+            #   否则没抢到轮次的那台永远点不了【准备】→ 其他台一直
+            #   「已准备，等待其他机器人（还差 1 个）」卡死。
+            #   实测日志：
+            #     [机器人1/2/3] 已准备，等待其他机器人（还差 3/2/1 个）
+            #     [机器人4][庄下] [门控4] 抢轮次失败（队首不是本机）→ 本轮跳过
+            try:
+                if self._check_pre_game_phases():
+                    self._notify_siblings()
+                    return None
+            except Exception as _e_pg:
+                logger.debug("[前置阶段] 抢轮次失败后补检异常：%s", _e_pg)
             # 没抢到轮次也要通知，否则持有轮次的那方若正好在等通知就会互等
             self._emit_log_throttled(
                 "WARN", "[门控4] 抢轮次失败（队首不是本机）→ 本轮跳过",
@@ -2073,24 +2087,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 return True
             if self._need_exchange():
                 return True
-            # **跑得快**：准备界面也必须走前置阶段处理（用户 12-16 实测）
-            #
-            # 跑得快没有定缺/换三张，上面两条都返回 False →
-            # `_check_pre_game_phases()` **从不被调用** → 准备界面无人点【准备】
-            # → 卡在「445秒后玩家未准备将被踢出房间」。
-            # `detect_screen()` 已能正确返回 `ready`（现场验证），
-            # 这里据此放行。只对扑克项目做，避免给麻将每步多一次 dump。
+            # **准备阶段所有项目都有，必须能处理**（用户 12-21 实测卡死）：
+            #   原来只在 `card_game`（跑得快）时才检测 ready，麻将直接
+            #   `return False` → `_check_pre_game_phases()` 不被调用 →
+            #   本机走到 `_acquire_turn()` 抢轮次 → 抢不到就 `return None`
+            #   → **永远点不了【准备】**，其他台一直「还差 1 个」卡死。
+            #   实测日志：
+            #     [机器人1] 已准备，等待其他机器人（还差 3 个）
+            #     [机器人3] 已准备，等待其他机器人（还差 2 个）
+            #     [机器人2] 已准备，等待其他机器人（还差 1 个）
+            #     [机器人4][庄下] [门控4] 抢轮次失败（队首不是本机）→ 本轮跳过
+            #   准备/换三张/定缺是**每台机器人各自的界面**，与"轮到我
+            #   出牌/探测"无关，不该受轮次限制。
             try:
-                if (self._effective_rules() or {}).get("card_game"):
-                    if self._use_poco and self.poco_game is not None:
-                        if self.poco_game.detect_screen() in ("ready",
-                                                              "ready_done"):
-                            return True
+                if self._use_poco and self.poco_game is not None:
+                    if self.poco_game.detect_screen() in ("ready",
+                                                          "ready_done"):
+                        return True
             except Exception:
                 pass
-            # 准备阶段所有项目都有，但只有"当前确实不在牌局中"才值得检查。
-            # 这里用 _dingque_suit 是否已确定作为"本局已进入出牌阶段"的标记：
-            # 若项目需要定缺且尚未定缺，说明还在前置阶段。
             return False
         except Exception:
             return False
@@ -9335,6 +9350,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             # 只处理明确是结算类的界面
             if scr == self.SCREEN_SETTLE_CONTINUE:
                 if poco.button_center("继续游戏", root=root) is not None:
+                    # **走兜底说明重开局状态机没生效**（用户 12-21）：
+                    #   `is_restart_mode()` 为 False（多半是某台
+                    #   `_looks_like_playing_now()` 误判"已回牌局"提前
+                    #   `finish_restart`）→ 若只单机点击，其他台各自兜底、
+                    #   阶段无人推进，就会反复出现「兜底：界面有继续游戏按钮」。
+                    #   这里强行重入状态机（force 绕过 8 秒防抖），
+                    #   让 `_step_restart()` 按阶段接管后续推进。
+                    try:
+                        if not self.scheduler.is_restart_mode():
+                            self.scheduler.begin_restart(
+                                self.robot.id, force=True)
+                            self._emit_log(
+                                "INFO",
+                                "兜底：重开局状态机已退出但界面仍是结算 → "
+                                "重新进入重开局流程")
+                    except Exception as _e_re:
+                        logger.debug("[兜底] 重入重开局异常：%s", _e_re)
                     self._emit_log(
                         "INFO", "兜底：界面有「继续游戏」按钮 → 点击")
                     if self._click_other_button("jixuyouxi", "继续游戏"):

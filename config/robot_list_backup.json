@@ -9,7 +9,7 @@
     "dry_run": false,
     "is_checker_only": false,
     "confirm_mode": false,
-    "zone": "standby"
+    "zone": "exec"
   },
   {
     "id": "robot_2",
@@ -26,6 +26,30 @@
   {
     "id": "robot_3",
     "name": "机器人3",
+    "project_id": "rongchang_mahjong",
+    "emulator_indexes": [
+      -2
+    ],
+    "dry_run": false,
+    "is_checker_only": false,
+    "confirm_mode": false,
+    "zone": "exec"
+  },
+  {
+    "id": "robot_4",
+    "name": "机器人4",
+    "project_id": "rongchang_mahjong",
+    "emulator_indexes": [
+      -1
+    ],
+    "dry_run": false,
+    "is_checker_only": false,
+    "confirm_mode": false,
+    "zone": "standby"
+  },
+  {
+    "id": "robot_5",
+    "name": "机器人5",
     "project_id": "rongchang_mahjong",
     "emulator_indexes": [],
     "dry_run": false,

@@ -1658,10 +1658,16 @@ class RobotManager:
     # 重开局流程（有人点「胡」后）
     # ------------------------------------------------------------------
 
-    def begin_restart(self, robot_id: str) -> None:
+    def begin_restart(self, robot_id: str, force: bool = False) -> None:
         """有机器人点了「胡」：进入重开局状态，停止所有问询。
 
         所有机器人改为检测并点击「继续游戏」，全部点完后恢复问询。
+
+        Args:
+            force: **绕过 8 秒防抖**（用户 12-21）。兜底保障
+                （`_poco_settlement_guard`）发现界面还是结算、
+                但重开局状态机已退出时，需要强行重入状态机，
+                否则各台各自兜底点击、阶段无人推进。
         """
         with self._notify_cv:
             if self._restart_mode:
@@ -1671,7 +1677,7 @@ class RobotManager:
             # 准备状态 → 机器人2 永远停在「检测到已准备」，牌局零点击
             # （5 分钟 1700 次重置）。8 秒内不允许重新进入。
             _fts = float(getattr(self, "_restart_finished_ts", 0.0) or 0.0)
-            if _fts and (time.time() - _fts) < 8.0:
+            if _fts and (time.time() - _fts) < 8.0 and not force:
                 _n = int(getattr(self, "_restart_skip_n", 0)) + 1
                 self._restart_skip_n = _n
                 if _n <= 3:
