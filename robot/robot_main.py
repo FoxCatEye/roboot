@@ -987,6 +987,30 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[交棒] 通知下家异常：%s", _e_nx)
             return ""
 
+    def _in_baoting_phase(self) -> bool:
+        """当前是否处于**报听阶段**（换三张之后、进入对局之前）。
+
+        判据（用户 12-21）：
+        · 报听检查过渡态（`_baoting_check_pending`）→ 在报听阶段；
+        · 前置阶段未结束（`pre_phase` ∈ ready/exchange/dingque）→ 在报听阶段；
+        · 其余（**playing 对局中**、结算、大厅）→ **不在报听阶段**，
+          不该再去找报听按钮。
+
+        报听是**开局阶段**闲家的一次性决定；进入对局后每步再找报听按钮
+        只是噪声（实测 playing 阶段每步都打「报听检查：need=True …
+        报叫按钮=None」）。
+        """
+        try:
+            _sch = getattr(self, "scheduler", None)
+            if _sch is None:
+                return False
+            if getattr(_sch, "_baoting_check_pending", False):
+                return True
+            _pre = str(_sch.pre_phase() or "")
+            return _pre in ("ready", "exchange", "dingque")
+        except Exception:
+            return False
+
     def _step_body(self) -> Optional[Decision]:
         """step 主体（原 step 方法），拆出来便于包 dump 复用边界。"""
         # **调查员**（用户 12-01）：只判定不操作，且不参与问询轮转
@@ -1664,12 +1688,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return True
 
     def _notify_siblings(self) -> None:
-        """唤醒其他机器人检查画面（吞掉所有异常，绝不打断主流程）。"""
+        """唤醒其他机器人检查画面（吞掉所有异常，绝不打断主流程）。
+
+        **定向问询模式下只唤醒被通知的那台**（用户 12-21）：
+        playing 阶段每次只问询 1 台，广播会破坏它 —— 实测
+        `[机器人4] 等待通知超过 3 秒无人操作，主动唤醒各机器人重查`
+        走的是广播 → `[机器人2] 也 step 开始` → 连续两个问询。
+        非定向（准备/换三张/定缺/重开局等）保持广播（原样）。
+        """
         sch = self.scheduler
         if sch is None:
             return
         try:
-            sch.notify_check()
+            _tgt = ""
+            try:
+                _tgt = sch.notify_target()
+            except Exception:
+                _tgt = ""
+            if _tgt:
+                sch.notify_check(_tgt)
+            else:
+                sch.notify_check()
         except Exception:
             pass
 
@@ -6977,10 +7016,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 if now - self._last_gang_pong_ts < self.gang_pong_cooldown:
                     return True
                 self._last_gang_pong_ts = now
+                # **措辞按用户 12-21 规范**：「检测到操作按钮（碰），点击碰」
+                # （放在点击**之前**，避免和后面的"Poco 点击操作按钮"、
+                #  以及"记录副露"混在一起读成"又检测到一次碰牌"）
+                _lbl = {"hu": "胡", "pong": "碰", "gang": "杠",
+                        "chi": "吃"}.get(action, str(action))
+                self._emit_log("INFO", "检测到操作按钮（%s），点击%s"
+                               % (_lbl, _lbl))
                 self._emit_log("INFO", "Poco 点击操作按钮：%s at %s"
                                % (action, center))
                 # **记录本次操作按钮**（用户 12-21 日志规范）：
-                # 「检测到操作按钮（碰），点击碰」
                 self._last_action_btn = action
                 self._last_action_label = {
                     "hu": "胡", "pong": "碰", "gang": "杠", "chi": "吃",
@@ -9611,7 +9656,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # → 实测 12:55/13:20 两台卡在「等待玩家报听中 / 报叫」界面，
         #   5.5 分钟刷 11.5 万条「暂未轮到我出牌」，只能等游戏超时
         #   「无人报听，进入对局」，白白丢掉听牌报听的机会。
-        if self._need_baoting() and not getattr(self, "_baoting", False):
+        # **只在"报听阶段"才尝试报听**（用户 12-21）：
+        #   报听是**开局阶段**（换三张之后、进入对局之前）闲家决定要不要报听；
+        #   一旦进入 playing（对局中）就不该再每步去找报听按钮 ——
+        #   实测 playing 阶段每步都在打
+        #   「报听检查：need=True baoting_flag=False 报叫按钮=None」
+        #   「报听检查：handler.try_baoting 返回 False」，
+        #   纯属噪声（而且会白白多 dump 一次）。
+        if (self._need_baoting() and not getattr(self, "_baoting", False)
+                and self._in_baoting_phase()):
             try:
                 if self._try_baoting():
                     self._turn_prompt_fail_count = 0
@@ -10102,14 +10155,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if not getattr(self, "_button_handled", False):
             if self._try_action_button_with_retry():
                 self._button_handled = True
-                # **措辞按用户 12-21 规范**：
-                #   「检测到操作按钮（碰），点击碰」
-                self._emit_log(
-                    "INFO",
-                    "检测到操作按钮（%s），点击%s"
-                    % (getattr(self, "_last_action_label", "")
-                       or getattr(self, "_last_action_btn", "") or "操作",
-                       getattr(self, "_last_action_label", "") or ""))
+                # **操作按钮的日志在 `_try_action_button()` 内点按钮前打**
+                # （「检测到操作按钮（碰），点击碰」），这里不再重复打，
+                # 否则读起来像"又检测到一次碰牌"（用户 12-21 指出）。
                 return None
             # 没有操作按钮 → 按规范继续检测【请出牌】
             self._emit_log_throttled(
