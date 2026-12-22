@@ -1,3 +1,54 @@
+## [1.5.153] - 2026-12-21
+
+### 修复：调查员把荣昌推进到不存在的「定缺」阶段 + 换三张界面误判庄家身份
+
+#### 问题一：前置阶段顺序硬编码，荣昌被推进到永远不存在的 dingque
+`_PRE_PHASE_ORDER = ["ready", "exchange", "dingque"]` 是**硬编码**的，
+而荣昌麻将 handler 明确写着 `HAS_DINGQUE = False`（有报听 / 无番鸡 /
+无血战 / **无定缺**）、`HAS_EXCHANGE_THREE = True`。
+
+于是调查员在 exchange 全员完成后仍推进 dingque：
+```
+[15:20:20] [机器人3] 调查员：exchange 阶段全员完成 → 进入 dingque 阶段   ← 推了个不存在的阶段
+[15:20:20] [机器人1][庄对] [门控3] 卡在前置阶段（准备/换三张/定缺）→ 本轮跳过
+```
+`_check_pre_game_phases()` 每步都在等一个永远不会出现的定缺界面
+→ 门控3 卡死、整局 0 出牌。
+
+**修复**：新增 `_pre_phase_order()`，按**项目规则**生成本项目实际的阶段顺序：
+- 荣昌：`["ready", "exchange"]`（无定缺）
+- 血战 3/4 人：`["ready", "exchange", "dingque"]`
+`_checker_drive_pre_phases()` 改用该方法；最后一个阶段的日志由写死"定缺"
+改为按实际阶段名输出。
+
+#### 问题二：换三张界面误判庄家身份
+```
+[15:20:21] [机器人1][庄对] 报听检查：庄家无「请出牌」→ 本局进入报听检查，通知闲家上报
+```
+机器人1 是 **[庄对]（闲家）**，却走了**庄家分支**。
+
+**根因**：`mj_banker_side()` 用固定路径判身份
+（`画布/面板区/麻将牌桌/内容区/房间面板管理/房间面板/Heads/下方/
+GameStates/States/Zhuang`）。换三张/准备界面是**覆盖层**，牌桌的
+`Heads/*/GameStates/States/Zhuang` 仍会命中 → 闲家被判成 `dealer`
+→ 它抢先上报"庄家无请出牌" → 真庄家（`_baoting_has` 已非 None）不再检测
+→ 报听检查由错的一方发起，整局卡死。
+
+**修复**：`_handle_baoting_check_transition()` 判身份前先看界面类型，
+**只有牌局类界面**（`playing / settle_continue / settle_jiesuan /
+bigsettle_invite / bigsettle_noinvite`）才调 `mj_banker_side()`；
+换三张/准备界面不判身份，等界面切到牌局再判。
+
+#### 验证
+- 实测 `mj_banker_side()` 在**牌局界面**判得准：5001=`dealer`、5002=`up`，
+  且 4 个方位只有 1 个 `Zhuang` 命中（`visible=True`）。
+- 全量 41 个测试文件：**34 通过 / 7 失败**（失败均为 HEAD 上已知项
+  `test_deadlock / test_decision / test_gang / test_meld_turn / test_melds /
+  test_no_emulator / test_zimo`）。
+- `config/app_config.json`、`config/robot_list_backup.json` md5 前后一致。
+
+**版本号：1.5.152 → 1.5.153**
+
 ## [1.5.152] - 2026-12-21
 
 ### 修复：重开局流程日志措辞与阶段不符（误导排查）

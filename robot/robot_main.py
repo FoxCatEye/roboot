@@ -677,7 +677,36 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
     # 阶段推进顺序（用户 12-03 流程图）：
     #   准备 → 换三张 → 定缺 → 游戏中
+    # **注意：这是"最全"的默认顺序，实际要用 `_pre_phase_order()`**
+    # （用户 12-21 实测：荣昌麻将无定缺，硬编码会把调查员推进到
+    #   永远不存在的 dingque 阶段 → 机器人一直卡在前置阶段）。
     _PRE_PHASE_ORDER = ["ready", "exchange", "dingque"]
+
+    def _pre_phase_order(self) -> list:
+        """按**项目规则**生成本项目实际的前置阶段顺序（用户 12-21）。
+
+        原来 `_PRE_PHASE_ORDER` 硬编码 `["ready","exchange","dingque"]`，
+        但荣昌麻将 handler 明确 `HAS_DINGQUE = False`（有报听/无番鸡/
+        无血战/**无定缺**）→ 调查员在 exchange 全员完成后仍推进
+        dingque 阶段 → `_check_pre_game_phases()` 每步都在等一个
+        永远不会出现的定缺界面 → 门控3 卡死、整局 0 出牌。
+
+        实测日志：
+            调查员：exchange 阶段全员完成 → 进入 dingque 阶段
+            [机器人1][庄对] [门控3] 卡在前置阶段（准备/换三张/定缺）
+        """
+        order = ["ready"]
+        try:
+            if self._need_exchange():
+                order.append("exchange")
+        except Exception:
+            order.append("exchange")
+        try:
+            if self._need_dingque():
+                order.append("dingque")
+        except Exception:
+            pass
+        return order
 
     def _checker_judge_startup(self) -> bool:
         """检查员**启动统一判定**（用户 12-03 启动检测调整）。
@@ -790,9 +819,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             cur = str(sch.pre_phase() or "")
         except Exception:
             return
-        if not cur or cur not in self._PRE_PHASE_ORDER:
+        # **按项目规则取阶段顺序**（用户 12-21）：荣昌无定缺，
+        # 硬编码会把调查员推进到不存在的 dingque → 门控3 卡死。
+        order = self._pre_phase_order()
+        if not cur or cur not in order:
             return
-        order = self._PRE_PHASE_ORDER
         idx = order.index(cur)
         nxt = order[idx + 1] if idx + 1 < len(order) else ""
 
@@ -835,7 +866,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             sch.announce_stage(nxt, "全员完成推进")
                         return
                 else:
-                    # 定缺是最后一个前置阶段 → 结束前置阶段进入对局
+                    # **已是本项目最后一个前置阶段 → 结束前置阶段进入对局**
+                    # （用户 12-21：原来写死"定缺"，荣昌无定缺时措辞也不对）
                     try:
                         if hasattr(sch, "set_pre_phase"):
                             sch.set_pre_phase("")
@@ -844,7 +876,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     except Exception:
                         pass
                     self._emit_log(
-                        "INFO", "调查员：定缺全员完成 → 前置阶段结束，进入对局")
+                        "INFO",
+                        "调查员：%s 全员完成 → 前置阶段结束，进入对局" % cur)
                     if hasattr(sch, "announce_stage"):
                         sch.announce_stage("playing", "前置阶段结束")
                     return
@@ -2409,7 +2442,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         _role = ""
         try:
-            _role = self.poco_game.mj_banker_side(root) or ""
+            # **只在牌局类界面才判庄家身份**（用户 12-21 实测误判）：
+            #   换三张/准备界面是**覆盖层**，牌桌的
+            #   `Heads/下方/GameStates/States/Zhuang` 仍会命中，
+            #   于是闲家被误判成 dealer → 它抢先上报"庄家无请出牌"
+            #   → 真庄家（`_baoting_has` 已非 None）不再检测 →
+            #   报听检查由错的一方发起，整局卡死。
+            #   实测日志：`[机器人1][庄对] 报听检查：庄家无「请出牌」→ …`
+            #   —— 明明是闲家，却走了庄家分支。
+            _sc_now = ""
+            try:
+                _sc_now = self.poco_game.detect_screen(root)
+            except Exception:
+                _sc_now = ""
+            if _sc_now in ("playing", "settle_continue", "settle_jiesuan",
+                           "bigsettle_invite", "bigsettle_noinvite"):
+                _role = self.poco_game.mj_banker_side(root) or ""
         except Exception as _e:
             logger.debug("[报听检查] 判身份异常：%s", _e)
         # ① 上报身份（收齐用于设顺序）
