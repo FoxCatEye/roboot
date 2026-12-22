@@ -75,6 +75,9 @@ class RobotManager:
         self._notify_cv = threading.Condition()
         self._notify_gen = 0                      # 通知代数
         self._notify_seen: Dict[str, int] = {}    # 各机器人已消费的通知代数
+        # **定向问询目标**（用户 12-21）：非空时只有它能被问询，
+        # 其余机器人这轮不问询（playing 阶段每次只问询 1 台）。
+        self._notify_target = ""
         # 最近一次发通知的时间。用于识别"全场没人动"的互等死锁：
         # 机器人等待超时后会先看这个时间戳，只有真的很久没人动才自愈唤醒。
         self._last_notify_ts = time.time()
@@ -392,6 +395,12 @@ class RobotManager:
         Returns: True 表示收到通知，可以去检查画面。
         """
         with self._notify_cv:
+            # **定向问询**（用户 12-21）：本轮定向给别人 → 我不该问询。
+            # playing 阶段每次只问询 1 台，由上一个通知下一个；
+            # 没接到通知的机器人这轮完全不问询。
+            _tgt = str(getattr(self, "_notify_target", "") or "")
+            if _tgt and _tgt != robot_id:
+                return False
             seen = self._notify_seen.get(robot_id, 0)
             if self._notify_gen > seen:
                 self._notify_seen[robot_id] = self._notify_gen
@@ -1635,12 +1644,45 @@ class RobotManager:
             else:
                 self._robot_tasks.clear()
 
-    def notify_check(self) -> None:
-        """通知其他机器人：可以开始检查画面了。"""
+    def notify_check(self, target: str = "") -> None:
+        """通知机器人开始问询。
+
+        Args:
+            target: **定向问询目标**（用户 12-21 规则）：
+                · 空 = 广播（前置阶段准备/换三张/定缺、重开局流程用，
+                  各台各自处理自己的界面）；
+                · 非空 = **只有它能被问询**，其余机器人这轮不���询
+                  （playing 阶段用：每次只问询 1 台，由上一个通知下一个）。
+        """
         with self._notify_cv:
+            self._notify_target = target or ""
             self._notify_gen += 1
             self._last_notify_ts = time.time()
             self._notify_cv.notify_all()
+
+    def notify_target(self) -> str:
+        """当前定向问询的目标 robot_id（空 = 本轮广播）。"""
+        return str(getattr(self, "_notify_target", "") or "")
+
+    def next_player_by_role(self, robot_id: str) -> str:
+        """按**身份顺序**（庄→下→对→上）的下一个玩家（用户 12-21）。
+
+        4 人：庄 → 庄下 → 庄对 → 庄上 → 庄…
+        3 人：庄 → 庄下 → 庄上（少"对"）
+        2 人：庄 → 庄对（少"下"、"上"）
+        顺序由 `set_default_play_order()` 按庄家身份生成；
+        没有身份顺序时退回执行区顺序。
+        """
+        try:
+            _order = list(getattr(self, "_default_play_order", None) or [])
+            if not _order:
+                _order = list(self._exec or [])
+            if not _order or robot_id not in _order:
+                return ""
+            _i = _order.index(robot_id)
+            return _order[(_i + 1) % len(_order)]
+        except Exception:
+            return ""
 
     def mark_activity(self, robot_id: str = "") -> None:
         """记录一次"有机器人实际动作"（出牌/碰杠/胡/点按钮）。"""

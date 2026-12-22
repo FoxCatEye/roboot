@@ -878,6 +878,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self._emit_log(
                         "INFO",
                         "调查员：%s 全员完成 → 前置阶段结束，进入对局" % cur)
+                    # **牌局开始：定向通知庄家开始问询**（用户 12-21 规则）：
+                    #   「牌局开始首次问询通知由调查员在报听检查结束后通知庄家，
+                    #     对局中由上一个身份的玩家通知下一个玩家」
+                    _dealer_id = ""
+                    try:
+                        _ord = list(getattr(sch, "_default_play_order", None)
+                                    or [])
+                        if _ord:
+                            _dealer_id = _ord[0]
+                    except Exception:
+                        _dealer_id = ""
+                    if _dealer_id:
+                        try:
+                            sch.notify_check(_dealer_id)
+                            self._emit_log(
+                                "INFO",
+                                "调查员：报听检查结束 → 通知庄家 %s 开始问询"
+                                % _dealer_id)
+                        except Exception:
+                            pass
                     if hasattr(sch, "announce_stage"):
                         sch.announce_stage("playing", "前置阶段结束")
                     return
@@ -928,6 +948,44 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     _pg.end_step()
                 except Exception:
                     pass
+
+    def _is_playing_now(self) -> bool:
+        """当前界面是否"对局中"（playing）。
+
+        **决定问询方式**（用户 12-21 规则）：
+          · playing → **定向问询**：每次只问询 1 台，由上一个身份的玩家
+            通知下一个（庄→庄下→庄对→庄上→庄…）；
+          · 非 playing（准备/换三张/定缺/结算/大厅）→ **广播**（原样），
+            各台各自处理自己的界面。
+        """
+        try:
+            if self._use_poco and self.poco_game is not None:
+                return self.poco_game.detect_screen() == self.SCREEN_PLAYING
+        except Exception:
+            pass
+        return False
+
+    def _notify_next_player(self) -> str:
+        """问询结束 → 按身份顺序**定向通知**下一个玩家问询。
+
+        4 人：庄→庄下→庄对→庄上→庄…
+        3 人/2 人按对应身份减少。
+        非 playing 阶段不调用（保持广播原样）。
+        """
+        try:
+            _sch_n = getattr(self, "scheduler", None)
+            if _sch_n is None:
+                return ""
+            _nxt = _sch_n.next_player_by_role(self.robot.id)
+            if _nxt:
+                _sch_n.notify_check(_nxt)
+                self._emit_log(
+                    "INFO",
+                    "step 结束，通知下家 %s 开始问询" % _nxt)
+            return _nxt
+        except Exception as _e_nx:
+            logger.debug("[交棒] 通知下家异常：%s", _e_nx)
+            return ""
 
     def _step_body(self) -> Optional[Decision]:
         """step 主体（原 step 方法），拆出来便于包 dump 复用边界。"""
@@ -1421,6 +1479,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # （`set_default_play_order` 按庄家位置排好），不再由
                 # 各家轮流探测「请出牌」争抢。
                 # 身份未收齐时队列是 `_exec` 顺序，收齐后自动纠正。
+                # **定向问询门控**（用户 12-21）：
+                #   playing 阶段**每次只问询 1 个机器人**——由上一个身份
+                #   的玩家通知下一个（庄→庄下→庄对→庄上→庄…）。
+                #   没接到问询通知的机器人这轮**不问询**（原样静默）。
+                #   **非 playing 阶段保持广播（原样）**：准备/换三张/定缺/
+                #   结算 仍是各台各自处理自己的界面。
+                if self._is_playing_now():
+                    _tgt = ""
+                    try:
+                        _tgt = self.scheduler.notify_target()
+                    except Exception:
+                        _tgt = ""
+                    if _tgt and _tgt != self.robot.id:
+                        return None      # 未接到问询通知 → 本轮不问询
+
                 if not self._wait_for_check():
                     return None
             except Exception as e:
@@ -1432,7 +1505,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self._last_step_err = key
                     logger.warning("[%s] step 调度异常：%r", self.robot.name, e)
         # 正常轮转：轮到自己才操作
-        if not self._acquire_turn():
+        #
+        # **playing 阶段不抢轮次**（用户 12-21）：定向问询已经保证
+        # "每次只问询 1 台"（上一个通知下一个）。抢轮次在这里只会添乱
+        # ——队列在前置阶段 `return None` 时不 release_turn，队首永远是
+        # 同一台，没抢到的那台永久卡死（实测 [机器人4][庄下] 每 5 秒
+        # 「抢轮次失败」）。**非 playing 阶段保持原样**（仍抢轮次）。
+        _need_turn = not self._is_playing_now()
+        if _need_turn and not self._acquire_turn():
             # **抢轮次只为"出牌决策"服务**（用户 12-21 说明）：
             #   串行问询的目的是防止多台同时 dump Poco（每次 200ms+）、
             #   同时点击同一界面、日志交错。而
@@ -1492,8 +1572,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 本轮结束（无论是否真的操作）都交棒
                 _t_rel = time.time()
                 self._release_turn(acted=acted)
-                # 通知其他机器人：可以开始检查了
-                if sch is not None:
+                # **交棒**（用户 12-21 规则）：
+                #   · playing 阶段 → **定向通知**下一个身份的玩家
+                #     （每次只问询 1 台；牌局开始由调查员通知庄家）
+                #   · 非 playing 阶段 → **广播**（原样，各台各自处理）
+                _nxt = ""
+                try:
+                    if self._is_playing_now():
+                        _nxt = self._notify_next_player()
+                except Exception:
+                    _nxt = ""
+                if not _nxt and sch is not None:
+                    # 通知其他机器人：可以开始检查了
                     try:
                         sch.notify_check()
                     except Exception:
@@ -6889,6 +6979,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 self._last_gang_pong_ts = now
                 self._emit_log("INFO", "Poco 点击操作按钮：%s at %s"
                                % (action, center))
+                # **记录本次操作按钮**（用户 12-21 日志规范）：
+                # 「检测到操作按钮（碰），点击碰」
+                self._last_action_btn = action
+                self._last_action_label = {
+                    "hu": "胡", "pong": "碰", "gang": "杠", "chi": "吃",
+                }.get(action, action)
                 ok = self._click_at(em_index, center[0], center[1],
                                     times=1, device_coord=True)
                 if ok and action in ("pong", "gang"):
@@ -9469,7 +9565,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """单步：识别 → 决策 → 执行。"""
         # **执行路径的日志**（用户 12-10）：与探测路径区分——
         # 这里是**抢到轮次、真的要动手**了。
-        self._emit_log("INFO", "step 开始（轮到本机出手）")
+        # **措辞按用户 12-21 规范**：「step 开始」只代表**问询到该机器人**
+        # （收到问询通知），不代表一定轮到你出牌。
+        self._emit_log("INFO", "step 开始（问询开始）")
         self._button_handled = False
         # 步骤级 dump 缓存已撤销（用户 12-04）：曾因作用域未结束导致
         # 跨 step 复用陈旧控件树 → 请出牌/碰检测不到。现在每次 dump 取新树。
@@ -10004,7 +10102,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if not getattr(self, "_button_handled", False):
             if self._try_action_button_with_retry():
                 self._button_handled = True
+                # **措辞按用户 12-21 规范**：
+                #   「检测到操作按钮（碰），点击碰」
+                self._emit_log(
+                    "INFO",
+                    "检测到操作按钮（%s），点击%s"
+                    % (getattr(self, "_last_action_label", "")
+                       or getattr(self, "_last_action_btn", "") or "操作",
+                       getattr(self, "_last_action_label", "") or ""))
                 return None
+            # 没有操作按钮 → 按规范继续检测【请出牌】
+            self._emit_log_throttled(
+                "INFO", "未检测到操作按钮，检测【请出牌】",
+                key="ask_no_action_btn", interval=3.0)
 
         # ② 只有达到期望张数才轮到出牌（碰/暗杠 -3、明杠 -2、补杠 0）。
         expect = self._expected_hand_size()
@@ -10083,8 +10193,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         my_turn = self._is_my_turn(snapshot)
         _mt2_ms = int((time.time() - _t_mt2) * 1000)
         if not my_turn:
-            self._emit_log("INFO", "暂未轮到我出牌（手牌 %d 张），本轮跳过决策" % hand_n)
+            # **措辞按用户 12-21 规范**：
+            #   问询顺序 = 先操作按钮 → 再请出牌 → 都没有 → 通知下家。
+            self._emit_log(
+                "INFO",
+                "未检测到【请出牌】，step结束，通知下家开始问询")
             return None
+        self._emit_log("INFO", "检测到【请出牌】，轮到我出牌，开始出牌")
         # **计时**（用户 12-10）：_is_my_turn 在这里也调了一次
         if _mt2_ms >= 100:
             self._emit_log(
@@ -12146,6 +12261,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                    "display_id", "?"), _reason))
                 if _retried:
                     self._emit_log("INFO", "出牌是重试后才生效的（首次可能被动画遮挡）")
+                # **措辞按用户 12-21 规范**：
+                #   「打出5筒，step结束，通知下家开始问询」
+                self._emit_log(
+                    "INFO", "打出%s，step结束，通知下家开始问询" % name)
                 # 记录出牌：别的机器人碰/杠时要从这里拿"上一家打出的牌"
                 try:
                     if self.scheduler is not None:
