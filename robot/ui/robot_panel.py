@@ -858,6 +858,33 @@ class RobotPanel(QWidget):
         except Exception as e:
             logger.debug("[綦江统计] 启动钩子异常：%s", e)
         started = 0
+        # **先把要参战的机器人移入执行区，再重建轮转队列**（用户 12-21）
+        #
+        # 原来这里只 `_start(robot)`，**从不 `move_to_exec`**：
+        # 配置里 `zone=standby` 但绑定了设备的机器人照样被启动打牌，
+        # 却永远留在待命区 → 调度器按 `_exec` 判"全体"只算 1 台 →
+        #   · 换三张计数：一台点完就"全部机器人完成"，另一台还没点
+        #   · 闲家集合：`_exec` 里没有闲家 → 报听检查永不放行
+        #   · 身份收齐：只等 1 台 → "等庄家身份超时 15s"
+        #   · 轮转队列：`_turn_queue` 只有 1 台
+        # 实测日志：
+        #   [机器人1][庄家] 兜底：界面有「继续游戏」按钮 → 点击   ← 机器人1 没点换三张
+        #   [机器人2][庄对] 换三张：已点确定；全部机器人完成      ← 却认为全员完成
+        #   [机器人1/2] [门控1] 卡在报听检查过渡态（pending=True）
+        try:
+            for robot in self.manager.list_robots():
+                if bool(getattr(robot, "is_checker_only", False)):
+                    continue
+                if not self._robot_participates(robot):
+                    continue
+                if robot.id in (getattr(self.manager, "_exec", None) or []):
+                    continue
+                if self.manager.move_to_exec(robot.id):
+                    self._log_info("%s 有绑定设备 → 移入执行区"
+                                   "（否则调度器按执行区判\"全体\"会漏算）"
+                                   % robot.name)
+        except Exception as e:
+            logger.debug("[执行区] 启动前移入失败：%s", e)
         # 启动时重置轮转队列：所有机器人从队首开始依次问询
         self.manager.reset_turn_queue()
         for robot in self.manager.list_robots():

@@ -1,3 +1,63 @@
+## [1.5.155] - 2026-12-21
+
+### 根因：启动时没把机器人移入执行区 → `_exec` 漏算 → 换三张/报听/重开局全部卡死
+
+#### 现象（一次暴露三个问题）
+```
+[15:49:46] [机器人1][庄家] 胡牌处理完成，等待重开局流程
+[15:49:47] [机器人1][庄家] step 开始（轮到本机出手）        ← 问题1：胡牌后仍打出牌日志
+[15:49:47] [机器人2][庄对] 单击「换三张确定」按钮 at (1170,711)
+[15:49:48] [机器人2][庄对] 换三张：已点确定；全部机器人完成  ← 问题2：机器人1 没点却算完成
+[15:49:48] [机器人1][庄家] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）
+[15:49:54] [机器人1/2] [门控1] 卡在报听检查过渡态（…）      ← 报听永不放行
+```
+
+#### 根因：`_exec` 只有 1 台
+`config/app_config.json` 里：
+```
+robot_1  机器人1  zone=standby  emu=[11]
+robot_2  机器人2  zone=exec     emu=[14]
+robot_3  机器人3  zone=standby  调查员
+```
+`_on_start_all()` 只对绑定了设备的机器人调 `_start(robot)`，
+**从不 `move_to_exec`** → 机器人1 虽然被启动、在打牌，却永远留在待命区
+→ `_exec = ["robot_2"]` 只有 1 台。
+
+而所有"全体"逻辑都按 `_exec` 算：
+| 逻辑 | 用 `_exec` 的位置 | 后果 |
+|---|---|---|
+| 换三张计数 | `mark_exchange_done()` | 机器人2 一上报就"全部完成"，机器人1 还没点 |
+| 闲家集合 | `_baoting_xianjia_ids()` | `_exec` 里没有闲家 → 恒空 → 报听永不放行 |
+| 身份收齐 | `_maybe_finalize_order()` | 只等 robot_2 → "等庄家身份超时 15s" |
+| 轮转队列 | `reset_turn_queue()` | `_turn_queue` 只有 1 台 |
+| 重开局 | `begin_restart()` 的 `_restart_remaining` | 机器人1 点【继续游戏】不计数 |
+
+而 `acquire_turn()` 里 `if robot_id not in self._exec: return True`
+让机器人1 照样能打牌 → 形成"两台在跑、但只按 1 台统计"的畸形状态。
+
+#### 修复（`robot/ui/robot_panel.py` `_on_start_all()`）
+启动前先把**所有要参战的机器人**（有绑定设备、非调查员）移入执行区，
+**再** `reset_turn_queue()` 重建轮转队列：
+```python
+for robot in self.manager.list_robots():
+    if robot.is_checker_only: continue
+    if not self._robot_participates(robot): continue
+    if robot.id in self.manager._exec: continue
+    if self.manager.move_to_exec(robot.id):
+        self._log_info("%s 有绑定设备 → 移入执行区（否则调度器按执行区判"
+                       "\"全体\"会漏算）" % robot.name)
+self.manager.reset_turn_queue()
+```
+
+#### 验证
+- 全量 41 个测试文件：**34 通过 / 7 失败**（失败均为 HEAD 上已知项
+  `test_deadlock / test_decision / test_gang / test_meld_turn / test_melds /
+  test_no_emulator / test_zimo`）。
+- `config/app_config.json`、`config/robot_list_backup.json` md5 前后一致
+  （**不自动改用户的 zone 配置**，只在启动时把参战机器人移入执行区）。
+
+**版本号：1.5.154 → 1.5.155**
+
 ## [1.5.154] - 2026-12-21
 
 ### 修复：报听检查闲家集合恒为空 → `(0,0)` 已上报却永不放行（真正根因）
