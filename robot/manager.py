@@ -962,28 +962,35 @@ class RobotManager:
         self._maybe_finalize_order()
 
     def _baoting_xianjia_ids(self) -> list:
-        """参与本局的所有闲家 robot_id（执行区里除庄家外的所有机器人）。
+        """参与本局的所有闲家 robot_id（参与者 − 庄家）。
 
-        庄家来源按优先级（用户 12-21 实测：只靠 `_mj_roles` 会死锁）：
-          ① `_baoting_dealer` —— **庄家上报报听结果时自带 id**，最可靠；
-          ② `_mj_roles` 里的 `dealer` —— 身份上报已收齐时可用。
+        参与者 = `_mj_roles` 已上报身份的 ∪ `_exec` 执行区。
+        庄家来源按优先级：
+          ① `_baoting_dealer` —— 庄家上报报听结果时自带 id，**最可信**；
+          ② `_mj_roles` 里的 `dealer`。
 
-        原来只认 ②，而 `_mj_roles` 会被新大局 `clear_mj_roles()` 清空、
-        且对局中 `mj_banker_side()` 常读不到庄家 → 集合恒为空 →
-        `_ok=bool(空)=False` → 过渡态永不放行
-        （实测日志「闲家上报 (1,1) 但 pending 一直 True」）。
+        **两处历史坑**（用户 12-21 实测「闲家上报 (0,0) 但 pending 一直 True」）：
+        1. 原来只认 `_mj_roles` 的 dealer —— 对局中 `mj_banker_side()` 常读不到
+           庄家、`_mj_roles` 还会被 `clear_mj_roles()` 清空 → 集合恒空。
+        2. 后来改成"`_baoting_dealer` 不在 `_exec` 里就作废"——
+           而 `_exec` 可能只含 1 台（恢复配置时执行区只剩 1 台的老问题）
+           → 庄家 id 被丢弃 → 集合又恒空。
+        现在：**庄家 id 不再依赖 `_exec` 校验**，参与者取两者并集。
         """
         try:
             _dealer = str(getattr(self, "_baoting_dealer", "") or "")
-            if not _dealer or _dealer not in self._exec:
-                _dealer = ""
+            if not _dealer:
                 for rid, role in (self._mj_roles or {}).items():
-                    if role == "dealer" and rid in self._exec:
+                    if role == "dealer":
                         _dealer = rid
                         break
             if not _dealer:
                 return []
-            return [rid for rid in self._exec if rid != _dealer]
+            _all = (set((self._mj_roles or {}).keys())
+                    | set(self._exec or [])
+                    | set(getattr(self, "_baoting_reports", {}) or {}))
+            _all.discard(_dealer)
+            return sorted(_all)
         except Exception:
             return []
 
@@ -1038,8 +1045,15 @@ class RobotManager:
         if _ok:
             logger.info("报听检查：所有闲家已通过 %s → 庄家开始出牌", _snapshot)
         else:
-            logger.info("报听检查：闲家上报 %s（%d/%d），待点击=%s",
-                        _snapshot, len(_snapshot), _n, _pending_click)
+            # **诊断**（用户 12-21）：卡住时必须能一眼看到"该等谁"。
+            # 实测多次死锁都是闲家集合算错/为空导致，光看 (0,0) 看不出来。
+            logger.info(
+                "报听检查：闲家上报 %s（%d/%d），待点击=%s | "
+                "庄家=%s 执行区=%s 已上报身份=%s",
+                _snapshot, len(_snapshot), _n, _pending_click,
+                getattr(self, "_baoting_dealer", "") or "(未知)",
+                list(self._exec or []),
+                dict(self._mj_roles or {}))
             for rid in _pending_click:
                 try:
                     self.push_robot_task(

@@ -1,3 +1,73 @@
+## [1.5.154] - 2026-12-21
+
+### 修复：报听检查闲家集合恒为空 → `(0,0)` 已上报却永不放行（真正根因）
+
+#### 现象
+```
+[15:37:04] [机器人2][庄家] 换三张：已点确定；全部机器人完成，进入下一阶段
+[15:37:05] [机器人2][庄家] 报听检查：庄家无「请出牌」→ 本局进入报听检查，通知闲家上报
+[15:37:06] [机器人1][庄对] 报听检查：闲家上报（有报听=0，已点击=0）
+[15:37:10] [机器人2][庄家] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）→ 本轮跳过
+[15:37:10] [机器人1][庄对] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）→ 本轮跳过
+…（每 5 秒重复，整局 0 出牌）
+```
+按用户规则，闲家 `(0,0)` = **无报听玩家，就是通过**；
+庄家已上报"进入报听检查" → 本该立刻放行庄家出牌，但 `pending` 一直是 True。
+
+#### 根因（第 2 次踩同一个坑）
+`robot/manager.py` 的 `_baoting_xianjia_ids()`：
+```python
+if not _dealer or _dealer not in self._exec:      # ← 致命：不在 _exec 就作废
+    _dealer = ""
+    for rid, role in (self._mj_roles or {}).items():
+        if role == "dealer" and rid in self._exec:  # ← 同样要求 in _exec
+            _dealer = rid
+            break
+if not _dealer:
+    return []
+return [rid for rid in self._exec if rid != _dealer]   # ← 只看 _exec
+```
+**只要 `_exec` 不含闲家，庄家 id 就被丢弃、集合返回空** →
+`_ok = bool(空) = False` → 永不放行。
+`_exec` 可能只剩 1 台（恢复配置时执行区只剩 1 台的老问题），
+此时 `_exec` 里根本没有闲家 → 必死。
+
+历史上第 1 次是"只认 `_mj_roles` 的 dealer"，第 2 次是"要求 `in _exec`"——
+两次都是**把可用信息人为作废**。
+
+#### 修复
+`_baoting_xianjia_ids()` 重写：
+- **庄家 id 不再依赖 `_exec` 校验**（`_baoting_dealer` 是庄家自己上报的，最可信）
+- 参与者 = `_mj_roles`（已上报身份）∪ `_exec`（执行区）∪ `_baoting_reports`（已上报报听状态）
+- 闲家 = 参与者 − 庄家
+
+```python
+_all = (set((self._mj_roles or {}).keys())
+        | set(self._exec or [])
+        | set(getattr(self, "_baoting_reports", {}) or {}))
+_all.discard(_dealer)
+return sorted(_all)
+```
+
+#### 同时加诊断（下次卡住能一眼看出"该等谁"）
+`report_baoting_state()` 的日志从
+`报听检查：闲家上报 {..}（1/0），待点击=[]`
+增强为
+`报听检查：闲家上报 {..}（1/0），待点击=[] | 庄家=robot_2 执行区=[..] 已上报身份={..}`
+
+#### 新增测试
+`test_xianjia_when_exec_missing_xianjia`：执行区只有庄家时，
+闲家集合仍能从 `_mj_roles` 算出、`(0,0)` 能放行。
+
+#### 验证
+- `test_baoting_flow.py` **12/12 通过**。
+- 全量 41 个测试文件：**34 通过 / 7 失败**（失败均为 HEAD 上已知项
+  `test_deadlock / test_decision / test_gang / test_meld_turn / test_melds /
+  test_no_emulator / test_zimo`）。
+- `config/app_config.json`、`config/robot_list_backup.json` md5 前后一致。
+
+**版本号：1.5.153 → 1.5.154**
+
 ## [1.5.153] - 2026-12-21
 
 ### 修复：调查员把荣昌推进到不存在的「定缺」阶段 + 换三张界面误判庄家身份

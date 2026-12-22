@@ -213,6 +213,25 @@ def test_note_baoting_dealer_idempotent():
     assert m._baoting_check_pending is False, "补记后 (0,0) 应放行"
 
 
+def test_xianjia_when_exec_missing_xianjia():
+    """执行区只含庄家时，闲家集合仍能从 _mj_roles 算出来。
+
+    用户 12-21 实测死锁根因：恢复配置时执行区可能只剩 1 台 →
+    `_exec` 不含闲家 → 旧实现「`_baoting_dealer` 不在 `_exec` 就作废」
+    → 庄家 id 被丢弃 → 闲家集合恒空 → `_ok=bool(空)=False`
+    → 过渡态永不放行（日志「闲家上报 (0,0)」但 pending 一直 True）。
+    """
+    m = _mk_manager(["r2"])            # 执行区只有庄家
+    m.begin_baoting_check()
+    m.report_mj_role("r2", "dealer")
+    m.report_baoting_result(has_baoting=True, dealer_id="r2")
+    m.report_mj_role("r1", "up")       # 闲家身份在 _mj_roles 里
+    assert m._baoting_xianjia_ids() == ["r1"], \
+        "闲家集合应为 [r1]，实际 %s" % m._baoting_xianjia_ids()
+    m.report_baoting_state("r1", False, False)
+    assert m._baoting_check_pending is False, "(0,0) 应放行"
+
+
 def test_no_xianjia_waits():
     """只有庄家身份时，闲家集合为空 → 不能因为 _ok=bool(空) 就放行。"""
     m = _mk_manager(["r1", "r2", "r3"])
