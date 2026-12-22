@@ -3645,16 +3645,37 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 诊断（用户 11-11）：把「本机在重开局流程的哪个阶段」记下来，
         # 否则出现"点完再来一局后无人点同意"时完全看不到各机在干什么
         # （实测 18:07 机器人2 胡牌后静默，无法定位卡在哪一步）。
+        #
+        # **措辞按阶段区分**（用户 12-21）：原来统一写
+        # 「本机等别人操作/负责点同意」，但
+        #   check    = 判定本局是【继续游戏】还是【结算】
+        #   continue = 点【继续游戏】
+        #   settle   = 点【结算】
+        #   again    = 点【再来一局】
+        #   agree    = 点【同意】
+        #   ready    = 点【准备】
+        # 只有 agree 才是"点同意" → 措辞与阶段不符会误导排查。
         try:
             _actor = getattr(sch, "settle_actor", None)
             _actor = _actor() if callable(_actor) else _actor
+            _is_actor = (_actor == getattr(self.robot, "id", None))
+            _hint = {
+                "check": ("本机负责判定：继续游戏 / 结算"
+                          if _is_actor
+                          else "本机等待判定：继续游戏 / 结算"),
+                "continue": "本机点【继续游戏】",
+                "settle": ("本机点【结算】"
+                           if _is_actor
+                           else "本机等待【结算】（别的机器人负责点）"),
+                "again": ("本机点【再来一局】"
+                          if _is_actor
+                          else "本机等待【再来一局】（别的机器人负责点）"),
+                "agree": "本机点【同意】",
+                "ready": "本机点【准备】",
+            }.get(phase, "本机等待阶段推进")
             self._emit_log_throttled(
                 "INFO",
-                "重开局流程：阶段=%s%s" % (
-                    phase or "(空)",
-                    "（本机负责点结算/再来一局）"
-                    if _actor == getattr(self.robot, "id", None)
-                    else "（本机等别人操作/负责点同意）"),
+                "重开局流程：阶段=%s（%s）" % (phase or "(空)", _hint),
                 key="restart_phase_%s" % phase, interval=5.0)
         except Exception:
             pass
