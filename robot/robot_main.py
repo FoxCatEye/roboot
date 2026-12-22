@@ -1858,21 +1858,29 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             screen_now = self._detect_screen_now()
             if screen_now in (self.SCREEN_READY_DONE, self.SCREEN_WAITING):
                 self._continue_done = True
-                # **只上报一次**（用户 16:40）：上报后只等通知，
-                # 不要每轮都重复上报、重复刷日志。
+                # **记账必须每次都做**（用户 12-21 实测卡死修复）：
+                #   `mark_continue_done()` 是 discard 语义、`mark_ready()`
+                #   是 set 语义，**都是幂等的**，重复调用无害。
+                #   原来这两句被 `if not _stage_reported_once:` 守卫包着
+                #   → 只要这台机器人在别的路径先消耗掉了那个标志，
+                #   它就**永远不记账** → `_restart_remaining` 永远差它
+                #   → 重开局阶段永远停在 continue（实测 17:29–17:35：
+                #   只有 1 台真正点到【继续游戏】，其余 3 台界面已是
+                #   「已准备」却没记账，几分钟都推进不了）。
+                #   守卫只保留给"阶段上报"（避免重复刷日志）。
+                try:
+                    self.scheduler.mark_continue_done(self.robot.id)
+                except Exception:
+                    pass
+                try:
+                    self.scheduler.mark_ready(self.robot.id)
+                except Exception:
+                    pass
                 if not getattr(self, "_stage_reported_once", False):
                     self._stage_reported_once = True
                     self._emit_log(
                         "INFO", "本机已是「已准备」界面，"
                                 "本步完成（已点过「继续游戏」），上报")
-                    try:
-                        self.scheduler.mark_continue_done(self.robot.id)
-                    except Exception:
-                        pass
-                    try:
-                        self.scheduler.mark_ready(self.robot.id)
-                    except Exception:
-                        pass
                     # 阶段上报（全局收齐才推进）
                     try:
                         if hasattr(self.scheduler, "report_stage_done"):
