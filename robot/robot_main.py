@@ -380,6 +380,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # （游戏会自动出牌），只检查杠/胡；有人胡牌后重置。
         self._baoting = False
         self._baoting_done = False
+        # **本局是否出现过「报听」按钮**（用户 12-21）：报听按钮点完就消失，
+        # 只看当前画面会把"有报听且已点"误报成 (0,1) 非法状态。
+        self._baoting_btn_seen = False
         # **麻将身份已上报**（用户 12-07）：探测阶段每局补报一次身份，
         # 不再只依赖触发点（换三张后/报叫后/定缺后），避免某些机器人
         # （既非最后换三张、也非点报听）落在缝隙里不上报 → 身份收集不齐。
@@ -2404,25 +2407,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         if not (self._use_poco and self.poco_game is not None):
             return False
-        # **每轮主动驱动一次"定顺序"**（用户 12-21 实测死锁，按用户规则修）：
-        #   报听检查的结果只决定**顺序**：
-        #     · 未检查到报听 → 庄家出牌（庄家优先顺序）
-        #     · 检查到报听   → 报听玩家逐个点报听，全部点完 → 庄家出牌
-        #   这两条判定都在 `manager._maybe_finalize_order()` 里，但它**只在
-        #   "有人上报身份/报听结果"时被调用** —— 一旦双方都不再上报，
-        #   里面的 12 秒超时兜底永远不会被执行 → `_baoting_check_pending`
-        #   永为真 → 每轮在这里静默 `return True`（零日志）→ 全场死锁。
-        #   所以这里每轮主动调一次 `_maybe_finalize_order()`，
-        #   让既有的超时兜底与顺序生成真正跑起来（不改变用户规则）。
-        try:
-            _fin = getattr(sch, "_maybe_finalize_order", None)
-            if callable(_fin):
-                _fin()
-        except Exception as _e_fin:
-            logger.debug("[报听检查] 驱动定顺序异常：%s", _e_fin)
-        # 驱动之后若过渡态已结束 → 立刻恢复正常对局流程
-        if not getattr(sch, "_baoting_check_pending", False):
-            return False
         _role = ""
         try:
             _role = self.poco_game.mj_banker_side(root) or ""
@@ -2434,21 +2418,102 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 sch.report_mj_role(self.robot.id, _role)
             except Exception:
                 pass
-        # ② 庄家本机：等 0.25s 检查请出牌（只做一次，_baoting_has 未定时）
-        if _role == "dealer" and getattr(sch, "_baoting_has", None) is None:
+        # **庄家每轮补记自己的 id**（用户 12-21）：`report_baoting_result()`
+        # 只在第一次（`_baoting_has is None`）被调用，若庄家早已上报过，
+        # 闲家集合仍算不出来 → 过渡态卡死（实测「闲家上报 (1,1) 但
+        # pending 一直 True」）。这里幂等补记，不改变任何判定。
+        if _role == "dealer":
+            try:
+                sch.note_baoting_dealer(self.robot.id)
+            except Exception:
+                pass
+        _has = getattr(sch, "_baoting_has", None)
+
+        # ② **庄家：检测有无「请出牌」并上报**（用户 12-21 规则①②）
+        #    庄家有请出牌 → 本局无闲家可报听 → 不进入报听检查，庄家直接出牌
+        #    庄家无请出牌 → 本局有闲家可报听 → 上报"进入报听检查"
+        if _role == "dealer" and _has is None:
             time.sleep(0.25)   # 等换三张后动画稳定（用户指定 0.25s）
+            _has_discard = False
             try:
                 _root2 = self.poco_game._dump()
                 _has_discard = bool(_root2) and self.poco_game.is_turn_prompt(_root2)
             except Exception:
                 _has_discard = False
-            # 庄家无请出牌=有报听；庄家有请出牌=无报听
-            sch.report_baoting_result(has_baoting=not _has_discard)
+            try:
+                sch.report_baoting_result(has_baoting=not _has_discard,
+                                          dealer_id=self.robot.id)
+            except Exception as _e_rep:
+                logger.debug("[报听检查] 庄家上报异常：%s", _e_rep)
             self._emit_log(
                 "INFO", "报听检查：庄家%s「请出牌」→ %s"
                 % ("有" if _has_discard else "无",
-                   "无报听，进入对局" if _has_discard else "有人报听，进入报听问询"))
+                   "本局无闲家可报听，庄家出牌"
+                   if _has_discard else "本局进入报听检查，通知闲家上报"))
+            return bool(getattr(sch, "_baoting_check_pending", False))
+
+        # ③ **闲家：上报 (是否有报听按钮, 是否已点击)**（用户 12-21 规则③）
+        #    无报听玩家只有 (0,0)；有报听玩家必须 (1,1)；
+        #    有按钮但没点 (1,0) → 先点再报，点完仍失败则上报 (1,0) 等催促。
+        if _role and _role != "dealer" and _has:
+            # **has_btn 要看"本局是否出现过报听按钮"，不能只看当前画面**
+            # （用户 12-21 实测日志自相矛盾「有按钮=0，已点击=1」）：
+            #   报听按钮**点完就消失**，`_baoting_button_present()` 自然返回
+            #   False，但 `_baoting=True` → 上报成 (0,1) 这个非法状态，
+            #   按规则既不等于 (0,0) 也不等于 (1,1)，导致判定卡住。
+            #   一旦点过报听（_baoting=True）就说明本机属于"有报听"玩家。
+            _present = False
+            try:
+                _present = self._baoting_button_present()
+            except Exception:
+                _present = False
+            if _present:
+                self._baoting_btn_seen = True
+            _clicked = bool(getattr(self, "_baoting", False))
+            if _clicked:
+                self._baoting_btn_seen = True
+            _has_btn = bool(getattr(self, "_baoting_btn_seen", False))
+            if _has_btn and not _clicked:
+                try:
+                    self._try_baoting()
+                except Exception as _e_tb:
+                    logger.debug("[报听检查] 闲家点报听异常：%s", _e_tb)
+                _clicked = bool(getattr(self, "_baoting", False))
+            try:
+                sch.report_baoting_state(self.robot.id, _has_btn, _clicked)
+            except Exception as _e_st:
+                logger.debug("[报听检查] 闲家上报异常：%s", _e_st)
+            self._emit_log_throttled(
+                "INFO",
+                "报听检查：闲家上报（有报听=%d，已点击=%d）"
+                % (1 if _has_btn else 0, 1 if _clicked else 0),
+                key="baoting_xj_report", interval=3.0)
+            return bool(getattr(sch, "_baoting_check_pending", False))
+
+        # 身份未判定出 / 庄家结果未到 → 过渡态继续等（下一轮再判）
         return True
+
+    def _baoting_button_present(self) -> bool:
+        """当前是否出现「报听」按钮（Poco 路径 BaoJiao2 可见且可点）。
+
+        用户 12-21：闲家上报要带"是否有报听按钮"，用它作为 (has_btn) 判据。
+        """
+        try:
+            if not (self._use_poco and self.poco_game is not None):
+                return False
+            root = self.poco_game._dump()
+            if not root:
+                return False
+            _path = getattr(self.poco_game, "PATHS", {}).get("baojiao")
+            if not _path:
+                return False
+            for _n in self.poco_game._find_by_path(root, _path) or []:
+                _pl = _n.get("payload") or {}
+                if _pl.get("visible", True) and _pl.get("clickable", True):
+                    return True
+        except Exception:
+            return False
+        return False
 
     def _detect_baoting_phase(self, root: Optional[dict] = None) -> bool:
         """检测当前是否有报听阶段（用户 12-07，荣昌麻将系列专属）。
@@ -2684,6 +2749,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 顺序已就绪 → 不用再报
         try:
             if getattr(sch, "_default_play_order", None):
+                return False
+            # **已放弃定顺序 → 不再阻塞对局**（用户 12-21 实测）：
+            #   `_maybe_finalize_order()` 在「没识别到庄家身份」15 秒后置
+            #   `_mj_order_gave_up=True` 并**不再生成顺序**，
+            #   于是 `_default_play_order` 永远为空 → 本方法每步都返回 True
+            #   → `_step_body` 每步 `return None` → 机器人永远不出牌，
+            #   日志表现为「[门控2] 卡在问询顺序未就绪」每 5 秒刷一次，
+            #   整局 0 出牌（实测 18:11–18:12、13:17 都是这个）。
+            #   顺序只是"轮转顺序优化"，不该因为定不下来就整局停摆：
+            #   放弃后就让 `acquire_turn` 退回 `_exec` 顺序照常打。
+            if getattr(sch, "_mj_order_gave_up", False):
                 return False
         except Exception:
             pass
@@ -6502,12 +6578,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             pass
         self._baoting = False
         self._baoting_done = False
+        # **本局是否出现过报听按钮**也要清（用户 12-21）：新小局重新判定，
+        # 否则上一局的"有报听"会带到本局，上报成 (1,1) 却其实没有报听。
+        self._baoting_btn_seen = False
         try:
             for rob in self.scheduler.list_robots():
                 loop = getattr(rob, "_loop", None)
                 if loop is not None and loop is not self:
                     loop._baoting = False
                     loop._baoting_done = False
+                    loop._baoting_btn_seen = False
         except Exception:
             pass
 

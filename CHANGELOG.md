@@ -1,3 +1,100 @@
+## [1.5.151] - 2026-12-21
+
+### 荣昌麻将：报听检查按用户规则重写 + 大小局结算改局数判据 + 门控2 不再阻塞
+
+#### 一、报听检查流程（按用户 12-21 规则重写）
+用户规则：
+1. 换三张后庄家判定自己有无「请出牌」：
+   - **庄家有请出牌** → 本局无闲家可报听 → 不进报听检查，庄家直接出牌
+   - **庄家没有请出牌** → 庄家上报调查员"本局进入报听检查"
+2. 调查员通知所有闲家上报：**是否有报听按钮、是否已点击**
+3. 闲家上报 `(有报听, 已点击)`：无报听玩家只有 `(0,0)`；有报听玩家必须 `(1,1)`；
+   `(1,0)` 表示有按钮没点 → 不通过，推送待办催其点击
+4. 所有闲家都通过 → 庄家开始出牌
+   例：3 人对局，1 家有报听 + 1 家无报听，收到 `(0,0)` 和 `(1,1)` 即放行。
+
+##### 实测卡死与根因
+```
+[14:57:51] [机器人2][庄对] 报听检查：闲家上报（有报听=1，已点击=1）
+[14:57:56] [机器人2][庄对] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）
+[14:57:57] [机器人1][庄家] [门控1] 卡在报听检查过渡态（_baoting_check_pending=True）
+```
+闲家已正确上报 `(1,1)`，但过渡态永不放行。三个叠加原因：
+1. **闲家集合恒为空**：`_baoting_xianjia_ids()` 只认 `_mj_roles` 里的 `dealer`，
+   而对局中 `mj_banker_side()` 常读不到庄家（日志里庄家被记成 `'up'`）、
+   `_mj_roles` 还会被新大局 `clear_mj_roles()` 清空
+   → `_ok = bool(空) = False` → 永不放行（日志 `闲家上报 {...}（1/0）`）。
+2. **`(0,1)` 非法状态**：报听按钮点完就消失，`_baoting_button_present()`
+   返回 False 但 `_baoting=True` → 上报成 `(0,1)`，既不是 `(0,0)` 也不是 `(1,1)`
+   → 判定卡住。
+3. **旧实现只有布尔 `_baoting_has`**，没有闲家的 `(有报听, 已点击)` 上报；
+   且 `_maybe_finalize_order()` 里 `if _pending: 清 pending` 会在庄家结果一到
+   就结束过渡态，与"等闲家逐个点报听"矛盾。
+
+##### 修复
+- `robot/manager.py`
+  - `__init__` / `begin_baoting_check()`：新增并每局重置
+    `_baoting_reports`（`robot_id → (有报听, 已点击)`）、`_baoting_done`、
+    `_baoting_dealer`。
+  - `report_baoting_result(has_baoting, dealer_id="")`：庄家上报时自带 id，
+    记入 `_baoting_dealer`；`has_baoting=False` 时立刻结束过渡态。
+  - 新增 `note_baoting_dealer()`：庄家每轮幂等补记（`report_baoting_result`
+    只在 `_has is None` 时调一次，早上报过的庄家不会重报，id 就补不上）。
+  - 新增 `report_baoting_state(robot_id, has_btn, clicked)`：
+    `(0,1)` 归一化为 `(1,1)`；`(1,0)` 推送待办催点；全部通过 → 结束过渡态。
+  - 新增 `baoting_need_click()` / `baoting_all_passed()` / `_baoting_xianjia_ids()`
+    （闲家集合 = 执行区 − 庄家，优先用 `_baoting_dealer`）。
+  - `_maybe_finalize_order()`：`_has=True` 且闲家未全通过时不再提前清
+    `_baoting_check_pending`；全通过后按 `_baoting_has` 走
+    `set_baoting_play_order()`，否则 `set_default_play_order()`。
+- `robot/robot_main.py`
+  - `_handle_baoting_check_transition()`：庄家分支上报「结果 + dealer_id」，
+    日志区分「本局无闲家可报听，庄家出牌」/「本局进入报听检查，通知闲家上报」；
+    新增闲家分支：判按钮 → 没点先 `_try_baoting()` → 上报 `(有报听, 已点击)`。
+  - 新增 `_baoting_button_present()`：按 Poco 路径 `游戏/Operate/下方/BaoJiao2`
+    判按钮可见且可点。
+  - 新增 `_baoting_btn_seen`：记住"本局出现过报听按钮"，点过即视为有报听，
+    日志改为「有报听=%d，已点击=%d」；`_reset_baoting()` 新小局清空。
+  - 门控1/2/3/4 加 `_emit_log_throttled` 诊断日志（原来静默 `return`，卡死看不到）。
+
+#### 二、大小局结算改用局数判据（用户 12-21 指定）
+判据路径：`画布/面板区/麻将牌桌/内容区/房间面板管理/房间面板/OverPanel/内容区/Round`
+文本 `x/n`：
+- `x ≠ n` → **小局结算**（`settle_continue`，点【继续游戏】）
+- `x = n` → **大局结算**（`settle_jiesuan`）
+
+原来靠 `BtnNext` 下有没有 `Next`/`AllOver` 猜，容易把第 6/10 局这种小局判成大局。
+- `robot/poco_game_provider.py`：新增 `round_progress()` 解析 `x/n`；
+  `detect_screen_root()` 在 `over` 命中后优先用局数判定，
+  读不到才退回原来的按钮/文字判据。
+- 实测：5001 读到 `(6,10)` → `settle_continue` ✓
+
+#### 三、门控2 放弃后不再阻塞对局
+`_maybe_finalize_order()` 在「没识别到庄家身份」15 秒后置 `_mj_order_gave_up=True`
+并不再生成顺序，于是 `_default_play_order` 永远为空 →
+`_report_role_for_order()` 每步返回 True → `_step_body` 每步 `return None`
+→ 整局 0 出牌（日志 `[门控2] 卡在问询顺序未就绪` 每 5 秒刷）。
+顺序只是轮转优化，不该因定不下来就整局停摆：
+`_report_role_for_order()` 在 `_mj_order_gave_up=True` 时直接返回 False，
+退回 `_exec` 顺序照常打。
+
+#### 四、新增测试 `robot/tests/test_baoting_flow.py`（11 项）
+`test_dealer_has_discard_no_baoting`、`test_dealer_no_discard_enters_baoting`、
+`test_all_xianjia_passed_releases`、`test_baoting_btn_not_clicked_blocks`、
+`test_baoting_clicked_later_passes`、`test_begin_resets_reports`、
+`test_clicked_without_btn_normalized`、`test_xianjia_set_from_dealer_only`、
+`test_dealer_id_from_report_result`、`test_note_baoting_dealer_idempotent`、
+`test_no_xianjia_waits`。
+
+#### 验证
+- `test_baoting_flow.py` **11/11 通过**。
+- 全量 41 个测试文件：**34 通过 / 7 失败**，失败的是 HEAD 上本来就失败的
+  `test_deadlock / test_decision / test_gang / test_meld_turn / test_melds /
+  test_no_emulator / test_zimo`。
+- `config/app_config.json`、`config/robot_list_backup.json` md5 前后一致。
+
+**版本号：1.5.150 → 1.5.151**
+
 ## [1.5.150] - 2026-12-21
 
 ### 修复：报听检查过渡态永远清不掉 → 荣昌全场死锁（卡点已用 1.5.149 日志锁定）

@@ -141,6 +141,10 @@ class RobotManager:
         # 期间所有机器人不发 "step 开始"，直到双条件（结果+身份收齐）满足设顺序。
         self._baoting_check_pending = False
         self._baoting_has: bool = None       # True=有报听 False=无 None=未定
+        # **闲家报听上报**（用户 12-21）：robot_id -> (是否有报听按钮, 是否已点击)
+        self._baoting_reports: Dict[str, tuple] = {}
+        self._baoting_done = False           # 所有闲家是否已通过
+        self._baoting_dealer = ""            # 庄家 robot_id（上报时带入）
         # **调查员**（用户 12-01）：手动指定、只判定不操作、不绑定设备
         self._checker_only = ""
         # 各机器人上报的界面判定（调查员汇总用）
@@ -921,18 +925,138 @@ class RobotManager:
             self._baoting_has = None
             # 进入时间（超时兜底用，用户 12-16）
             self._baoting_check_ts = time.time()
+            # **闲家上报表**（用户 12-21）：
+            #   robot_id -> (是否有报听按钮, 是否已点击)
+            self._baoting_reports = {}
+            self._baoting_done = False
+            # 庄家 robot_id（由 report_baoting_result 带入，闲家集合用它算）
+            self._baoting_dealer = ""
         logger.info("全部换三张完成，进入报听检查")
 
-    def report_baoting_result(self, has_baoting: bool) -> None:
+    def report_baoting_result(self, has_baoting: bool,
+                              dealer_id: str = "") -> None:
         """庄家本机检测「请出牌」结果广播（用户 12-07，方案A）。
 
         Args:
             has_baoting: True=庄家无请出牌（有报听阶段）；
                          False=庄家有请出牌（无报听阶段）。
+            dealer_id: **上报者（庄家）的 robot_id**（用户 12-21）。
+                闲家集合 = 执行区 − 庄家。原来只能靠 `_mj_roles` 里的
+                `dealer` 反推，但 `_mj_roles` 会被新大局 `clear_mj_roles()`
+                清空、且对局中 `mj_banker_side()` 经常读不到庄家 →
+                闲家集合恒为空 → `_ok=bool(空)=False` → 过渡态永不放行
+                （实测「闲家上报 (1,1) 但 pending 一直 True」）。
+                现在由庄家上报时直接带上自己的 id，不再靠猜。
         """
         with self._turn_lock:
             self._baoting_has = has_baoting
+            if dealer_id:
+                self._baoting_dealer = dealer_id
+            if not has_baoting:
+                # **① 庄家有请出牌 → 本局无闲家可报听**（用户 12-21 规则）：
+                #   不进入报听检查，直接结束过渡态，庄家开始出牌。
+                self._baoting_check_pending = False
+                self._baoting_done = True
+        if not has_baoting:
+            logger.info("报听检查：庄家有请出牌 → 本局无闲家可报听，庄家直接出牌")
         self._maybe_finalize_order()
+
+    def _baoting_xianjia_ids(self) -> list:
+        """参与本局的所有闲家 robot_id（执行区里除庄家外的所有机器人）。
+
+        庄家来源按优先级（用户 12-21 实测：只靠 `_mj_roles` 会死锁）：
+          ① `_baoting_dealer` —— **庄家上报报听结果时自带 id**，最可靠；
+          ② `_mj_roles` 里的 `dealer` —— 身份上报已收齐时可用。
+
+        原来只认 ②，而 `_mj_roles` 会被新大局 `clear_mj_roles()` 清空、
+        且对局中 `mj_banker_side()` 常读不到庄家 → 集合恒为空 →
+        `_ok=bool(空)=False` → 过渡态永不放行
+        （实测日志「闲家上报 (1,1) 但 pending 一直 True」）。
+        """
+        try:
+            _dealer = str(getattr(self, "_baoting_dealer", "") or "")
+            if not _dealer or _dealer not in self._exec:
+                _dealer = ""
+                for rid, role in (self._mj_roles or {}).items():
+                    if role == "dealer" and rid in self._exec:
+                        _dealer = rid
+                        break
+            if not _dealer:
+                return []
+            return [rid for rid in self._exec if rid != _dealer]
+        except Exception:
+            return []
+
+    def note_baoting_dealer(self, dealer_id: str) -> None:
+        """补记庄家 robot_id（幂等）。
+
+        `report_baoting_result()` 只会在**第一次**（`_baoting_has is None`）
+        被调用；如果庄家早就上报过，`_baoting_dealer` 可能还是空的，
+        闲家集合就永远算不出来 → 过渡态卡死。所以庄家每轮都可以补记一次。
+        """
+        if not dealer_id:
+            return
+        try:
+            with self._turn_lock:
+                self._baoting_dealer = dealer_id
+        except Exception:
+            pass
+
+    def report_baoting_state(self, robot_id: str,
+                             has_btn: bool, clicked: bool) -> None:
+        """**闲家上报**（用户 12-21 规则③）：(是否有报听按钮, 是否已点击)。
+
+        · 无报听玩家：只有 (0,0) 一种，即通过；
+        · 有报听玩家：必须 (1,1) 才通过；(1,0) 表示有按钮但没点 → 不通过，
+          推送待办通知该机器人去点。
+        · **(0,1) 归一化为 (1,1)**：报听按钮点完就消失，机器人只能看到
+          "已点击但当前没按钮"，按用户规则这是"有报听且已点"。
+        全部闲家通过 → 结束过渡态，庄家开始出牌。
+        """
+        # **归一化**：能点过报听就一定出现过报听按钮 → (0,1) 视作 (1,1)
+        if clicked and not has_btn:
+            has_btn = True
+        with self._turn_lock:
+            self._baoting_reports[robot_id] = (bool(has_btn), bool(clicked))
+            _xj = self._baoting_xianjia_ids()
+            _ok = bool(_xj)
+            _pending_click = []
+            for rid in _xj:
+                rep = self._baoting_reports.get(rid)
+                if rep is None:
+                    _ok = False
+                    continue
+                hb, ck = rep
+                if hb and not ck:          # 有报听按钮却没点 → 未通过
+                    _ok = False
+                    _pending_click.append(rid)
+            if _ok:
+                self._baoting_check_pending = False
+                self._baoting_done = True
+            _snapshot = dict(self._baoting_reports)
+            _n = len(_xj)
+        if _ok:
+            logger.info("报听检查：所有闲家已通过 %s → 庄家开始出牌", _snapshot)
+        else:
+            logger.info("报听检查：闲家上报 %s（%d/%d），待点击=%s",
+                        _snapshot, len(_snapshot), _n, _pending_click)
+            for rid in _pending_click:
+                try:
+                    self.push_robot_task(
+                        rid, "报听", None,
+                        "报听检查：你有「报听」按钮但还没点，请点击")
+                except Exception:
+                    pass
+        self._maybe_finalize_order()
+
+    def baoting_need_click(self, robot_id: str) -> bool:
+        """该闲家是否"有报听按钮但还没点"。"""
+        rep = (getattr(self, "_baoting_reports", None) or {}).get(robot_id)
+        return bool(rep and rep[0] and not rep[1])
+
+    def baoting_all_passed(self) -> bool:
+        """所有闲家是否都已通过报听检查。"""
+        return bool(getattr(self, "_baoting_done", False))
 
     def _maybe_finalize_order(self) -> None:
         """身份收齐后设顺序（用户 12-07）。
@@ -943,26 +1067,6 @@ class RobotManager:
           · 非荣昌系（_baoting_check_pending=False）：身份收齐即设庄家优先顺序。
         """
         with self._turn_lock:
-            # **报听检查过渡态：超时兜底必须放在最前面**（用户 12-21 实测死锁）
-            #   下面有三个早退：`_default_play_order` 已定、`_mj_order_gave_up`、
-            #   「没识别到庄家身份 → return」。前两个还好，**第三个是致命的**：
-            #   只要 `mj_banker_side()` 判不出庄家，`_baoting_check_pending`
-            #   就永远清不掉 → `_handle_baoting_check_transition()` 每轮
-            #   返回 True → 所有机器人静默跳过、零出牌、零日志
-            #   （实测 17:24:55「换三张：已点确定；全部机器人完成」之后，
-            #    一次「报听检查」日志都没有，门控1 每 5 秒刷一次）。
-            #   按用户规则：**未检查到报听 → 按「无人报听」继续，庄家出牌**。
-            if (getattr(self, "_baoting_check_pending", False)
-                    and getattr(self, "_baoting_has", None) is None):
-                _ts_bt = float(getattr(self, "_baoting_check_ts", 0.0) or 0.0)
-                if not _ts_bt:
-                    self._baoting_check_ts = time.time()
-                elif (time.time() - _ts_bt) > 12.0:
-                    self._baoting_check_pending = False
-                    self._baoting_has = False
-                    logger.warning(
-                        "报听检查超时 12s（庄家未上报结果 / 未识别到庄家身份）"
-                        "→ 按「无人报听」继续，庄家出牌")
             # **已经定过就不要再算**（用户 12-17 实测 20:14）：
             # 身份齐了但 `set_default_play_order()` 因"没识别到庄家"返回 False
             # → `_default_play_order` 永远是空 → 每次上报都重算一遍，
@@ -1042,9 +1146,20 @@ class RobotManager:
                 else:
                     return  # 荣昌流程：等庄家请出牌检测结果
             # 非荣昌（无过渡态）直接设；荣昌结果已定按结果设
-            _has_baoting = bool(_has) if _pending else False
             if _pending:
+                # **有人报听 → 必须等所有闲家上报通过**（用户 12-21 规则③④）：
+                #   庄家上报"本局进入报听检查"后，过渡态保持不结束，
+                #   直到所有闲家上报 (0,0) / (1,1) 都通过 ——
+                #   由 `report_baoting_state()` 结束时序态。
+                if bool(_has) and not getattr(self, "_baoting_done", False):
+                    return
+                _has_baoting = bool(_has)
                 self._baoting_check_pending = False
+            elif getattr(self, "_baoting_done", False):
+                # 过渡态已由闲家上报全部通过而结束 → 按庄家上报结果设顺序
+                _has_baoting = bool(_has)
+            else:
+                _has_baoting = False
             _roles = dict(self._mj_roles)
         # 锁外设顺序（set_*_play_order 会重新拿 _turn_lock）
         if _has_baoting:

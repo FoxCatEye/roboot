@@ -935,6 +935,36 @@ class PocoGameProvider:
         except Exception:
             return False
 
+    def round_progress(self, root: Optional[dict] = None):
+        """读麻将本局局数 `x/n`（用户 12-21）。
+
+        路径：`画布/面板区/麻将牌桌/内容区/房间面板管理/房间面板/
+               OverPanel/内容区/Round`
+        节点文本形如 `房间号：910425 荣昌麻将2人 第6/10局`。
+
+        **大小局结算的唯一判据**（用户 12-21 指定）：
+          · x ≠ n → 小局结算（点【继续游戏】）
+          · x = n → 大局结算
+
+        Returns: (x, n) 或 None（读不到 / 解析失败）。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return None
+        try:
+            _p = self.PATHS["over"][:-1] + ["Round"]
+            for _n in self._find_by_path(root, _p) or []:
+                for _t in self._node_texts(_n, depth=3):
+                    _m = re.search(r"(\d+)\s*/\s*(\d+)", _t)
+                    if _m:
+                        _x = int(_m.group(1))
+                        _nn = int(_m.group(2))
+                        if _nn > 0:
+                            return (_x, _nn)
+        except Exception:
+            return None
+        return None
+
     def detect_screen(self, root: Optional[dict] = None) -> str:
         """当前界面类型。
 
@@ -989,6 +1019,20 @@ class PocoGameProvider:
         # 1) 继续游戏 / 结算
         over = self._find_by_path(root, self.PATHS["over"])
         if over:
+            # **大小局结算的唯一判据：局数 x/n**（用户 12-21 指定）
+            #   路径 `.../OverPanel/内容区/Round`，文本形如
+            #   「房间号：910425 荣昌麻将2人 第6/10局」
+            #   · x ≠ n → 小局结算（点【继续游戏】）
+            #   · x = n → 大局结算
+            #   原来是靠 BtnNext 下有没有 Next/AllOver 猜，第6/10局这种
+            #   明明是小局却被判成大局（或反过来）→ 点错按钮卡死。
+            _rp = self.round_progress(root)
+            if _rp:
+                _x, _nn = _rp
+                if _x < _nn:
+                    return "settle_continue"
+                return "settle_jiesuan"
+            # 读不到局数 → 退回原来的按钮/文字判据（兜底，不再新增分支）
             # 用户（11-10）：小局结算界面 BtnNext 下**同时**有
             #   BtnNext/AllOver = 结算、BtnNext/Next = 继续游戏。
             # _texts_contain(over, "继续游戏") 判不到（文本在更深层）
