@@ -1,3 +1,64 @@
+## [1.5.160] - 2026-12-21
+
+### 实现 playing→结算判定规则①② + 准备状态汇总改由调查员打印
+
+#### 用户给的规则（原文）
+> **playing阶段 --> 结算阶段标志**：
+> ① **胡牌人数 = 参与对局人数 − 1**：如胡牌人数=3，对局人数=4，那么当胡牌人数=3时，
+>    代表 playing 阶段结束，进入结算阶段
+> ② **未胡牌玩家均被问询但都无操作，无【请出牌】**，代表牌堆摸完，
+>    playing 阶段结束，进入结算阶段
+
+#### 问题1：所有机器人都点了继续游戏，仍然卡在重开局流程
+```
+17:29:39 [机器人1][庄下] Poco 点击「继续游戏」at (1887,984)
+17:29:39 [机器人1][庄下] 准备状态：已准备 1/4，还差 3 个
+17:29:39 [机器人4][庄家] 重开局流程：阶段=continue（本机点【继续游戏】）
+17:35:18 … 阶段=continue（本机点【继续游戏】）   ← 一直不变，几分钟后仍在等
+```
+**根因**：只有 1 台真正点了【继续游戏】（其余 3 台界面已不是结算面板，
+点不到），而重开局流程的"continue 阶段结束"要求
+`_restart_remaining = set(self._exec)` **全部** `mark_continue_done`，
+差一台就永远不推进 → 阶段永远停在 continue。
+
+**修复**：按用户规则①②实现 **playing→结算** 的判定，由**调查员**驱动
+——playing 结束就强制进入结算（`begin_restart(force=True)`），
+不再靠"每台都点到继续游戏"这种在本就点不到的场景下永远凑不齐的条件。
+
+#### 改动
+**`robot/manager.py`**
+- 新增 `_hu_players`（本局已胡牌）、`_no_action_asked`（本局被问询过且
+  无操作、无【请出牌】）两个本局统计。
+- 新增 `mark_hu()` / `mark_asked_no_action()` / `clear_playing_tracking()`。
+- 新增 `playing_finished()`：按规则①②判定（胡牌人数 = 参与人数 − 1
+  或未胡牌玩家全部无操作 → 结束）；`playing_finished_reason()` 给原因。
+- `begin_restart()`：新一局时清空这两个统计。
+
+**`robot/robot_main.py`**
+- 胡牌成功 → `sch.mark_hu(robot.id)`。
+- 问询结束且无操作、无【请出牌】 → `sch.mark_asked_no_action(robot.id)`。
+- **调查员**（`_step_checker_only`）：
+  - `playing_finished()` 为真 → 打日志「调查员：playing 阶段结束（…）→
+    进入结算阶段」并 `begin_restart(force=True)`；
+  - **打印「准备状态：已准备 N/M，还差 K 个」**（这条是**全场汇总**，
+    应由调查员统计后统一打印；各机器人只上报自己的准备状态，
+    不再自己数、自己打 —— 用户 12-21 纠正）。
+- `_finish_continue()`：去掉本机自己打的准备状态汇总日志。
+
+#### 新增测试 `robot/tests/test_playing_finish.py`（5 项）
+`test_four_players_three_hu_finishes`（4 人胡 3 家结束）、
+`test_two_players_one_hu_finishes`（2 人胡 1 家结束）、
+`test_all_no_action_means_deck_exhausted`（全部无操作 → 牌堆摸完）、
+`test_hu_counts_towards_both_rules`（胡牌家不计入规则②的未胡牌人数）、
+`test_clear_tracking_resets`（新一局清空统计）。
+
+#### 验证
+- `test_playing_finish.py` **5/5 通过**。
+- 全量 42 个测试文件：**35 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+- 配置文件 md5 前后一致。
+
+**版本号：1.5.159 → 1.5.160**
+
 ## [1.5.159] - 2026-12-21
 
 ### 修复定向问询的三个副作用（用户 12-21 现场日志指出）

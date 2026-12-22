@@ -595,6 +595,42 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         sch = getattr(self, "scheduler", None)
         if sch is None:
             return None
+        # **准备状态汇总由调查员打印**（用户 12-21 纠正）：
+        #   「准备状态：已准备 1/4，还差 3 个」是**全场汇总**，
+        #   应由调查员统计各机器人上报后统一打印；
+        #   各机器人只上报自己的准备状态，不该自己数、自己打。
+        try:
+            _rc = sch.ready_count()
+            _rt = sch.ready_total()
+            _rp = sch.ready_pending()
+            self._emit_log_throttled(
+                "INFO",
+                "准备状态：已准备 %d/%d%s"
+                % (_rc, _rt,
+                   "（全体就绪）" if _rp <= 0 else "，还差 %d 个" % _rp),
+                key="ready_summary", interval=3.0)
+        except Exception as _e_rs:
+            logger.debug("[调查员] 准备状态汇总异常：%s", _e_rs)
+        # **playing 阶段结束判定**（用户 12-21 规则①②）：
+        #   ① 胡牌人数 = 参与对局人数 − 1
+        #   ② 未胡牌玩家均被问询、但都无操作、无【请出牌】（牌堆摸完）
+        #   满足任一条 → playing 结束，进入结算阶段。
+        try:
+            if (not sch.is_restart_mode()) and sch.playing_finished():
+                _rsn = sch.playing_finished_reason()
+                self._emit_log(
+                    "INFO",
+                    "调查员：playing 阶段结束（%s）→ 进入结算阶段" % _rsn)
+                try:
+                    sch.begin_restart(self.robot.id, force=True)
+                except Exception as _e_br:
+                    logger.debug("[调查员] 进入结算异常：%s", _e_br)
+                try:
+                    sch.clear_playing_tracking()
+                except Exception:
+                    pass
+        except Exception as _e_pf:
+            logger.debug("[调查员] playing 结束判定异常：%s", _e_pf)
         try:
             _phase = self._consensus_phase_from_reports()
             _reports = {}
@@ -1966,11 +2002,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         try:
             if sch is not None:
                 all_ready = sch.mark_ready(self.robot.id)
-                self._emit_log(
-                    "INFO", "准备状态：已准备 %d/%d%s"
-                    % (sch.ready_count(), sch.ready_total(),
-                       "（全体就绪）" if all_ready else
-                       "，还差 %d 个" % sch.ready_pending()))
+                # **全场汇总（已准备 N/M）改由调查员打印**（用户 12-21 纠正）：
+                #   本机只上报自己的准备状态，不自己数、不自己打汇总日志。
                 if all_ready:
                     self._emit_log("INFO", "全体已准备，进入对局流程检查")
         except Exception as e:
@@ -7046,6 +7079,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         if self.scheduler is not None:
                             # 记录本家已胡（全局），供血战剩余人数判定
                             self.scheduler.mark_hu_done(self.robot.id)
+                            # **playing→结算 判定规则①**（用户 12-21）：
+                            #   胡牌人数 = 参与对局人数 − 1 → playing 结束。
+                            try:
+                                self.scheduler.mark_hu(self.robot.id)
+                            except Exception:
+                                pass
                             # 血战：剩余未胡 >= 2 → 继续对局；
                             # 否则（2人局/非血战，只剩 1 家）本局结束。
                             # Poco 模式此前只设 _hu_done + release_turn，
@@ -10246,6 +10285,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             self._emit_log(
                 "INFO",
                 "未检测到【请出牌】，step结束，通知下家开始问询")
+            # **playing→结算 判定规则②**（用户 12-21）：
+            #   未胡牌玩家均被问询、且都无操作、无【请出牌】 → 牌堆摸完
+            #   → playing 阶段结束，进入结算阶段。
+            try:
+                self.scheduler.mark_asked_no_action(self.robot.id)
+            except Exception:
+                pass
             return None
         self._emit_log("INFO", "检测到【请出牌】，轮到我出牌，开始出牌")
         # **计时**（用户 12-10）：_is_my_turn 在这里也调了一次

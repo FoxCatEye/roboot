@@ -148,6 +148,11 @@ class RobotManager:
         self._baoting_reports: Dict[str, tuple] = {}
         self._baoting_done = False           # 所有闲家是否已通过
         self._baoting_dealer = ""            # 庄家 robot_id（上报时带入）
+        # **playing 阶段统计**（用户 12-21 playing→结算 判定）：
+        #   _hu_players       本局已胡牌的机器人
+        #   _no_action_asked  本局被问询过且无操作、无【请出牌】的机器人
+        self._hu_players: set = set()
+        self._no_action_asked: set = set()
         # **调查员**（用户 12-01）：手动指定、只判定不操作、不绑定设备
         self._checker_only = ""
         # 各机器人上报的界面判定（调查员汇总用）
@@ -1003,6 +1008,73 @@ class RobotManager:
         except Exception:
             return []
 
+    def mark_hu(self, robot_id: str) -> None:
+        """记录本局**已胡牌**的机器人（用户 12-21 playing→结算 判定规则①）。"""
+        if not robot_id:
+            return
+        try:
+            with self._turn_lock:
+                self._hu_players.add(robot_id)
+        except Exception:
+            pass
+
+    def mark_asked_no_action(self, robot_id: str) -> None:
+        """记录本局**被问询过、且无操作、无【请出牌】**的机器人
+        （用户 12-21 判定规则②：牌堆摸完）。"""
+        if not robot_id:
+            return
+        try:
+            with self._turn_lock:
+                self._no_action_asked.add(robot_id)
+        except Exception:
+            pass
+
+    def clear_playing_tracking(self) -> None:
+        """新一局 → 清空 playing 阶段的胡牌/无操作统计。"""
+        try:
+            with self._turn_lock:
+                self._hu_players = set()
+                self._no_action_asked = set()
+        except Exception:
+            pass
+
+    def playing_finished(self) -> bool:
+        """**playing 阶段是否已结束**（用户 12-21 规则）。
+
+        ① **胡牌人数 = 参与对局人数 − 1** → 结束。
+           例：胡牌人数 3、对局人数 4 → 胡到 3 家即 playing 结束、进入结算；
+           对局人数 2 → 胡 1 家即结束。
+        ② **未胡牌玩家均被问询、但都无操作、无【请出牌】** → 牌堆摸完 →
+           playing 结束、进入结算。
+        """
+        try:
+            with self._turn_lock:
+                _part = len(self._exec or [])
+                if not _part:
+                    return False
+                _hu = len(self._hu_players)
+                if _hu >= _part - 1:
+                    return True
+                _wei = _part - _hu
+                if _wei > 0 and len(self._no_action_asked) >= _wei:
+                    return True
+                return False
+        except Exception:
+            return False
+
+    def playing_finished_reason(self) -> str:
+        """playing 结束的原因（用于日志）。"""
+        try:
+            with self._turn_lock:
+                _part = len(self._exec or [])
+                _hu = len(self._hu_players)
+                if _part and _hu >= _part - 1:
+                    return "胡牌 %d 家（对局 %d 家）→ 胡牌人数=参与人数-1" % (
+                        _hu, _part)
+                return "未胡牌玩家均已问询且无操作无【请出牌】→ 牌堆摸完"
+        except Exception:
+            return ""
+
     def note_baoting_dealer(self, dealer_id: str) -> None:
         """补记庄家 robot_id（幂等）。
 
@@ -1728,6 +1800,10 @@ class RobotManager:
                 return
             self._restart_mode = True
             self._restart_phase = PHASE_CHECK
+            # **新一局 → 清空 playing 阶段统计**（用户 12-21 规则①②）：
+            #   胡牌人数、无操作问询数都是"本局"的。
+            self._hu_players = set()
+            self._no_action_asked = set()
             # 重开局时**所有玩家都重新开始**（用户 12-01）——
             # 已胡牌的玩家也要点【继续游戏】，不排除。
             self._restart_remaining = set(self._exec)
