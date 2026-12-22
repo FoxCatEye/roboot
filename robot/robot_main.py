@@ -1396,17 +1396,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 的那台才执行 → 其余机器人卡在 `_wait_for_check()` 永远等
                 # 不到通知（实测 19:23 机器人1 独占定缺、机器人2/3 从未
                 # 执行，机器人1 反复"还差 2 个"空转）。
-                if self._has_pre_game_phase():
-                    try:
-                        if self._check_pre_game_phases():
-                            self._emit_log_throttled(
-                                "WARN",
-                                "[门控3] 卡在前置阶段（准备/换三张/定缺）"
-                                "→ 本轮跳过，未进入出牌流程",
-                                key="gate3_pre", interval=5.0)
-                            self._notify_siblings()
-                            return None
-                    except Exception as e:
+                #
+                # **前置阶段绝不触发抢轮次**（用户 12-21 明确要求）：
+                #   这里**无条件**尝试前置阶段处理，命中就结束本轮，
+                #   压根不走到下面的 `_acquire_turn()`。
+                #   原来还有一道 `_has_pre_game_phase()` 门槛（麻将的
+                #   准备阶段被它挡掉 → 落到抢轮次 → 抢不到就跳过
+                #   → 永远点不了【准备】，实测 [机器人4][庄下] 每 5 秒
+                #   「抢轮次失败」，其他台一直「还差 1 个」）。
+                #   `_check_pre_game_phases()` 内部按界面类型自行判定，
+                #   不在准备/换三张/定缺界面就返回 False，不会误触发。
+                try:
+                    if self._check_pre_game_phases():
+                        self._emit_log_throttled(
+                            "WARN",
+                            "[门控3] 卡在前置阶段（准备/换三张/定缺）"
+                            "→ 本轮跳过，未进入出牌流程",
+                            key="gate3_pre", interval=5.0)
+                        self._notify_siblings()
+                        return None
+                except Exception as e:
                         logger.debug("[前置阶段] 处理异常：%s", e)
                 # **取消探测**（用户 12-10）：首出牌者 = 问询顺序队首
                 # （`set_default_play_order` 按庄家位置排好），不再由
@@ -1424,24 +1433,50 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     logger.warning("[%s] step 调度异常：%r", self.robot.name, e)
         # 正常轮转：轮到自己才操作
         if not self._acquire_turn():
-            # **抢不到轮次时仍要处理前置阶段**（用户 12-21）：
-            #   准备 / 换三张 / 定缺是**每台机器人各自的界面**，
-            #   与"轮到我出牌/探测"无关，不该受轮次限制。
-            #   否则没抢到轮次的那台永远点不了【准备】→ 其他台一直
-            #   「已准备，等待其他机器人（还差 1 个）」卡死。
-            #   实测日志：
-            #     [机器人1/2/3] 已准备，等待其他机器人（还差 3/2/1 个）
-            #     [机器人4][庄下] [门控4] 抢轮次失败（队首不是本机）→ 本轮跳过
+            # **抢轮次只为"出牌决策"服务**（用户 12-21 说明）：
+            #   串行问询的目的是防止多台同时 dump Poco（每次 200ms+）、
+            #   同时点击同一界面、日志交错。而
+            #   **准备 / 换三张 / 定缺 / 结算 都是每台机器人各自的界面**，
+            #   与"轮到我出牌"无关；串行反而会让没抢到的那台永远卡住
+            #   —— 队列在前置阶段 `return None` 时不 release_turn，
+            #   队首永远是同一台（实测 [机器人4][庄下] 每 5 秒"抢轮次失败"，
+            #   其他台一直「已准备，等待其他机器人（还差 1 个）」）。
+            _sc_nt = ""
+            try:
+                if self._use_poco and self.poco_game is not None:
+                    _sc_nt = self.poco_game.detect_screen()
+            except Exception:
+                _sc_nt = ""
+            # ① 前置阶段（准备/换三张/定缺）
             try:
                 if self._check_pre_game_phases():
                     self._notify_siblings()
                     return None
             except Exception as _e_pg:
                 logger.debug("[前置阶段] 抢轮次失败后补检异常：%s", _e_pg)
-            # 没抢到轮次也要通知，否则持有轮次的那方若正好在等通知就会互等
+            # ② 结算类界面 → 兜底点击（继续游戏/同意/再来一局）
+            if _sc_nt in (self.SCREEN_SETTLE_CONTINUE,
+                          self.SCREEN_SETTLE_JS,
+                          self.SCREEN_BIGSETTLE_INVITE,
+                          self.SCREEN_BIGSETTLE_NOINVITE):
+                try:
+                    if self._poco_settlement_guard():
+                        self._notify_siblings()
+                        return None
+                except Exception as _e_sg:
+                    logger.debug("[兜底] 抢轮次失败后补检异常：%s", _e_sg)
+            # ③ 真的轮到出牌才需要等轮次；其他界面把"卡在哪"打清楚
+            try:
+                _head = (self.scheduler._turn_queue or [None])[0]
+            except Exception:
+                _head = None
             self._emit_log_throttled(
-                "WARN", "[门控4] 抢轮次失败（队首不是本机）→ 本轮跳过",
+                "WARN",
+                "[门控4] 抢轮次失败（队首=%s 本机=%s 界面=%s）→ 本轮跳过"
+                % (_head or "?", self.robot.id,
+                   self.SCREEN_NAMES.get(_sc_nt, _sc_nt) or "(未识别)"),
                 key="gate4_turn", interval=5.0)
+            # 没抢到轮次也要通知，否则持有轮次的那方若正好在等通知就会互等
             self._notify_siblings()
             return None
         try:
@@ -2156,11 +2191,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     _scr0 = self.poco_game.detect_screen()
                 except Exception:
                     _scr0 = ""
-            self._report_phase_not_found(_scr0)
-            self._maybe_rollback_pre_phase(_scr0)
+            # **只在真正处于前置阶段时才做"未检查到→回退"判定**
+            # （用户 12-21）：`_check_pre_game_phases()` 现在被**无条件**调用
+            # （前置阶段绝不触发抢轮次），若不守卫，牌局界面识别成 unknown 时
+            # 会误报"未检查到"→ 误触发回退。
+            try:
+                _ph_now = str(
+                    self.scheduler.pre_phase()) if self.scheduler else ""
+            except Exception:
+                _ph_now = ""
+            if _ph_now:
+                self._report_phase_not_found(_scr0)
+                self._maybe_rollback_pre_phase(_scr0)
         except Exception as e:
             logger.debug("[前置阶段] 回退检查异常：%s", e)
-
         # Poco 模式：用 Poco 控件判断 准备/已准备/换三张/定缺
         # （换三张、定缺路径由用户 11-11 提供：.../游戏/Rules/HuanSanZhang、
         #   .../游戏/Rules/DingQue；报听仍走识图模板）
