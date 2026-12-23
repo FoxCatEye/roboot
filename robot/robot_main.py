@@ -7509,7 +7509,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 except Exception:
                                     pass
                             self.scheduler.release_turn(self.robot.id, acted=True)
-                            self.scheduler.notify_check()
+                            # 不广播：playing 定向问询中，广播会唤醒所有台造成混乱
                     except Exception:
                         pass
                     # 诊断（用户 11-11）：胡牌处理结束后打一条，便于区分
@@ -7907,7 +7907,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         # 自己已胡，不再参与出牌，但仍需让出轮次给别人
                         try:
                             self.scheduler.release_turn(self.robot.id, acted=True)
-                            self.scheduler.notify_check()
+                            # 不广播：playing 定向问询中，避免唤醒所有台
                         except Exception:
                             pass
                         return True
@@ -8092,12 +8092,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         # 碰/杠后本家保留轮次（出牌），不交棒下家（见 _step）
                         self._keep_turn_after_meld = True
                         self._emit_log("INFO", "碰/杠完成，等待「请出牌」提示后出牌")
-                        # 通知其他机器人重新检查画面：碰/杠改变了全场可见牌，
-                        # 它们手里的帧已经过期
-                        try:
-                            self.scheduler.notify_check()
-                        except Exception:
-                            pass
+                        # 不广播：碰/杠后牌权仍在本机，广播会唤醒其他机器人
+                        # 导致问询混乱（用户 12-23 实测）
                     # 碰/杠之后**不再重置首出牌者**（用户 12-10）：
                     # 取消探测后首出牌者 = 问询顺序队首，重置会导致
                     # 重新按探测逻辑定位首出牌者（探测已取消）。
@@ -8194,11 +8190,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         self._emit_log(
             "INFO", "碰/杠后尚未出现「请出牌」（已采样 %d 次），本轮不出牌，继续等待" % tries)
-        try:
-            if self.scheduler is not None:
-                self.scheduler.notify_check()
-        except Exception:
-            pass
+        # 不广播：碰/杠后牌权仍在本机，广播会唤醒所有机器人造成问询混乱
+        # （用户 12-23：17:19:17 机器人1 与机器人3 同时 step 开始）
         return False
 
     def _acquire_turn(self) -> bool:
