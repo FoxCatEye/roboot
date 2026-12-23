@@ -87,7 +87,7 @@ def test_dealer_no_discard_enters_baoting():
     m = _mk_manager(["r1", "r2", "r3"])
     m.begin_baoting_check()
     _roles_3p(m)
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     assert m._baoting_check_pending is True, \
         "庄家无请出牌时过渡态应保持，等闲家上报"
     assert m._baoting_done is False
@@ -98,7 +98,7 @@ def test_all_xianjia_passed_releases():
     m = _mk_manager(["r1", "r2", "r3"])
     m.begin_baoting_check()
     _roles_3p(m)
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     # r2 无报听 (0,0)；r3 有报听且已点 (1,1)
     m.report_baoting_state("r2", False, False)
     assert m._baoting_check_pending is True, "只收到 1 个闲家，不能放行"
@@ -114,7 +114,7 @@ def test_baoting_btn_not_clicked_blocks():
     m = _mk_manager(["r1", "r2", "r3"])
     m.begin_baoting_check()
     _roles_3p(m)
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     m.report_baoting_state("r2", False, False)
     m.report_baoting_state("r3", True, False)      # 有按钮未点
     assert m._baoting_check_pending is True, "(1,0) 不应放行"
@@ -128,7 +128,7 @@ def test_baoting_clicked_later_passes():
     m = _mk_manager(["r1", "r2", "r3"])
     m.begin_baoting_check()
     _roles_3p(m)
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     m.report_baoting_state("r2", False, False)
     m.report_baoting_state("r3", True, False)
     assert m._baoting_check_pending is True
@@ -141,7 +141,7 @@ def test_begin_resets_reports():
     m = _mk_manager(["r1", "r2", "r3"])
     m.begin_baoting_check()
     _roles_3p(m)
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     m.report_baoting_state("r2", False, False)
     m.report_baoting_state("r3", True, True)
     assert m._baoting_done is True
@@ -162,7 +162,7 @@ def test_xianjia_set_from_dealer_only():
     m = _mk_manager(["r1", "r2"])
     m.begin_baoting_check()
     m.report_mj_role("r1", "dealer")          # 只有庄家身份
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     assert m._baoting_xianjia_ids() == ["r2"], \
         "闲家集合应为执行区除庄家外，实际 %s" % m._baoting_xianjia_ids()
     m.report_baoting_state("r2", False, False)
@@ -180,7 +180,7 @@ def test_clicked_without_btn_normalized():
     m = _mk_manager(["r1", "r2"])
     m.begin_baoting_check()
     m.report_mj_role("r1", "dealer")
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     m.report_baoting_state("r2", False, True)      # 矛盾状态 (0,1)
     assert m._baoting_reports["r2"] == (True, True), \
         "(0,1) 应归一化为 (1,1)，实际 %s" % (m._baoting_reports["r2"],)
@@ -237,7 +237,7 @@ def test_no_xianjia_waits():
     m = _mk_manager(["r1", "r2", "r3"])
     m.begin_baoting_check()
     m.report_mj_role("r1", "dealer")
-    m.report_baoting_result(has_baoting=True)
+    m.report_baoting_result(has_baoting=True, dealer_id="r1")
     m.report_baoting_state("r1", False, False)
     assert m._baoting_check_pending is True, \
         "闲家集合为空时不应放行（等身份上报）"

@@ -408,7 +408,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._stage_reported_for = ""
         # **重开局流程与画面不一致的计时**（用户 12-23）：界面已是牌局中
         # 但重开局仍停在 check/continue 超过 25 秒 → 强制结束重开局。
-        self._restart_stuck_since = 0.0
         # **静默看门狗**（用户 12-23）：最近一次 step 完成时刻
         self._last_step_ts = time.time()
         # **本局因胡牌结束 → 不通知下家问询**（用户 12-23 规则 2）
@@ -618,9 +617,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #       20s 机器人4 仍未上报 → 调查员通知机器人4「当前阶段=准备阶段」。
         try:
             _PH_NAMES = {"ready": "准备阶段", "exchange": "换三张阶段",
-                         "dingque": "定缺阶段"}
+                         "dingque": "定缺阶段", "baoting": "报听检查阶段"}
             _ph_list = []
-            if sch.in_ready_phase():
+            if sch.in_baoting_phase():
+                # **报听检查阶段**（用户 12-23 流程里的正式阶段）
+                _ph_list = ["baoting"]
+            elif sch.in_ready_phase():
                 _ph_list = ["ready"]
             else:
                 _cur_pre = str(sch.pre_phase() or "")
@@ -656,6 +658,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     key="ready_summary", interval=5.0)
         except Exception as _e_rs:
             logger.debug("[调查员] 准备状态汇总异常：%s", _e_rs)
+        # **报听检查阶段进度 n/n**（用户 12-23：N = 对局人数，含庄家）
+        try:
+            if sch.in_baoting_phase():
+                _bc, _bt, _bp = sch.baoting_summary()
+                self._emit_log_throttled(
+                    "INFO",
+                    "报听检查阶段：已完成 %d/%d%s"
+                    % (_bc, _bt,
+                       "（全员完成）" if _bp <= 0 else "，还差 %d 个" % _bp),
+                    key="baoting_summary", interval=5.0)
+        except Exception as _e_bs:
+            logger.debug("[调查员] 报听阶段汇总异常：%s", _e_bs)
         # **playing 阶段结束判定**（用户 12-21 规则①②）：
         #   ① 胡牌人数 = 参与对局人数 − 1
         #   ② 未胡牌玩家均被问询、但都无操作、无【请出牌】（牌堆摸完）
@@ -1170,8 +1184,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             self._report_ready("收到阶段通知")
                     except Exception as _e_rr:
                         logger.debug("[阶段通知] 上报准备异常：%s", _e_rr)
-                    self._notify_siblings()
-                    return None
+                    # **报听检查阶段**：本机正常流程每轮都会重新上报，
+                    #   这里不提前 return，继续走下面的报听门控。
+                    if _ph_hit == "baoting":
+                        _ph_hit = ""
+                    else:
+                        self._notify_siblings()
+                        return None
         except Exception as _e_ph:
             logger.debug("[阶段通知] 处理异常：%s", _e_ph)
         # **已上报 → 只等检查员通知，不做其他判断**（用户 17:19 第 2 点）。
@@ -1593,27 +1612,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     #   → 机器人不处理操作按钮 → 整局静默。
                     #   这里按"本机界面 = playing"持续超过 25 秒做兜底，
                     #   结束重开局回到正常问询（操作按钮/出牌都能处理）。
-                    try:
-                        if self._is_playing_now():
-                            _rs_since = float(getattr(
-                                self, "_restart_stuck_since", 0.0) or 0.0)
-                            if not _rs_since:
-                                self._restart_stuck_since = time.time()
-                            elif time.time() - _rs_since > 25.0:
-                                self._restart_stuck_since = 0.0
-                                self._emit_log(
-                                    "WARN",
-                                    "界面已在牌局中但重开局流程仍停在 %s 超过 "
-                                    "25 秒 → 强制结束重开局，恢复正常问询"
-                                    % (sch.restart_phase() or "?"))
-                                try:
-                                    sch.finish_restart("界面已在牌局中（超时兜底）")
-                                except Exception:
-                                    pass
-                        else:
-                            self._restart_stuck_since = 0.0
-                    except Exception as _e_rs:
-                        logger.debug("[重开局] 兜底判定异常：%s", _e_rs)
                     try:
                         return self._step_restart()
                     finally:
@@ -2953,20 +2951,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             "bigsettle_invite", "bigsettle_noinvite")
                     or _bt_age > 3.0):
                 _role = self.poco_game.mj_banker_side(root) or ""
-            # **过渡态超时兜底**（用户 12-23）：超过 30 秒仍无结果 →
-            # 视为「无报听」，放行出牌，并打 WARN 便于事后定位。
-            if _bt_age > 30.0:
-                self._emit_log(
-                    "WARN",
-                    "报听检查过渡态已持续 %.0f 秒仍无结论 → 按「无报听」放行"
-                    % _bt_age)
-                try:
-                    sch.report_baoting_result(has_baoting=False,
-                                              dealer_id="")
-                except Exception:
-                    pass
-                self._bt_transition_since = 0.0
-                return False
         except Exception as _e:
             logger.debug("[报听检查] 判身份异常：%s", _e)
         # ① 上报身份（收齐用于设顺序）
@@ -4236,33 +4220,6 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #   （11:24–11:25 全 4 台卡在「阶段=settle（等待别人点）」）。
         #   到点就按画面做该做的事（点继续游戏/结算/再来一局/同意/准备，
         #   或界面已在牌局中则结束重开局），不再等状态机。
-        try:
-            _now_rs = time.time()
-            if getattr(self, "_rs_phase_seen", "") != phase:
-                self._rs_phase_seen = phase
-                self._rs_phase_ts = _now_rs
-            elif _now_rs - float(getattr(self, "_rs_phase_ts", 0.0) or 0.0) > 40.0:
-                _scr_wd = ""
-                try:
-                    if self._use_poco and self.poco_game is not None:
-                        _scr_wd = self.poco_game.detect_screen()
-                except Exception:
-                    _scr_wd = ""
-                self._emit_log_throttled(
-                    "WARN",
-                    "重开局阶段 %s 已 40 秒未推进（画面=%s）→ 按画面直接行动"
-                    % (phase or "?", _scr_wd or "unknown"),
-                    key="rs_watchdog", interval=20.0)
-                self._rs_phase_ts = _now_rs
-                try:
-                    _r_wd = self._act_by_screen(_scr_wd)
-                    if _r_wd is not None:
-                        return _r_wd
-                except Exception as _e_as:
-                    logger.debug("[重开局] 看门狗按画面行动异常：%s", _e_as)
-                return None
-        except Exception as _e_rs:
-            logger.debug("[重开局] 看门狗异常：%s", _e_rs)
         # 诊断（用户 11-11）：把「本机在重开局流程的哪个阶段」记下来，
         # 否则出现"点完再来一局后无人点同意"时完全看不到各机在干什么
         # （实测 18:07 机器人2 胡牌后静默，无法定位卡在哪一步）。

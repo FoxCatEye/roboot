@@ -1013,6 +1013,9 @@ class RobotManager:
             _ok = set(rid for rid, v in (getattr(
                 self, "_ready_state", {}) or {}).items() if v)
             return _ok | set(getattr(self, "_ready_done", set()) or set())
+        if phase == "baoting":
+            # 报听检查阶段：N = 对局人数（含庄家上报身份）
+            return self.baoting_done_ids()
         reps = getattr(self, "_stage_done_reports", None) or {}
         try:
             return set(reps.get(phase, set()) or set())
@@ -1105,6 +1108,11 @@ class RobotManager:
             if not has_baoting:
                 # **① 庄家有请出牌 → 本局无闲家可报听**（用户 12-21 规则）：
                 #   不进入报听检查，直接结束过渡态，庄家开始出牌。
+                self._baoting_check_pending = False
+                self._baoting_done = True
+            elif self.baoting_all_done():
+                # **庄家最后一个上报**（用户 12-23 严格收齐）：
+                #   庄家一报，n/n（含庄家）就齐了 → 立刻结束报听检查阶段。
                 self._baoting_check_pending = False
                 self._baoting_done = True
         if not has_baoting:
@@ -1263,17 +1271,17 @@ class RobotManager:
         with self._turn_lock:
             self._baoting_reports[robot_id] = (bool(has_btn), bool(clicked))
             _xj = self._baoting_xianjia_ids()
-            _ok = bool(_xj)
             _pending_click = []
             for rid in _xj:
                 rep = self._baoting_reports.get(rid)
                 if rep is None:
-                    _ok = False
                     continue
                 hb, ck = rep
                 if hb and not ck:          # 有报听按钮却没点 → 未通过
-                    _ok = False
                     _pending_click.append(rid)
+            # **严格收齐（用户 12-23）**：报听检查阶段 n/n（N=对局人数，
+            #   含庄家上报身份）全部完成才结束；不再用"只看闲家"的口径。
+            _ok = self.baoting_all_done()
             if _ok:
                 self._baoting_check_pending = False
                 self._baoting_done = True
@@ -1308,6 +1316,48 @@ class RobotManager:
     def baoting_all_passed(self) -> bool:
         """所有闲家是否都已通过报听检查。"""
         return bool(getattr(self, "_baoting_done", False))
+
+    def baoting_done_ids(self) -> set:
+        """报听检查阶段**已完成**的机器人（用户 12-23 规则 3）。
+
+        完成口径 = **对局人数 N**（不是只数闲家）：
+          · 庄家：上报了「有无请出牌」（`_baoting_has is not None`）即完成；
+          · 闲家：上报 `(有报听, 已点击)` 且 `有报听→必须已点击` 即完成。
+        """
+        _done = set()
+        try:
+            if getattr(self, "_baoting_has", None) is not None:
+                _d = str(getattr(self, "_baoting_dealer", "") or "")
+                if _d:
+                    _done.add(_d)
+            for rid, rep in (getattr(self, "_baoting_reports", None)
+                             or {}).items():
+                hb, ck = rep
+                if (not hb) or ck:
+                    _done.add(rid)
+        except Exception:
+            pass
+        return _done
+
+    def baoting_summary(self) -> tuple:
+        """报听检查阶段汇总 (已完成, 对局人数, 还差几个)。"""
+        _need = set(self._participants())
+        _done = self.baoting_done_ids() & _need
+        return (len(_done), len(_need), len(_need - _done))
+
+    def baoting_all_done(self) -> bool:
+        """报听检查阶段是否**全员完成**（N = 对局人数）。"""
+        try:
+            _need = set(self._participants())
+            if not _need:
+                return False
+            return _need.issubset(self.baoting_done_ids())
+        except Exception:
+            return False
+
+    def in_baoting_phase(self) -> bool:
+        """当前是否处于**报听检查阶段**（用户 12-23 流程里的正式阶段）。"""
+        return bool(getattr(self, "_baoting_check_pending", False))
 
     def _maybe_finalize_order(self) -> None:
         """身份收齐后设顺序（用户 12-07）。
@@ -1913,8 +1963,20 @@ class RobotManager:
             return ""
 
     def mark_activity(self, robot_id: str = "") -> None:
-        """记录一次"有机器人实际动作"（出牌/碰杠/胡/点按钮）。"""
+        """记录一次"有机器人实际动作"（出牌/碰杠/胡/点按钮）。
+
+        **同时重置「无操作问询」统计**（用户 12-23 规则 4）：
+        playing 结束条件②是「所有未胡玩家被问询且无操作」，而规则明确
+        「**如果中间有 1 次有操作，重新计算**」——所以任何实际动作都要把
+        `_no_action_asked` 清零，否则会把很久以前的旧记录攒够，提前判
+        「牌堆摸完」进结算。
+        """
         self._last_activity_ts = time.time()
+        try:
+            with self._turn_lock:
+                self._no_action_asked = set()
+        except Exception:
+            pass
 
     def last_activity_ts(self) -> float:
         """最近一次实际动作的时间戳（0 表示还没有过动作）。"""
@@ -2431,7 +2493,10 @@ class RobotManager:
             if self._restart_phase != PHASE_AGAIN:
                 return False
             self._restart_phase = PHASE_AGREE
-            self._agree_done = set()
+            # **发起者也计入完成**（用户 12-23 规则 6）：大局结算阶段 n/n =
+            #   「点【结算】-【再来一局】的 1 人」+「点【同意】的 n-1 人」，
+            #   原来把发起者排除 → n/n 永远差 1。
+            self._agree_done = {robot_id} if robot_id else set()
             # **记录 agree 起始时间**（用户 11-17）：供"创建房间失败"判定超时
             self._agree_started_ts = time.time()
             self._notify_gen += 1
