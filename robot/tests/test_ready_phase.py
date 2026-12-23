@@ -150,6 +150,40 @@ def test_big_settle_counter():
     assert m.big_settle_count() == 2
 
 
+def test_phase_prompt_after_first_report():
+    """用户 12-23：第一个上报满 5 秒后，向仍未上报的玩家催报。"""
+    m = _mk_manager(["r1", "r2", "r3", "r4"])
+    m._pre_phase = "ready"
+    # 还没有任何上报 → 不催
+    assert m.phase_prompt_targets("ready", wait=0.0) == []
+    m.mark_ready("r1")
+    m.report_stage_action_done("r1", "ready")
+    # 第一个上报后，wait=0 → 立即能算出未上报的 3 台
+    _tg = m.phase_prompt_targets("ready", wait=0.0)
+    assert _tg == ["r2", "r3", "r4"], "应催未上报的 3 台，实际 %s" % (_tg,)
+    # 默认 wait=5s → 刚上报时还不催
+    assert m.phase_prompt_targets("ready") == [], "5 秒内不该催"
+    # 催过之后不再重复催同一台
+    m.note_phase_prompt("ready", "r4")
+    assert "r4" not in m.phase_prompt_targets("ready", wait=0.0)
+    # 被催的那台能取到「当前阶段」
+    assert m.take_phase_prompt("r4") == "ready"
+    assert m.take_phase_prompt("r4") == "", "取过一次就清空"
+
+
+def test_phase_prompt_reset_new_round():
+    """进入新一轮准备阶段 → 催报状态重置，可重新催。"""
+    m = _mk_manager(["r1", "r2"])
+    m._pre_phase = "ready"
+    m.mark_ready("r1")
+    m.note_phase_prompt("ready", "r2")
+    assert m.phase_prompt_targets("ready", wait=0.0) == []
+    m.enter_ready_phase()
+    m.mark_ready("r1")
+    _tg = m.phase_prompt_targets("ready", wait=0.0)
+    assert _tg == ["r2"], "新一轮应能重新催 r2，实际 %s" % (_tg,)
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

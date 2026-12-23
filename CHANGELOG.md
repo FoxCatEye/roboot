@@ -1,3 +1,54 @@
+## [1.5.169] - 2026-12-23
+
+### 新增：上报 5 秒未齐 → 调查员定向通知「当前阶段」；静默看门狗（打印线程栈）
+
+#### 用户规则（原文）
+> 上报阶段，调查员收到第一个上报后 5s，会向未上报玩家通知当前阶段，
+> 未上报玩家根据收到的通知进行相应操作。
+> 如：15s 机器人1 上报已准备；16s 机器人2；17s 机器人3；
+> 20s 时机器人4 还未上报状态，调查员会向机器人4 通知当前阶段为-准备阶段；
+> 机器人4 接到通知，进入准备阶段（**无论当前处于什么状态，立马切换至准备阶段**），
+> 发现处于小局结算界面，需要点击【继续游戏】，点击后上报。
+
+#### 实现
+**`robot/manager.py`**
+- 新增 `note_phase_first_report(phase)`：记录每个阶段**第一个**上报时刻
+  （`mark_ready` → `"ready"`，`report_stage_action_done` → 对应阶段）。
+- 新增 `phase_reported_set(phase)`：该阶段已上报集合
+  （准备阶段以 `_ready_state` 为准，并并入 `_ready_done`）。
+- 新增 `phase_prompt_targets(phase, wait=5.0)`：第一个上报满 5 秒后，
+  **仍未上报且尚未被催过**的参与者。
+- 新增 `note_phase_prompt(phase, rid)` / `take_phase_prompt(rid)`：
+  推送并自取「当前阶段」通知。
+- `enter_ready_phase()`：新一轮准备阶段重置 `_phase_first_report["ready"]`
+  与 `_phase_prompted["ready"]`，保证新一局能重新催报。
+
+**`robot/robot_main.py`**
+- 调查员（`_step_checker_only`）：准备/换三张/定缺阶段中，凡满足
+  「第一个上报满 5 秒仍未上报」的玩家，逐个 `notify_check(rid)` +
+  `note_phase_prompt`，并打日志
+  「调查员：robot_4 尚未上报 → 通知它当前阶段=准备阶段」。
+- 机器人（`_step_body` 开头）：取到「当前阶段」通知后**无论当前处于什么状态**
+  立即按该阶段处理 —— 取当前界面 → `_act_by_screen()`（结算界面点【继续游戏】、
+  准备界面点【准备】、结算/邀请按对应按钮）→ 立即上报
+  （`_report_ready()` 等），日志
+  「收到调查员通知：当前阶段=准备阶段 → 立即按界面执行并上报」。
+
+**静默看门狗**（定位"零日志卡死"）
+- `RobotLoop.run()`：每轮 step 结束记录 `_last_step_ts`。
+- 新增 `manager.start_silent_watchdog()`：后台线程每 15 秒检查，
+  某台超过 **45 秒**没走完 step → 把它所在线程的调用栈压成一行打进日志
+  「[静默看门狗] 机器人2 已 120 秒未完成 step，栈：…」，
+  同一台 60 秒内最多报一次。由「启动」时自动拉起。
+
+#### 验证
+- `test_ready_phase.py` **10/10 通过**（新增 `test_phase_prompt_after_first_report`、
+  `test_phase_prompt_reset_new_round`）。
+- 全量 43 个测试文件：**36 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+- 配置文件 md5 前后一致。
+
+**版本号：1.5.168 → 1.5.169**
+
 ## [1.5.168] - 2026-12-23
 
 ### 新增：重开局阶段看门狗（阶段 40 秒不推进 → 按画面直接行动）

@@ -409,6 +409,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # **重开局流程与画面不一致的计时**（用户 12-23）：界面已是牌局中
         # 但重开局仍停在 check/continue 超过 25 秒 → 强制结束重开局。
         self._restart_stuck_since = 0.0
+        # **静默看门狗**（用户 12-23）：最近一次 step 完成时刻
+        self._last_step_ts = time.time()
         # **重开局阶段看门狗**（用户 12-23）
         self._rs_phase_seen = ""
         self._rs_phase_ts = 0.0
@@ -586,6 +588,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 if self._error_streak >= self.max_error_streak:
                     self.pause("连续 %d 次 step 异常，自动暂停" % self._error_streak)
                     break
+            # **记录本轮 step 完成时刻**（用户 12-23 静默看门狗用）：
+            # 卡在某次 step 里时这个时间戳就不再更新 → 看门狗能 dump 线程栈。
+            self._last_step_ts = time.time()
             time.sleep(self.loop_interval_ms / 1000.0)
         logger.info("[%s] RobotLoop 结束", self.robot.name)
 
@@ -604,6 +609,34 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         sch = getattr(self, "scheduler", None)
         if sch is None:
             return None
+        # **5 秒催报**（用户 12-23）：收到**第一个**上报后满 5 秒，
+        #   仍有玩家没上报 → 向这些玩家定向通知"当前阶段为 X"；
+        #   对方收到后立即切到该阶段、按当前界面执行并上报。
+        #   例：15s 机器人1 上报、16s 机器人2、17s 机器人3，
+        #       20s 机器人4 仍未上报 → 调查员通知机器人4「当前阶段=准备阶段」。
+        try:
+            _PH_NAMES = {"ready": "准备阶段", "exchange": "换三张阶段",
+                         "dingque": "定缺阶段"}
+            _ph_list = []
+            if sch.in_ready_phase():
+                _ph_list = ["ready"]
+            else:
+                _cur_pre = str(sch.pre_phase() or "")
+                if _cur_pre in ("exchange", "dingque"):
+                    _ph_list = [_cur_pre]
+            for _ph in _ph_list:
+                for _rid in sch.phase_prompt_targets(_ph):
+                    try:
+                        sch.notify_check(_rid)
+                    except Exception:
+                        pass
+                    sch.note_phase_prompt(_ph, _rid)
+                    self._emit_log(
+                        "INFO",
+                        "调查员：%s 尚未上报 → 通知它当前阶段=%s"
+                        % (_rid, _PH_NAMES.get(_ph, _ph)))
+        except Exception as _e_pmt:
+            logger.debug("[调查员] 催报异常：%s", _e_pmt)
         # **准备状态汇总只在准备阶段打印**（用户 12-21）：
         #   「准备状态：已准备 N/M，还差 K 个」是**全场汇总**，
         #   由调查员统计各机器人上报后统一打印；
@@ -1093,6 +1126,41 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 return self._step_checker_only()
         except Exception:
             pass
+        # **收到调查员「当前阶段」通知 → 立即切到该阶段并执行**（用户 12-23）：
+        #   调查员在第一个上报满 5 秒后，会向仍未上报的玩家定向通知当前阶段。
+        #   本机无论现在处于什么状态，都立即按该阶段处理：
+        #   处于小局结算界面就点【继续游戏】、准备界面就点【准备】……
+        #   做完立刻上报（`_report_ready` / 阶段动作上报）。
+        try:
+            _sch_p = getattr(self, "scheduler", None)
+            if _sch_p is not None:
+                _ph_hit = _sch_p.take_phase_prompt(self.robot.id)
+                if _ph_hit:
+                    _nm = {"ready": "准备阶段", "exchange": "换三张阶段",
+                           "dingque": "定缺阶段"}.get(_ph_hit, _ph_hit)
+                    self._emit_log(
+                        "INFO",
+                        "收到调查员通知：当前阶段=%s → 立即按界面执行并上报"
+                        % _nm)
+                    _scr_hit = ""
+                    try:
+                        if self._use_poco and self.poco_game is not None:
+                            _scr_hit = self.poco_game.detect_screen()
+                    except Exception:
+                        _scr_hit = ""
+                    try:
+                        self._act_by_screen(_scr_hit)
+                    except Exception as _e_ab:
+                        logger.debug("[阶段通知] 按画面执行异常：%s", _e_ab)
+                    try:
+                        if _ph_hit == "ready":
+                            self._report_ready("收到阶段通知")
+                    except Exception as _e_rr:
+                        logger.debug("[阶段通知] 上报准备异常：%s", _e_rr)
+                    self._notify_siblings()
+                    return None
+        except Exception as _e_ph:
+            logger.debug("[阶段通知] 处理异常：%s", _e_ph)
         # **已上报 → 只等检查员通知，不做其他判断**（用户 17:19 第 2 点）。
         #
         # 上报后本阶段的事已经做完了，剩下的等检查员统一推进，

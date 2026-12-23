@@ -885,6 +885,14 @@ class RobotPanel(QWidget):
                                    % robot.name)
         except Exception as e:
             logger.debug("[执行区] 启动前移入失败：%s", e)
+        # **静默看门狗**（用户 12-23）：某台 45 秒无 step 就打印线程栈，
+        #   用于定位"完全静默零日志"的卡点。
+        try:
+            _wd = getattr(self.manager, "start_silent_watchdog", None)
+            if callable(_wd):
+                _wd()
+        except Exception as e:
+            logger.debug("[静默看门狗] 启动失败：%s", e)
         # 启动时重置轮转队列：所有机器人从队首开始依次问询
         self.manager.reset_turn_queue()
         for robot in self.manager.list_robots():

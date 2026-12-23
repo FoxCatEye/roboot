@@ -13,6 +13,7 @@ import sys
 import threading
 import random
 import time
+import traceback
 from typing import Dict, List, Optional
 
 from robot.knowledge_base import KnowledgeBase, ProjectConfig
@@ -929,6 +930,139 @@ class RobotManager:
             self._mj_roles[robot_id] = role
         self._maybe_finalize_order()
         return True
+
+    def start_silent_watchdog(self) -> None:
+        """启动**静默看门狗**（用户 12-23）。
+
+        某台机器人超过 45 秒没走完一次 step（`_last_step_ts` 不再更新），
+        就把它所在线程的调用栈打进日志 —— 用于定位"完全静默、零日志"
+        的阻塞点（实测 11:36–11:37 机器人2 全程无日志，只能靠栈定位）。
+        同一台 60 秒内最多报一次。栈压成一行，便于日志过滤。
+        """
+        if getattr(self, "_silent_wd_thread", None) is not None:
+            return
+
+        def _loop() -> None:
+            _last = {}
+            while True:
+                time.sleep(15.0)
+                try:
+                    frames = sys._current_frames()
+                except Exception:
+                    continue
+                for rid, rob in list(self._robots.items()):
+                    lp = getattr(rob, "_loop", None)
+                    if lp is None:
+                        continue
+                    try:
+                        if not lp.isRunning():
+                            continue
+                    except Exception:
+                        continue
+                    ts = float(getattr(lp, "_last_step_ts", 0.0) or 0.0)
+                    if not ts:
+                        continue
+                    age = time.time() - ts
+                    if age < 45.0:
+                        continue
+                    if time.time() - _last.get(rid, 0.0) < 60.0:
+                        continue
+                    _last[rid] = time.time()
+                    f = frames.get(lp.ident)
+                    if f is None:
+                        stack = "(取不到线程栈)"
+                    else:
+                        stack = " << ".join(
+                            "%s:%s" % (fr.f_code.co_filename.split(
+                                "new-robot")[-1], fr.f_lineno)
+                            for fr in traceback.extract_stack(f)[-6:])
+                    logger.warning(
+                        "[静默看门狗] %s 已 %.0f 秒未完成 step，栈：%s",
+                        rob.name, age, stack)
+
+        t = threading.Thread(target=_loop, name="silent-watchdog",
+                             daemon=True)
+        t.start()
+        self._silent_wd_thread = t
+        logger.info("静默看门狗已启动（45 秒无 step 即打印线程栈）")
+
+    def note_phase_first_report(self, phase: str) -> None:
+        """记录某阶段**第一个**上报时刻（用户 12-23）。
+
+        调查员据此在 5 秒后向仍未上报的玩家定向通知"当前阶段"。
+        """
+        if not phase:
+            return
+        try:
+            with self._notify_cv:
+                d = getattr(self, "_phase_first_report", None)
+                if not isinstance(d, dict):
+                    d = {}
+                    self._phase_first_report = d
+                d.setdefault(phase, time.time())
+        except Exception:
+            pass
+
+    def phase_reported_set(self, phase: str) -> set:
+        """某阶段**已上报**的机器人集合。
+
+        准备阶段以 `_ready_state`（`mark_ready` 记录，`_report_ready` 走的就是
+        这条）为准，并并入 `_ready_done`；换三张/定缺看 `_stage_done_reports`。
+        """
+        if phase == "ready":
+            _ok = set(rid for rid, v in (getattr(
+                self, "_ready_state", {}) or {}).items() if v)
+            return _ok | set(getattr(self, "_ready_done", set()) or set())
+        reps = getattr(self, "_stage_done_reports", None) or {}
+        try:
+            return set(reps.get(phase, set()) or set())
+        except Exception:
+            return set()
+
+    def phase_prompt_targets(self, phase: str, wait: float = 5.0) -> list:
+        """第一个上报满 wait 秒后，仍未上报、且尚未被催过的参与者。"""
+        try:
+            with self._notify_cv:
+                d = getattr(self, "_phase_first_report", None) or {}
+                ts = float(d.get(phase, 0.0) or 0.0)
+                if not ts or (time.time() - ts) < wait:
+                    return []
+                need = (set(self._participants())
+                        - self.phase_reported_set(phase))
+                pr = getattr(self, "_phase_prompted", None)
+                if not isinstance(pr, dict):
+                    pr = {}
+                    self._phase_prompted = pr
+                asked = pr.setdefault(phase, set())
+                return sorted(need - asked)
+        except Exception:
+            return []
+
+    def note_phase_prompt(self, phase: str, robot_id: str) -> None:
+        """记录已向某台推送"当前阶段"通知，并挂一条待它自取的通知。"""
+        try:
+            with self._notify_cv:
+                pr = getattr(self, "_phase_prompted", None)
+                if not isinstance(pr, dict):
+                    pr = {}
+                    self._phase_prompted = pr
+                pr.setdefault(phase, set()).add(robot_id)
+                q = getattr(self, "_phase_prompt_for", None)
+                if not isinstance(q, dict):
+                    q = {}
+                    self._phase_prompt_for = q
+                q[robot_id] = phase
+        except Exception:
+            pass
+
+    def take_phase_prompt(self, robot_id: str) -> str:
+        """取出（并清除）推给本机的"当前阶段"通知；无则返回空串。"""
+        try:
+            with self._notify_cv:
+                q = getattr(self, "_phase_prompt_for", None) or {}
+                return str(q.pop(robot_id, "") or "")
+        except Exception:
+            return ""
 
     def begin_baoting_check(self) -> None:
         """换三张全部完成 → 进入报听检查过渡态（用户 12-07）。
@@ -2690,6 +2824,9 @@ class RobotManager:
             p = phase or (getattr(self, "_pre_phase", "") or "")
             s = self._stage_done_reports.setdefault(p, set())
             s.add(robot_id)
+            # **记录该阶段第一个上报时刻**（用户 12-23）：调查员据此在 5 秒后
+            # 向仍未上报的玩家定向通知"当前阶段"。
+            self.note_phase_first_report(p)
             self._notify_gen += 1
             self._notify_cv.notify_all()
         logger.info("[阶段检查] %s 上报：%s 阶段动作完成（%d/%d）",
@@ -2868,6 +3005,8 @@ class RobotManager:
         """
         with self._notify_cv:
             self._ready_state[robot_id] = True
+            # **记录准备阶段第一个上报时刻**（用户 12-23）
+            self.note_phase_first_report("ready")
             need = self._participants() or {robot_id}
             done = set(rid for rid, ok in self._ready_state.items() if ok)
             left = need - done
@@ -2948,6 +3087,18 @@ class RobotManager:
                 #   就判「全部机器人完成」，换三张被跳过。
                 self._exchange_done = set()
                 self._dingque_done = set()
+                # **新一轮准备阶段 → 重置催报状态**（用户 12-23）：
+                #   上一轮的"第一个上报时刻"和"已催过谁"都要清，
+                #   否则新一局不会重新催未上报的玩家。
+                try:
+                    _d = getattr(self, "_phase_first_report", None)
+                    if isinstance(_d, dict):
+                        _d.pop("ready", None)
+                    _pr = getattr(self, "_phase_prompted", None)
+                    if isinstance(_pr, dict):
+                        _pr.pop("ready", None)
+                except Exception:
+                    pass
                 try:
                     if isinstance(getattr(self, "_stage_done_reports", None),
                                   dict):
