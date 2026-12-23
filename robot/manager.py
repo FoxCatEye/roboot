@@ -1962,7 +1962,11 @@ class RobotManager:
             self._no_action_asked = set()
             # 重开局时**所有玩家都重新开始**（用户 12-01）——
             # 已胡牌的玩家也要点【继续游戏】，不排除。
-            self._restart_remaining = set(self._exec)
+            # **只算真正有设备的参战机器人**（用户 12-23）：
+            #   原来用 `_exec`，而调查员（无设备、只判定）也可能在里面，
+            #   或调用方把自己 add 进去 → 「等待 5 个机器人点继续游戏」
+            #   而实际只有 4 台有画面 → `mark_continue_done` 永远凑不齐。
+            self._restart_remaining = set(self._participants())
             self._settle_actor = None
             self._agree_done = set()
             # 新一轮重开局 → 清空「再来一局」确认状态（用户 11-13）
@@ -1985,7 +1989,7 @@ class RobotManager:
                 # 没指定调查员时退回随机选（兼容未配置调查员的场景）
                 pool = sorted(self._exec)
                 self._checker = pool[random.randint(0, len(pool) - 1)] if pool else robot_id
-            if robot_id:
+            if robot_id and robot_id in self._participants():
                 self._restart_remaining.add(robot_id)
             self._notify_gen += 1
             self._notify_cv.notify_all()
@@ -2305,7 +2309,7 @@ class RobotManager:
             if self._restart_phase != PHASE_CHECK:
                 return self._restart_phase
             self._restart_phase = PHASE_CONTINUE
-            self._restart_remaining = set(self._exec)
+            self._restart_remaining = set(self._participants())
             self._phase_started_ts = time.time()
             self._notify_gen += 1
             self._notify_cv.notify_all()
@@ -2364,7 +2368,7 @@ class RobotManager:
             self._deck_exhausted = True
             if not self._restart_mode:
                 self._restart_mode = True
-                self._restart_remaining = set(self._exec)
+                self._restart_remaining = set(self._participants())
                 pool = sorted(self._exec)
                 self._checker = (pool[0] if pool else robot_id)
                 self._restart_phase = PHASE_CHECK
@@ -2613,7 +2617,7 @@ class RobotManager:
             if not self._restart_mode:
                 return ""
             self._restart_phase = PHASE_CHECK
-            self._restart_remaining = set(self._exec)
+            self._restart_remaining = set(self._participants())
             self._agree_done = set()
             self._settle_actor = None
             self._phase_started_ts = time.time()
