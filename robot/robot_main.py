@@ -411,6 +411,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._restart_stuck_since = 0.0
         # **静默看门狗**（用户 12-23）：最近一次 step 完成时刻
         self._last_step_ts = time.time()
+        # **本局因胡牌结束 → 不通知下家问询**（用户 12-23 规则 2）
+        self._hu_ended_game = False
         # **重开局阶段看门狗**（用户 12-23）
         self._rs_phase_seen = ""
         self._rs_phase_ts = 0.0
@@ -688,6 +690,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         "INFO",
                         "调查员汇总各机器人上报 → 全域状态广播：%s"
                         % getattr(sch, "PHASE_NAMES", {}).get(_phase, _phase))
+                # **规则 3（用户 12-23）**：调查员收到结算上报 →
+                #   通知**所有玩家**进入结算流程（广播问询，不挑单台）。
+                if _phase == "settle":
+                    try:
+                        sch.notify_check()
+                    except Exception as _e_nc:
+                        logger.debug("[调查员] 结算广播异常：%s", _e_nc)
+                    self._emit_log_throttled(
+                        "INFO",
+                        "调查员：收到结算上报 → 通知所有玩家进入结算流程",
+                        key="checker_settle_bc", interval=5.0)
                 # **阶段判定权归调查员**（用户 12-03 bug2）：
                 # 机器人上报"疑似结算"事实 → 调查员确认阶段为"结算中"，
                 # 由**调查员**统一 begin_restart（机器人不再自行触发）。
@@ -1810,14 +1823,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #   · playing 阶段 → **定向通知**下一个身份的玩家
                 #     （每次只问询 1 台；牌局开始由调查员通知庄家）
                 #   · 非 playing 阶段 → **广播**（原样，各台各自处理）
-                _nxt = ""
-                try:
-                    if self._is_playing_now():
-                        _nxt = self._notify_next_player()
-                except Exception:
+                # **规则 2（用户 12-23）**：本局因胡牌结束 → **不交棒、不通知下家**，
+                #   直接进结算流程（`begin_restart` 已在胡牌处理里调过）。
+                _skip_notify = bool(getattr(self, "_hu_ended_game", False))
+                if _skip_notify:
+                    self._hu_ended_game = False
+                if _skip_notify:
                     _nxt = ""
-                if not _nxt and sch is not None:
+                else:
+                    _nxt = ""
+                    try:
+                        if self._is_playing_now():
+                            _nxt = self._notify_next_player()
+                    except Exception:
+                        _nxt = ""
+                if not _nxt and sch is not None and not _skip_notify:
                     # 通知其他机器人：可以开始检查了
+                    # （胡牌结束时也不广播，避免把别人拉回问询）
                     try:
                         sch.notify_check()
                     except Exception:
@@ -7425,6 +7447,33 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 self.scheduler.mark_hu(self.robot.id)
                             except Exception:
                                 pass
+                            # **规则 2（用户 12-23）**：有玩家胡牌 → 先检查对局是否结束
+                            #   （胡牌玩家数 ≥ 总人数 − 1）。结束了就**直接进结算流程**、
+                            #   上报调查员，**不再通知下家问询**。
+                            try:
+                                if self.scheduler.playing_finished():
+                                    self._hu_ended_game = True
+                                    self._emit_log(
+                                        "INFO",
+                                        "胡牌玩家已达 %d 家（对局 %d 家）→ 对局结束，"
+                                        "直接进入结算流程，不通知下家问询"
+                                        % (len(getattr(self.scheduler,
+                                                       "_hu_players", set())),
+                                           len(self.scheduler._participants())))
+                                    try:
+                                        self.scheduler.begin_restart(
+                                            self.robot.id, force=True)
+                                    except Exception as _e_br:
+                                        logger.debug("[结算] begin_restart 异常：%s",
+                                                     _e_br)
+                                    try:
+                                        # 上报调查员：本局已进入结算
+                                        self.scheduler.report_screen(
+                                            self.robot.id, "settle_jiesuan")
+                                    except Exception as _e_rs:
+                                        logger.debug("[结算] 上报异常：%s", _e_rs)
+                            except Exception as _e_fin:
+                                logger.debug("[结算] 对局结束判定异常：%s", _e_fin)
                             # 血战：剩余未胡 >= 2 → 继续对局；
                             # 否则（2人局/非血战，只剩 1 家）本局结束。
                             # Poco 模式此前只设 _hu_done + release_turn，
