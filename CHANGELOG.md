@@ -1,3 +1,50 @@
+## [1.5.174] - 2026-12-23
+
+### 修复：碰/杠打断把「庄→庄下→庄对→庄上」默认身份顺序冲掉（庄对下家错成庄下）
+
+#### 现象（用户 12-23 现场日志）
+```
+16:24:36 麻将默认问询顺序已设置（4 人）：robot_4 → robot_2 → robot_1 → robot_3
+         （robot_4=庄、robot_2=庄下、robot_1=庄对、robot_3=庄上）
+16:25:39 [机器人1][庄对] 打出1筒，step结束，通知下家开始问询
+16:25:39 [机器人2][庄下] step 开始（问询开始）        ← 错！庄对的下家应是庄上 robot_3
+```
+并且日志出现队列被反复重排：
+```
+16:24:45 [诊断/轮转] 重排队列=['robot_2','robot_1','robot_3','robot_4']
+16:24:53 [诊断/轮转] 重排队列=['robot_3','robot_1','robot_4','robot_2']
+16:25:03 [诊断/轮转] 重排队列=['robot_1','robot_2','robot_3','robot_4']
+```
+
+#### 根因
+`record_meld_interrupt()`（碰/杠/胡打断）无条件调用
+`_reorder_turn_queue_locked()`，按 `_play_order` 的「最短循环节」重排
+`_turn_queue` —— 把按身份设好的 `_default_play_order` **冲掉**。
+于是「庄对 robot_1」的下家变成 robot_2（庄下），而不是 robot_3（庄上）。
+
+#### 修复
+`record_meld_interrupt()`：当 `_default_play_order` 已定时**禁止按
+`_play_order` 重排队列**；打断只把打断者临时提到队首，其余保持身份顺序。
+出牌后 `next_player_by_role()` 始终按 `_default_play_order` 取下一个，
+严格保证 4 人 `庄→庄下→庄对→庄上→庄`、3 人 `庄→庄下→庄上→庄`、
+2 人 `庄→庄对→庄`。
+
+同时把定向问询门控改为**按「调度器是否已定向通知别人」判断**
+（原来按 `_is_playing_now()`，碰/杠动画瞬间画面可能短暂不是 playing →
+门控失效 → 多台互相广播唤醒空转，实测 16:25:28–30）。
+
+#### 新增测试 `robot/tests/test_ask_order.py`（3 项）
+`test_four_player_next_of_duizhuang`（庄对下家=庄上）、
+`test_interrupt_does_not_break_role_order`（碰打断不冲掉默认顺序）、
+`test_three_and_two_player_order`（3人/2人顺序）。
+
+#### 验证
+- `test_ask_order.py` **3/3 通过**。
+- 全量 45 个测试文件：**38 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+- 配置文件 md5 前后一致。
+
+**版本号：1.5.173 → 1.5.174**
+
 ## [1.5.173] - 2026-12-23
 
 ### 修复：碰/杠后白等 2 秒「等通知」才出牌

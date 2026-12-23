@@ -1733,13 +1733,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 "牌局已开始 → 准备阶段结束，不再判断准备状态")
                     except Exception as _e_pre:
                         logger.debug("[准备阶段] 结束残留 ready 异常：%s", _e_pre)
-                if _playing_now:
-                    try:
-                        _tgt = self.scheduler.notify_target()
-                    except Exception:
-                        _tgt = ""
-                    if _tgt and _tgt != self.robot.id:
-                        return None      # 未接到问询通知 → 本轮不问询
+                # **定向门控以"调度器是否已定向通知别人"为准**（用户 12-23）：
+                #   原来用 `_is_playing_now()` 判断 —— 但碰/杠动画等瞬间画面
+                #   可能短暂不是 playing → 门控失效 → 机器人互相广播唤醒 →
+                #   空转（实测 16:25:28-16:25:30 机器人1 连续 3 步
+                #   「未检测到【请出牌】→ 通知下家」，而它已经没有牌权）。
+                #   只要调度器有定向目标、且不是我，本轮就不问询。
+                try:
+                    _tgt = self.scheduler.notify_target()
+                except Exception:
+                    _tgt = ""
+                if _tgt and _tgt != self.robot.id:
+                    return None      # 未接到问询通知 → 本轮不问询
 
                 # **碰/杠后本机仍在自己的回合**（用户 12-23）：
                 #   不需要等别人通知，直接进入出牌决策。

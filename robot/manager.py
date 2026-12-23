@@ -729,7 +729,15 @@ class RobotManager:
                 self._play_order.remove(robot_id)
             self._play_order.insert(0, robot_id)
             self.mark_global_action()
-            self._reorder_turn_queue_locked()
+            # **麻将默认问询顺序已定 → 禁止按 _play_order 重排轮转队列**
+            # （用户 12-23：庄对的下家必须是庄上，4 人严格
+            #  庄→庄下→庄对→庄上→庄）。碰/杠/胡打断时只把该机器人
+            #  提到队首、其余保持身份顺序，绝不能让循环节分析把
+            #  _default_play_order 冲掉（实测 16:24:45 碰牌后队列变成
+            #  [robot_2,robot_1,robot_3,robot_4]，庄对 robot_1 的下家
+            #  错成庄下 robot_2 而非庄上 robot_3）。
+            if not getattr(self, "_default_play_order", None):
+                self._reorder_turn_queue_locked()
             # **打断必须真的从该机器人开始**（用户 16:23 / 11-12）：
             # `_reorder_turn_queue_locked` 是按循环节重排的，会把队首还原成
             # 循环起点，插队效果丢失（实测 r2 碰杠后队首仍是 r1）。
