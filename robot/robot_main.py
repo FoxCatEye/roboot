@@ -2510,6 +2510,27 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self.scheduler.pre_phase()) if self.scheduler else ""
             except Exception:
                 _ph_now = ""
+            # **已进入牌局 → 前置阶段必然已结束**（用户 12-23）：
+            #   实测 playing 期间还在打「exchange 阶段连续 2 次未检查到 →
+            #   上报检查员，需要回退」→ 回退把阶段打回 ready → 反复churn。
+            #   这里：在牌局中就补记换三张完成（幂等），并且**不做回退判定**，
+            #   让调查员把 exchange 收齐 → 前置阶段结束 → 正常出牌。
+            _in_game = False
+            try:
+                _in_game = self._is_playing_now()
+            except Exception:
+                _in_game = False
+            if _in_game:
+                if _ph_now == "exchange":
+                    try:
+                        self.scheduler.mark_exchange_done(self.robot.id)
+                        if hasattr(self.scheduler,
+                                   "report_stage_action_done"):
+                            self.scheduler.report_stage_action_done(
+                                self.robot.id, "exchange")
+                    except Exception as _e_ex:
+                        logger.debug("[前置阶段] 牌局中补记换三张异常：%s", _e_ex)
+                return False
             if _ph_now:
                 self._report_phase_not_found(_scr0)
                 self._maybe_rollback_pre_phase(_scr0)
