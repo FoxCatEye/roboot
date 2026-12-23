@@ -1108,7 +1108,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _cur_ph = str(sch.pre_phase() or "")
                     except Exception:
                         _cur_ph = ""
-                    if _rep_ph and _cur_ph != _rep_ph:
+                    # **准备阶段允许反复上报**（用户 12-23）：
+                    #   「阶段=continue（本机点【继续游戏】）」这条日志代表
+                    #   本机已经点过继续游戏/准备，**可以再次上报**，
+                    #   调查员收到后去重即可（mark_ready /
+                    #   report_stage_action_done 都是集合语义，天然幂等）。
+                    #   原来这里会一直阻塞在「已上报本步完成，等待检查员通知」，
+                    #   而另一台从未上报 → 准备状态长期停在 2/4（实测 10:36–10:57）。
+                    _in_ready = False
+                    try:
+                        _in_ready = bool(sch.in_ready_phase())
+                    except Exception:
+                        _in_ready = False
+                    if _in_ready:
+                        self._stage_reported_once = False
+                        self._stage_reported_for = ""
+                        self._report_ready("再次上报")
+                    elif _rep_ph and _cur_ph != _rep_ph:
                         self._stage_reported_once = False
                         self._stage_reported_for = ""
                         self._emit_log_throttled(
