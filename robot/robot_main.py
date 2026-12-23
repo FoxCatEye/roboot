@@ -412,6 +412,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._last_step_ts = time.time()
         # **本局因胡牌结束 → 不通知下家问询**（用户 12-23 规则 2）
         self._hu_ended_game = False
+        # **碰/杠后本机仍是当前玩家**（用户 12-23）：跳过等通知，直接出牌
+        self._after_meld_turn = False
         # **重开局阶段看门狗**（用户 12-23）
         self._rs_phase_seen = ""
         self._rs_phase_ts = 0.0
@@ -1739,8 +1741,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     if _tgt and _tgt != self.robot.id:
                         return None      # 未接到问询通知 → 本轮不问询
 
-                if not self._wait_for_check():
-                    return None
+                # **碰/杠后本机仍在自己的回合**（用户 12-23）：
+                #   不需要等别人通知，直接进入出牌决策。
+                if not getattr(self, "_after_meld_turn", False):
+                    if not self._wait_for_check():
+                        return None
             except Exception as e:
                 # 这里以前是静的 pass。探测分支里对 snapshot(None) 取属性
                 # 抛的 AttributeError 就是这样被藏了很久，表现为日志里
@@ -7386,6 +7391,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                     times=1, device_coord=True)
                 if ok and action in ("pong", "gang"):
                     self._record_poco_meld(action)
+                    # **碰/杠后仍是本机回合**（用户 12-23）：
+                    #   原来只保留轮次、不标记状态 → 下一步仍走
+                    #   `_wait_for_check()` 等别人通知，白等 2~3 秒
+                    #   才靠死锁自愈醒来（实测 16:09:16 碰 → 16:09:21
+                    #   才开始出牌决策）。
+                    self._after_meld_turn = True
+                    self._keep_turn_after_meld = True
                 elif ok and action == "hu":
                     # 胡牌成功：本机已胡，不再参与出牌/碰/杠（血战到底继续，
                     # 非血战本局结束）。否则胡牌后仍会识别手牌（用户反馈）。
@@ -10631,6 +10643,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             self._emit_log(
                 "INFO",
                 "未检测到【请出牌】，step结束，通知下家开始问询")
+            # 不是本机出牌回合 → 碰/杠后的标记复位
+            self._after_meld_turn = False
             # **playing→结算 判定规则②**（用户 12-21）：
             #   未胡牌玩家均被问询、且都无操作、无【请出牌】 → 牌堆摸完
             #   → playing 阶段结束，进入结算阶段。
@@ -12705,6 +12719,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #   「打出5筒，step结束，通知下家开始问询」
                 self._emit_log(
                     "INFO", "打出%s，step结束，通知下家开始问询" % name)
+                # 出牌完成 → 碰/杠后的"仍是本机回合"标记复位
+                self._after_meld_turn = False
                 # 记录出牌：别的机器人碰/杠时要从这里拿"上一家打出的牌"
                 try:
                     if self.scheduler is not None:
