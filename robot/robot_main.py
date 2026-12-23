@@ -1587,8 +1587,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #   没接到问询通知的机器人这轮**不问询**（原样静默）。
                 #   **非 playing 阶段保持广播（原样）**：准备/换三张/定缺/
                 #   结算 仍是各台各自处理自己的界面。
-                if self._is_playing_now():
-                    _tgt = ""
+                _playing_now = self._is_playing_now()
+                # **牌局已开始 → 准备阶段必须结束**（用户 12-21）：
+                #   启动瞬间可能残留 `pre_phase=="ready"`（本机还没开局就
+                #   看到准备界面点过【准备】）→ playing 期间调查员会一直
+                #   播报「准备状态：已准备 N/M」。一旦确认在牌局中，
+                #   就结束准备阶段，之后不再判断任何准备状态。
+                if _playing_now:
+                    try:
+                        if str(self.scheduler.pre_phase() or "") == "ready":
+                            self.scheduler.set_pre_phase("")
+                            self._emit_log(
+                                "INFO",
+                                "牌局已开始 → 准备阶段结束，不再判断准备状态")
+                    except Exception as _e_pre:
+                        logger.debug("[准备阶段] 结束残留 ready 异常：%s", _e_pre)
+                if _playing_now:
                     try:
                         _tgt = self.scheduler.notify_target()
                     except Exception:
