@@ -409,6 +409,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # **重开局流程与画面不一致的计时**（用户 12-23）：界面已是牌局中
         # 但重开局仍停在 check/continue 超过 25 秒 → 强制结束重开局。
         self._restart_stuck_since = 0.0
+        # **重开局阶段看门狗**（用户 12-23）
+        self._rs_phase_seen = ""
+        self._rs_phase_ts = 0.0
         # 多界面检查阶段：0=小局结算, 1=大局结算, 2=准备界面, 3=请出牌
         self._screen_check_phase = 0
         # 多界面检查循环次数：最多 2 次
@@ -4138,6 +4141,38 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             phase = sch.restart_phase()
         except Exception:
             phase = ""
+        # **阶段看门狗**（用户 12-23）：阶段 40 秒不推进 → 按画面直接行动。
+        #   实测 settle/agree 会因多台重复上报而反复回退，状态机原地打转
+        #   （11:24–11:25 全 4 台卡在「阶段=settle（等待别人点）」）。
+        #   到点就按画面做该做的事（点继续游戏/结算/再来一局/同意/准备，
+        #   或界面已在牌局中则结束重开局），不再等状态机。
+        try:
+            _now_rs = time.time()
+            if getattr(self, "_rs_phase_seen", "") != phase:
+                self._rs_phase_seen = phase
+                self._rs_phase_ts = _now_rs
+            elif _now_rs - float(getattr(self, "_rs_phase_ts", 0.0) or 0.0) > 40.0:
+                _scr_wd = ""
+                try:
+                    if self._use_poco and self.poco_game is not None:
+                        _scr_wd = self.poco_game.detect_screen()
+                except Exception:
+                    _scr_wd = ""
+                self._emit_log_throttled(
+                    "WARN",
+                    "重开局阶段 %s 已 40 秒未推进（画面=%s）→ 按画面直接行动"
+                    % (phase or "?", _scr_wd or "unknown"),
+                    key="rs_watchdog", interval=20.0)
+                self._rs_phase_ts = _now_rs
+                try:
+                    _r_wd = self._act_by_screen(_scr_wd)
+                    if _r_wd is not None:
+                        return _r_wd
+                except Exception as _e_as:
+                    logger.debug("[重开局] 看门狗按画面行动异常：%s", _e_as)
+                return None
+        except Exception as _e_rs:
+            logger.debug("[重开局] 看门狗异常：%s", _e_rs)
         # 诊断（用户 11-11）：把「本机在重开局流程的哪个阶段」记下来，
         # 否则出现"点完再来一局后无人点同意"时完全看不到各机在干什么
         # （实测 18:07 机器人2 胡牌后静默，无法定位卡在哪一步）。
