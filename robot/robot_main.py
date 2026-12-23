@@ -406,6 +406,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # **上报的是哪个阶段**（用户 12-21）：阶段一换就解除阻塞，
         # 否则会白等最多 30 秒（旧实现只有超时自愈）。
         self._stage_reported_for = ""
+        # **重开局流程与画面不一致的计时**（用户 12-23）：界面已是牌局中
+        # 但重开局仍停在 check/continue 超过 25 秒 → 强制结束重开局。
+        self._restart_stuck_since = 0.0
         # 多界面检查阶段：0=小局结算, 1=大局结算, 2=准备界面, 3=请出牌
         self._screen_check_phase = 0
         # 多界面检查循环次数：最多 2 次
@@ -1483,6 +1486,34 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 上报 → 三台永远在「阶段=check」空转，新一局已经开打
                 # （实测 17:21 卡住 8 分钟，牌局停在 第1/8 局）。
                 if sch.is_restart_mode() and not self._is_card_game():
+                    # **状态机与画面长期不一致 → 强制结束重开局**（用户 12-23）：
+                    #   实测 10:15–10:28 卡死：牌桌其实已在 playing 等【碰】/【过】，
+                    #   但重开局停在 check 且无「请出牌」（碰/过 提示时没有请出牌）
+                    #   → `_looks_like_playing_now()` 判 False → 状态机永不出局
+                    #   → 机器人不处理操作按钮 → 整局静默。
+                    #   这里按"本机界面 = playing"持续超过 25 秒做兜底，
+                    #   结束重开局回到正常问询（操作按钮/出牌都能处理）。
+                    try:
+                        if self._is_playing_now():
+                            _rs_since = float(getattr(
+                                self, "_restart_stuck_since", 0.0) or 0.0)
+                            if not _rs_since:
+                                self._restart_stuck_since = time.time()
+                            elif time.time() - _rs_since > 25.0:
+                                self._restart_stuck_since = 0.0
+                                self._emit_log(
+                                    "WARN",
+                                    "界面已在牌局中但重开局流程仍停在 %s 超过 "
+                                    "25 秒 → 强制结束重开局，恢复正常问询"
+                                    % (sch.restart_phase() or "?"))
+                                try:
+                                    sch.finish_restart("界面已在牌局中（超时兜底）")
+                                except Exception:
+                                    pass
+                        else:
+                            self._restart_stuck_since = 0.0
+                    except Exception as _e_rs:
+                        logger.debug("[重开局] 兜底判定异常：%s", _e_rs)
                     try:
                         return self._step_restart()
                     finally:
@@ -1851,10 +1882,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 这里：一旦本机检测到已回到牌局，立即 finish_restart + end_stage，
         # 把 stage 清空，让卡住的其它机器人放行（进入正常问询流程）。
         try:
-            if self._looks_like_playing_now():
+            if (self._is_playing_now()
+                    or self._looks_like_playing_now()):
                 self._emit_log(
                     "INFO",
-                    "本机已回到牌局（检测到请出牌），结束重开局流程并清阶段")
+                    "本机已回到牌局（界面=游戏中），结束重开局流程并清阶段")
                 sch0 = getattr(self, "scheduler", None)
                 if sch0 is not None:
                     try:
@@ -4307,7 +4339,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     sch.report_screen(self.robot.id, "ready_done")
                 except Exception:
                     pass
-            elif self._looks_like_playing_now():
+            elif (_sc == self.SCREEN_PLAYING
+                  or self._looks_like_playing_now()):
                 # 已是牌局中 → 结束重开局流程
                 self._emit_log("INFO", "重开局检查：本机界面已是牌局中，结束重开局流程")
                 try:
