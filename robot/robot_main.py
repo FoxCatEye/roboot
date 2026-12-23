@@ -2824,9 +2824,35 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 _sc_now = self.poco_game.detect_screen(root)
             except Exception:
                 _sc_now = ""
-            if _sc_now in ("playing", "settle_continue", "settle_jiesuan",
-                           "bigsettle_invite", "bigsettle_noinvite"):
+            # **换三张覆盖层淡出期间也要能判身份**（用户 12-23 实测卡死）：
+            #   换三张点完确定的瞬间界面仍是「换三张」，按上面的守卫
+            #   `_role` 恒为空 → **庄家永远不上报** → `_baoting_check_pending`
+            #   永远为 True → 门控1 全场卡死（实测 11:05:25 起持续 20+ 分钟）。
+            #   覆盖层一般 1 秒内消失，所以「过渡态已超过 3 秒」就允许判身份。
+            _bt_age = 0.0
+            try:
+                _bt_age = time.time() - float(
+                    getattr(sch, "_baoting_check_ts", 0.0) or 0.0)
+            except Exception:
+                _bt_age = 0.0
+            if (_sc_now in ("playing", "settle_continue", "settle_jiesuan",
+                            "bigsettle_invite", "bigsettle_noinvite")
+                    or _bt_age > 3.0):
                 _role = self.poco_game.mj_banker_side(root) or ""
+            # **过渡态超时兜底**（用户 12-23）：超过 30 秒仍无结果 →
+            # 视为「无报听」，放行出牌，并打 WARN 便于事后定位。
+            if _bt_age > 30.0:
+                self._emit_log(
+                    "WARN",
+                    "报听检查过渡态已持续 %.0f 秒仍无结论 → 按「无报听」放行"
+                    % _bt_age)
+                try:
+                    sch.report_baoting_result(has_baoting=False,
+                                              dealer_id="")
+                except Exception:
+                    pass
+                self._bt_transition_since = 0.0
+                return False
         except Exception as _e:
             logger.debug("[报听检查] 判身份异常：%s", _e)
         # ① 上报身份（收齐用于设顺序）

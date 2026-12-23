@@ -2943,6 +2943,11 @@ class RobotManager:
                 need = self._participants()
                 self._ready_state = {rid: False for rid in need}
                 self._ready_done = set()
+                # **新一轮的换三张/定缺也要清零**（用户 12-23）：
+                #   否则上一局的 `_exchange_done` 残留 → 本局只要 1 台点确定
+                #   就判「全部机器人完成」，换三张被跳过。
+                self._exchange_done = set()
+                self._dingque_done = set()
                 try:
                     if isinstance(getattr(self, "_stage_done_reports", None),
                                   dict):
