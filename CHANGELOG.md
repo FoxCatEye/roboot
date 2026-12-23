@@ -1,3 +1,89 @@
+## [1.5.162] - 2026-12-21
+
+### 准备阶段改为调查员驱动的状态机（只在准备阶段统计准备状态）
+
+#### 用户规则（原文）
+> 调查员收集准备状态应该只在准备阶段。
+> 准备阶段 2 种情况下视为已准备：
+> ① 小局结算界面，点击了【继续游戏】，视为已准备，需要上报调查员本机状态为：
+>    准备阶段-已准备，等待调查员通知进入换三张阶段
+> ② 再来一局后，点击了【准备】，视为已准备，需要上报调查员本机状态为：
+>    准备阶段-已准备
+> 当调查员收到所有玩家都上报已准备了，通知所有玩家进入换三张阶段，
+> 且在下次进入准备阶段时，重新统计上报状态，准备阶段结束，
+> 不会再判断玩家准备状态。
+
+#### 现象（现场日志）
+```
+17:58:44 [机器人5] 准备状态：已准备 1/4，还差 3 个     ← playing 阶段还在打
+17:58:48 [机器人5] 准备状态：已准备 1/4，还差 3 个
+18:11:25 [机器人5] 准备状态：已准备 0/4，还差 4 个     ← 每 3 秒无条件刷
+```
+
+#### 根因（三处）
+1. **调查员汇总无条件打印**：`_step_checker_only` 开头不看阶段，playing /
+   换三张 / 大局结算全在打印准备状态。
+2. **两条"已准备"路径不一致**：
+   - 点【准备】→ `_report_ready_done` 会 `mark_ready` + `report_stage_action_done(rid,"ready")`
+   - 点【继续游戏】→ `_finish_continue` **只** `mark_ready`，不上报阶段动作
+   → 调查员的 `stage_all_done("ready")` 永远凑不齐 → **准备阶段永远推不进换三张**。
+3. **口径不一致**：`mark_ready()` 用 `_participants()`（有设备且非调查员），
+   而 `ready_total()`/`ready_pending()`/`all_ready()`/`stage_all_done()`
+   用 `_exec` → 「已准备 N/M」会算错。
+
+另外：机器人上报后 `_stage_reported_once=True` 会只等待，**只有 30 秒超时自愈**
+才能解除 → 每个阶段推进后已上报的机器人白等最多 30 秒。
+
+#### 改动
+**`robot/manager.py`**
+- 新增 `in_ready_phase()`：准备阶段 = `restart_phase=="continue"`（点继续游戏）
+  或 `pre_phase=="ready"`（点准备）；换三张 / playing / 大局结算 → **否**。
+- 新增 `enter_ready_phase()`：每小局开始时**重新统计**（准备状态全置未准备、
+  清 `_stage_done_reports["ready"]`、前置阶段切到 `ready`）。
+  `begin_restart()` 由 `reset_ready_state()` 改为调用它。
+- 新增 `ready_summary()` → `(已准备, 总数, 还差)`。
+- `ready_count/ready_total/all_ready/ready_pending/stage_all_done`
+  **口径统一为 `_participants()`**。
+- 新增 `note_big_settle()` / `big_settle_count()`（10 大局验收口径）。
+
+**`robot/robot_main.py`**
+- 新增 `_report_ready(reason)`：**两条"已准备"统一上报**
+  （`mark_ready` + `report_stage_action_done(rid,"ready")`），
+  且只在 `in_ready_phase()` 内生效；日志
+  「准备阶段-已准备（…），已上报调查员，等待通知进入换三张阶段」。
+- `_finish_continue()` → 用 `_report_ready("点【继续游戏】")`（①）。
+- `_report_ready_done()` → 用 `_report_ready("点【准备】")`（②）。
+- `_step_continue()` 的「界面已是已准备」分支 → 用 `_report_ready("界面已是已准备")`（③），
+  并给「全体已准备 → finish_restart」加 `in_ready_phase()` 守卫。
+- **调查员汇总只在准备阶段打印**（`if sch.in_ready_phase():`，5 秒节流）。
+- **调查员：全员已准备 → 通知进入换三张**：推进 `ready→exchange` 时打
+  「调查员：全员已准备（N/N）→ 通知所有玩家进入换三张阶段」，
+  并清空准备统计（准备阶段结束不再判断）。
+- **`_stage_reported_once` 阶段感知解除阻塞**：新增 `_stage_reported_for`，
+  阶段一变立即清标记继续（不再白等 30 秒；30 秒自愈保留为兜底）。
+- 新增 `_ensure_ready_phase()` / `_ensure_exchange_phase()`：
+  点【准备】不再把状态机从 exchange 打回 ready；
+  换三张入口作为兜底（已在 exchange 不重复 push）。
+  4 个项目文件（荣昌 / 幺鸡变体 / 綦江 / 血战）的 `_push_pre_phase("exchange")`
+  改为 `_ensure_exchange_phase()`。
+- **大局计数**：点【再来一局】成功 → 日志
+  「【统计】第 N 个大局完成（本进程累计）」。
+
+#### 新增测试 `robot/tests/test_ready_phase.py`（8 项）
+`test_in_ready_phase_continue`、`test_in_ready_phase_prepare`、
+`test_not_ready_in_exchange_playing_settle`、
+`test_both_paths_must_report_stage_action`（只 mark_ready 不算完成 —— 历史死锁根因）、
+`test_enter_ready_resets_previous_round`、`test_ready_total_uses_participants_not_exec`、
+`test_advance_to_exchange_stops_ready_judgement`、`test_big_settle_counter`。
+
+#### 验证
+- `test_ready_phase.py` **8/8 通过**。
+- 全量 43 个测试文件：**36 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+- 配置文件 md5 前后一致。
+- 下一步：连续 10 个大局稳定性实测（见验收要求）。
+
+**版本号：1.5.161 → 1.5.162**
+
 ## [1.5.161] - 2026-12-21
 
 ### 修正 1.5.160 的措辞歧义 + 修掉"重开局卡在 continue"的真正原因

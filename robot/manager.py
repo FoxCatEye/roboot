@@ -153,6 +153,8 @@ class RobotManager:
         #   _no_action_asked  本局被问询过且无操作、无【请出牌】的机器人
         self._hu_players: set = set()
         self._no_action_asked: set = set()
+        # **大局完成计数**（用户 12-21 验收口径：连续 10 个大局）
+        self._big_settle_n = 0
         # **调查员**（用户 12-01）：手动指定、只判定不操作、不绑定设备
         self._checker_only = ""
         # 各机器人上报的界面判定（调查员汇总用）
@@ -1029,6 +1031,26 @@ class RobotManager:
         except Exception:
             pass
 
+    def note_big_settle(self) -> int:
+        """记一次**大局结算**（用户 12-21 验收口径）。
+
+        Returns: 本进程累计完成的大局数。
+
+        用途：连续 10 个大局的稳定性验收，日志里直接打
+        「【统计】第 N 个大局完成」，不靠猜。
+        """
+        try:
+            with self._turn_lock:
+                self._big_settle_n = int(
+                    getattr(self, "_big_settle_n", 0) or 0) + 1
+                return self._big_settle_n
+        except Exception:
+            return 0
+
+    def big_settle_count(self) -> int:
+        """本进程累计完成的大局数。"""
+        return int(getattr(self, "_big_settle_n", 0) or 0)
+
     def clear_playing_tracking(self) -> None:
         """新一局 → 清空 playing 阶段的胡牌/无操作统计。"""
         try:
@@ -1854,8 +1876,12 @@ class RobotManager:
         # 上一局标记（如机器人2 已点准备 = True）若不重置，all_ready() 会把
         # 残留当作本局已准备，导致"机器人2 还没点继续游戏"时就被误判为
         # 全体已准备（2/2），提前结束重开局流程（用户实测 10:54）。
+        #
+        # **用户 12-21**：改为 `enter_ready_phase()` —— 除重置准备状态，
+        # 还要把前置阶段切到 `ready`、清准备阶段的动作上报，
+        # 实现「下次进入准备阶段时重新统计上报状态」。
         try:
-            self.reset_ready_state("胡牌后进入重开局流程，清空上局准备残留")
+            self.enter_ready_phase()
         except Exception:
             pass
 
@@ -2637,9 +2663,13 @@ class RobotManager:
             return len(reps.get(p, set()))
 
     def stage_all_done(self, phase: str = "") -> bool:
-        """当前阶段是否所有参与机器人都已上报完成。"""
+        """当前阶段是否所有参与机器人都已上报完成。
+
+        **口径用 `_participants()`**（用户 12-21）：与 `mark_ready` 一致，
+        避免 `_exec` 漏算导致阶段永远凑不齐。
+        """
         with self._notify_cv:
-            need = set(self._exec or [])
+            need = set(self._participants())
             reps = getattr(self, "_stage_done_reports", None)
             if not isinstance(reps, dict):
                 reps = {}
@@ -2858,12 +2888,76 @@ class RobotManager:
         return bool(self._ready_state.get(robot_id, False))
 
     def ready_count(self) -> int:
-        """已准备人数。"""
-        return sum(1 for ok in self._ready_state.values() if ok)
+        """已准备人数（只算参与对局的机器人）。"""
+        need = self._participants()
+        return sum(1 for rid, ok in self._ready_state.items()
+                   if ok and rid in need)
 
     def ready_total(self) -> int:
-        """机器人总数。"""
-        return len(self._exec)
+        """参与对局人数。
+
+        **口径统一为 `_participants()`**（用户 12-21）：原来用 `_exec`，
+        而 `mark_ready()` 用的是 `_participants()`（有设备且非调查员）——
+        两边不一致时「已准备 N/M」会算错，且永远凑不齐。
+        """
+        return len(self._participants())
+
+    def ready_summary(self) -> tuple:
+        """准备阶段汇总 (已准备, 总数, 还差几个)，供调查员统一打印。"""
+        need = self._participants()
+        done = set(rid for rid, ok in self._ready_state.items()
+                   if ok and rid in need)
+        return (len(done), len(need), len(need - done))
+
+    def in_ready_phase(self) -> bool:
+        """当前是否处于**准备阶段**（用户 12-21 状态机）。
+
+        准备阶段 = 小局结算点【继续游戏】 → 再来一局点【准备】 → 全员已准备。
+          · `_restart_mode` 且 `_restart_phase == "continue"`（小局结算，
+            各机点【继续游戏】）→ 是
+          · 非重开局时 `_pre_phase == "ready"`（准备界面，各机点【准备】）→ 是
+          · 大局结算（settle / again / agree）、换三张（exchange）、
+            定缺（dingque）、playing（`_pre_phase` 为空）→ **不是**
+
+        准备状态**只在准备阶段**才有意义；换三张一开始就不再判断。
+        """
+        try:
+            if self._restart_mode:
+                return self._restart_phase == PHASE_CONTINUE
+            return str(getattr(self, "_pre_phase", "") or "") == "ready"
+        except Exception:
+            return False
+
+    def enter_ready_phase(self) -> None:
+        """进入**新一轮准备阶段**：重新统计上报状态（用户 12-21）。
+
+        每小局开始（`begin_restart`）调一次：
+          · 准备状态全部置为未准备（上一轮的 True 不能残留）
+          · 清空准备阶段的动作上报（`_stage_done_reports["ready"]`）
+          · 把前置阶段切到 `ready`，让调查员的阶段机重新播报
+
+        幂等：已经在 ready 阶段时重复调用只做重置，不会来回切阶段。
+        """
+        try:
+            with self._notify_cv:
+                need = self._participants()
+                self._ready_state = {rid: False for rid in need}
+                self._ready_done = set()
+                try:
+                    if isinstance(getattr(self, "_stage_done_reports", None),
+                                  dict):
+                        self._stage_done_reports.pop("ready", None)
+                except Exception:
+                    pass
+                if str(getattr(self, "_pre_phase", "") or "") != "ready":
+                    self._pre_phase = "ready"
+                    self._pre_phase_stack = list(
+                        getattr(self, "_pre_phase_stack", None) or [])
+                self._notify_gen += 1
+                self._notify_cv.notify_all()
+            logger.info("进入准备阶段（重新统计 %d 台）", len(need))
+        except Exception as e:
+            logger.warning("进入准备阶段异常：%s", e)
 
     def all_ready(self) -> bool:
         """是否全体都已准备（已准备人数 == 机器人数，且总数 > 0）。
@@ -2871,7 +2965,7 @@ class RobotManager:
         **重开局时所有玩家都重新开始**（用户 12-01）——已胡牌的玩家
         也要参与准备，不排除。
         """
-        need = set(self._exec)
+        need = self._participants()
         if not need:
             return False
         done = set(rid for rid, ok in self._ready_state.items() if ok)
@@ -2879,7 +2973,7 @@ class RobotManager:
 
     def ready_pending(self) -> int:
         """还有几个没准备。"""
-        need = set(self._exec)
+        need = self._participants()
         done = set(rid for rid, ok in self._ready_state.items() if ok)
         return len(need - done)
 

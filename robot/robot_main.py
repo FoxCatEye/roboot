@@ -403,6 +403,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._turn_prompt_fail_count = 0
         # 本阶段是否已上报过（上报后只等待通知，不重复上报）
         self._stage_reported_once = False
+        # **上报的是哪个阶段**（用户 12-21）：阶段一换就解除阻塞，
+        # 否则会白等最多 30 秒（旧实现只有超时自愈）。
+        self._stage_reported_for = ""
         # 多界面检查阶段：0=小局结算, 1=大局结算, 2=准备界面, 3=请出牌
         self._screen_check_phase = 0
         # 多界面检查循环次数：最多 2 次
@@ -595,20 +598,21 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         sch = getattr(self, "scheduler", None)
         if sch is None:
             return None
-        # **准备状态汇总由调查员打印**（用户 12-21 纠正）：
-        #   「准备状态：已准备 1/4，还差 3 个」是**全场汇总**，
-        #   应由调查员统计各机器人上报后统一打印；
-        #   各机器人只上报自己的准备状态，不该自己数、自己打。
+        # **准备状态汇总只在准备阶段打印**（用户 12-21）：
+        #   「准备状态：已准备 N/M，还差 K 个」是**全场汇总**，
+        #   由调查员统计各机器人上报后统一打印；
+        #   各机器人只上报自己的准备状态，不自己数、不自己打。
+        #   准备阶段 = 小局结算点继续游戏 / 再来一局点准备；
+        #   **换三张、playing、大局结算阶段一律不打印**。
         try:
-            _rc = sch.ready_count()
-            _rt = sch.ready_total()
-            _rp = sch.ready_pending()
-            self._emit_log_throttled(
-                "INFO",
-                "准备状态：已准备 %d/%d%s"
-                % (_rc, _rt,
-                   "（全体就绪）" if _rp <= 0 else "，还差 %d 个" % _rp),
-                key="ready_summary", interval=3.0)
+            if sch.in_ready_phase():
+                _rc, _rt, _rp = sch.ready_summary()
+                self._emit_log_throttled(
+                    "INFO",
+                    "准备状态：已准备 %d/%d%s"
+                    % (_rc, _rt,
+                       "（全体就绪）" if _rp <= 0 else "，还差 %d 个" % _rp),
+                    key="ready_summary", interval=5.0)
         except Exception as _e_rs:
             logger.debug("[调查员] 准备状态汇总异常：%s", _e_rs)
         # **playing 阶段结束判定**（用户 12-21 规则①②）：
@@ -885,6 +889,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         # ② 全员"动作完成" → 推进下一阶段
         try:
+            # **准备阶段才推进 ready→exchange**（用户 12-21）：
+            #   非准备阶段（大局结算/playing）即使阶段上报凑齐也不推进。
+            if cur == "ready" and not sch.in_ready_phase():
+                return
             if hasattr(sch, "stage_all_done") and sch.stage_all_done(cur):
                 if nxt:
                     if hasattr(sch, "advance_stage_if_done"):
@@ -893,10 +901,25 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     else:
                         advanced = False
                     if advanced:
-                        self._emit_log(
-                            "INFO",
-                            "调查员：%s 阶段全员完成 → 进入 %s 阶段"
-                            % (cur, nxt))
+                        if cur == "ready":
+                            # **准备阶段结束 → 通知所有玩家进入换三张阶段**
+                            # （用户 12-21）：打印实际就绪人数，并清空准备
+                            # 统计，实现「准备阶段结束不再判断准备状态」。
+                            _rc, _rt, _ = sch.ready_summary()
+                            self._emit_log(
+                                "INFO",
+                                "调查员：全员已准备（%d/%d）→ 通知所有玩家"
+                                "进入换三张阶段" % (_rc, _rt))
+                            try:
+                                sch.reset_ready_state(
+                                    "准备阶段结束，进入换三张阶段")
+                            except Exception as _e_rr:
+                                logger.debug("[调查员] 清准备统计异常：%s", _e_rr)
+                        else:
+                            self._emit_log(
+                                "INFO",
+                                "调查员：%s 阶段全员完成 → 进入 %s 阶段"
+                                % (cur, nxt))
                         # 通知所有机器人开始检查新阶段（解除静默）
                         if hasattr(sch, "announce_stage"):
                             sch.announce_stage(nxt, "全员完成推进")
@@ -1072,44 +1095,63 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             try:
                 sch = getattr(self, "scheduler", None)
                 if sch is not None:
-                    # stage_name 是**方法**，必须调用而不是 getattr ——
-                    # getattr(sch, "stage_name", "") 拿到的是 bound method
-                    # 对象，永远 truthy，导致 end_stage() 清空全局阶段后
-                    # 这台机器人仍被卡在「已上报本步完成，等待检查员通知」，
-                    # 其它机器人已进对局流程、它却永远不参与出牌。
-                    _stage = sch.stage_name() if callable(
-                        getattr(sch, "stage_name", None)) else ""
-                    # **超时自愈**（用户 11-11）：stage 超过 30 秒仍未收齐，
-                    # 说明有机器人永远不会上报（胡牌/掉线/流程已切换）——
-                    # 此时必须清掉 stage 让本机恢复工作，否则永久空转
-                    # （实测 16:31 机器人2 胡牌后静默 40 分钟）。
-                    if _stage:
-                        _age = 0.0
-                        try:
-                            _age = float(sch.stage_age()) if hasattr(
-                                sch, "stage_age") else 0.0
-                        except Exception:
+                    # **阶段已切换 → 立即解除阻塞**（用户 12-21）：
+                    #   旧实现只有 30 秒超时自愈，导致每个阶段推进后
+                    #   已上报的机器人白等最多 30 秒（准备→换三张最明显）。
+                    #   现在比对"上报时的阶段"与当前阶段，不同就清标记继续。
+                    _rep_ph = str(getattr(self, "_stage_reported_for", "") or "")
+                    _cur_ph = ""
+                    try:
+                        _cur_ph = str(sch.pre_phase() or "")
+                    except Exception:
+                        _cur_ph = ""
+                    if _rep_ph and _cur_ph != _rep_ph:
+                        self._stage_reported_once = False
+                        self._stage_reported_for = ""
+                        self._emit_log_throttled(
+                            "INFO",
+                            "阶段已从 %s 切到 %s，解除「已上报」等待"
+                            % (_rep_ph, _cur_ph or "(无)"),
+                            key="stage_unblock", interval=3.0)
+                    else:
+                        # stage_name 是**方法**，必须调用而不是 getattr ——
+                        # getattr(sch, "stage_name", "") 拿到的是 bound method
+                        # 对象，永远 truthy，导致 end_stage() 清空全局阶段后
+                        # 这台机器人仍被卡在「已上报本步完成，等待检查员通知」，
+                        # 其它机器人已进对局流程、它却永远不参与出牌。
+                        _stage = sch.stage_name() if callable(
+                            getattr(sch, "stage_name", None)) else ""
+                        # **超时自愈**（用户 11-11）：stage 超过 30 秒仍未收齐，
+                        # 说明有机器人永远不会上报（胡牌/掉线/流程已切换）——
+                        # 此时必须清掉 stage 让本机恢复工作，否则永久空转
+                        # （实测 16:31 机器人2 胡牌后静默 40 分钟）。
+                        if _stage:
                             _age = 0.0
-                        if _age > 30.0:
-                            self._emit_log(
-                                "WARN",
-                                "阶段 %s 超过 %.0f 秒未收齐（有机器人不再上报），"
-                                "清理阶段状态恢复工作" % (_stage, _age))
                             try:
-                                sch.end_stage()
+                                _age = float(sch.stage_age()) if hasattr(
+                                    sch, "stage_age") else 0.0
                             except Exception:
-                                pass
-                            self._stage_reported_once = False
-                        else:
-                            self._emit_log_throttled(
-                                "INFO", "已上报本步完成，等待检查员通知",
-                                key="stage_wait", interval=8.0)
-                            try:
-                                self._release_turn(acted=False)
-                                self.scheduler.notify_check()
-                            except Exception:
-                                pass
-                            return None
+                                _age = 0.0
+                            if _age > 30.0:
+                                self._emit_log(
+                                    "WARN",
+                                    "阶段 %s 超过 %.0f 秒未收齐（有机器人不再上报），"
+                                    "清理阶段状态恢复工作" % (_stage, _age))
+                                try:
+                                    sch.end_stage()
+                                except Exception:
+                                    pass
+                                self._stage_reported_once = False
+                            else:
+                                self._emit_log_throttled(
+                                    "INFO", "已上报本步完成，等待检查员通知",
+                                    key="stage_wait", interval=8.0)
+                                try:
+                                    self._release_turn(acted=False)
+                                    self.scheduler.notify_check()
+                                except Exception:
+                                    pass
+                                return None
             except Exception:
                 pass
 
@@ -1833,6 +1875,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if (self.scheduler is not None
                     and self.scheduler.all_ready()
                     and self.scheduler.is_restart_mode()
+                    # **只在准备阶段判定**（用户 12-21）：换三张/playing/
+                    # 大局结算阶段不再判断准备状态。
+                    and self.scheduler.in_ready_phase()
                     and not self._is_in_game_phase()):
                 self._emit_log(
                     "INFO", "全体已准备（%d/%d），结束重开局流程，进入对局流程检查"
@@ -1872,12 +1917,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self.scheduler.mark_continue_done(self.robot.id)
                 except Exception:
                     pass
+                # **③ 界面已是「已准备」= 准备阶段-已准备**（用户 12-21）：
+                #   统一走 `_report_ready()`（内部已含 mark_ready +
+                #   report_stage_action_done，且只在准备阶段生效）。
                 try:
-                    self.scheduler.mark_ready(self.robot.id)
+                    self._report_ready("界面已是已准备")
                 except Exception:
                     pass
                 if not getattr(self, "_stage_reported_once", False):
                     self._stage_reported_once = True
+                    self._stage_reported_for = "ready"
                     self._emit_log(
                         "INFO", "本机已是「已准备」界面，"
                                 "本步完成（已点过「继续游戏」），上报")
@@ -2006,16 +2055,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         """
         self._continue_done = True  # 标记已点，避免重复检查
         sch = self.scheduler
-        # **全局准备状态**：点了「继续游戏」→ 本机已准备
+        # **① 小局结算点【继续游戏】= 准备阶段-已准备**（用户 12-21）：
+        #   统一走 `_report_ready()`，同时 mark_ready + 上报阶段动作完成，
+        #   否则调查员的 `stage_all_done("ready")` 永远凑不齐。
+        #   汇总日志（已准备 N/M）由调查员统一打印，本机不自己数。
         try:
-            if sch is not None:
-                all_ready = sch.mark_ready(self.robot.id)
-                # **全场汇总（已准备 N/M）改由调查员打印**（用户 12-21 纠正）：
-                #   本机只上报自己的准备状态，不自己数、不自己打汇总日志。
-                if all_ready:
-                    self._emit_log("INFO", "全体已准备，进入对局流程检查")
+            self._report_ready("点【继续游戏】")
         except Exception as e:
-            logger.debug("[准备状态] 标记失败：%s", e)
+            logger.debug("[准备状态] 上报失败：%s", e)
         # 「继续游戏」是**本机自己的按钮**：点到了只代表本机这一步完成，
         # 其他机器人的按钮要它们各自去点（用户 13:2x 纠正）。
         try:
@@ -2088,6 +2135,37 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             room = 3
         return room if room in (2, 3) else 3
+
+    def _ensure_ready_phase(self) -> None:
+        """点【准备】时确保处于准备阶段（用户 12-21）。
+
+        只在 `pre_phase` 为空（新一局刚开始）时切到 `ready`；
+        已经进入 `exchange` / `dingque` 时**不回退** ——
+        否则点一下【准备】就把状态机打回准备阶段，换三张永远进不去。
+        真正的重置统计由 `manager.enter_ready_phase()` 在每小局开始时做。
+        """
+        try:
+            sch = self.scheduler
+            cur = str(sch.pre_phase() or "")
+            if cur == "":
+                self._push_pre_phase("ready")
+        except Exception as e:
+            logger.debug("[前置阶段] ensure ready 失败：%s", e)
+
+    def _ensure_exchange_phase(self) -> None:
+        """换三张阶段入口（用户 12-21）。
+
+        正常流程由**调查员**在全员已准备后播报进入；这里只做**兜底**：
+        本机已看到换三张界面、但状态机还不在 `exchange`（通知丢失）时补上。
+        已经在 `exchange` 就不重复 push —— 否则会反复重置阶段计时。
+        """
+        try:
+            sch = self.scheduler
+            if str(sch.pre_phase() or "") == "exchange":
+                return
+            self._push_pre_phase("exchange")
+        except Exception as e:
+            logger.debug("[前置阶段] ensure exchange 失败：%s", e)
 
     def _push_pre_phase(self, phase: str) -> None:
         """进入前置阶段（带回退栈，用户 11-17 流程图）。
@@ -2414,7 +2492,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         self._ready_done_flag = True
                         try:
                             self.scheduler.mark_ready(self.robot.id)
-                            self._push_pre_phase("ready")
+                            self._ensure_ready_phase()
                             self.scheduler.mark_ready_done(self.robot.id)
                         except Exception:
                             pass
@@ -2498,7 +2576,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     try:
                         # **全局准备状态**：点了「准备」→ 本机已准备
                         self.scheduler.mark_ready(self.robot.id)
-                        self._push_pre_phase("ready")
+                        self._ensure_ready_phase()
                         all_done = self.scheduler.mark_ready_done(self.robot.id)
                     except Exception:
                         all_done = True
@@ -3102,6 +3180,41 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return False
 
+    def _report_ready(self, reason: str = "") -> None:
+        """**上报「准备阶段-已准备」**（用户 12-21 统一入口）。
+
+        两种"已准备"必须走同一条上报路径，否则调查员的
+        `stage_all_done("ready")` 永远凑不齐：
+          ① 小局结算界面点【继续游戏】  → reason="点【继续游戏】"
+          ② 再来一局后点【准备】        → reason="点【准备】"
+          ③ 界面本来已是「已准备」      → reason="界面已是已准备"
+
+        只在**准备阶段**有效（`in_ready_phase()`）；换三张开始后
+        不再判断准备状态（用户 12-21）。
+        """
+        sch = getattr(self, "scheduler", None)
+        if sch is None:
+            return
+        try:
+            if not sch.in_ready_phase():
+                return          # 非准备阶段 → 不统计、不上报
+        except Exception:
+            return
+        try:
+            sch.mark_ready(self.robot.id)
+        except Exception as _e_mk:
+            logger.debug("[准备阶段] mark_ready 异常：%s", _e_mk)
+        try:
+            if hasattr(sch, "report_stage_action_done"):
+                sch.report_stage_action_done(self.robot.id, "ready")
+        except Exception as _e_rs:
+            logger.debug("[准备阶段] 阶段上报异常：%s", _e_rs)
+        self._emit_log_throttled(
+            "INFO",
+            "准备阶段-已准备（%s），已上报调查员，等待通知进入换三张阶段"
+            % (reason or "本机已准备"),
+            key="ready_reported", interval=8.0)
+
     def _report_ready_done(self) -> bool:
         """本机已完成准备 → 上报给调度器，等其他玩家。
 
@@ -3113,22 +3226,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             return False
         all_done = False
         try:
-            # **全局准备状态**：检测到「已准备」→ 本机已准备
-            try:
-                sch.mark_ready(self.robot.id)
-            except Exception:
-                pass
+            # **统一上报**（用户 12-21）：准备状态只在准备阶段统计，
+            # 且必须同时上报"阶段动作完成"，否则调查员的
+            # `stage_all_done("ready")` 永远凑不齐。
+            self._report_ready("点【准备】")
             # **不再强行 set_pre_phase("ready")**（用户 17:43）：
             #   准备状态是全局的，强行拉起一个"ready"阶段会
             #   让状态机错乱（阶段可能已经结束、进入对局流程了）。
             #   mark_ready_done 现在无阶段也会记账。
             all_done = bool(sch.mark_ready_done(self.robot.id))
-            # **流程图（用户 12-03）**：上报检查员已准备，问询前不再检查
-            try:
-                if hasattr(sch, "report_stage_action_done"):
-                    sch.report_stage_action_done(self.robot.id, "ready")
-            except Exception:
-                pass
         except Exception as e:
             logger.debug("[已准备] 上报失败：%s", e)
             return False
@@ -3138,14 +3244,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 sch.clear_discards()
             except Exception:
                 pass
-            self._emit_log("INFO", "全部机器人已准备，进入下一阶段")
+            self._emit_log_throttled(
+                "INFO", "本机已准备完毕，等待调查员确认全员就绪",
+                key="ready_all_done", interval=8.0)
         else:
             left = 0
             try:
                 left = sch.pre_phase_pending()
             except Exception:
                 pass
-            self._emit_log("INFO", "已准备，等待其他机器人（还差 %d 个）" % left)
+            self._emit_log_throttled(
+                "INFO", "已准备，等待其他机器人（还差 %d 个）" % left,
+                key="ready_wait_others", interval=8.0)
         return True
 
     def _match_ready_done(self, shot: str, threshold: float = 0.75) -> bool:
@@ -4600,6 +4710,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     pass
                 self._emit_log(
                     "INFO", "已点「再来一局」，通知其他机器人点「同意」")
+                # **大局完成计数**（用户 12-21 验收口径）：
+                #   「再来一局」点成功 = 一个大局结束，日志直接给出累计数，
+                #   验收"连续 10 个大局"时不用靠猜。
+                try:
+                    _bn = sch.note_big_settle()
+                    self._emit_log(
+                        "INFO", "【统计】第 %d 个大局完成（本进程累计）" % _bn)
+                except Exception as _e_bs:
+                    logger.debug("[统计] 大局计数异常：%s", _e_bs)
                 self._wait_settle_ui("同意")
             elif self._bump_fail("again"):
                 return self._screen_fallback("again")
@@ -9944,7 +10063,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     self._ready_done_flag = True
                     try:
                         self.scheduler.mark_ready(self.robot.id)
-                        self._push_pre_phase("ready")
+                        self._ensure_ready_phase()
                         self.scheduler.mark_ready_done(self.robot.id)
                     except Exception:
                         pass

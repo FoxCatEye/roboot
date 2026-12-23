@@ -269,7 +269,7 @@ class XuezhanMahjongHandler(ProjectHandler):
             # 计数：所有机器人都点完确定才进入下一阶段（定缺）
             all_done = False
             try:
-                loop._push_pre_phase("exchange")
+                loop._ensure_exchange_phase()
                 all_done = loop.scheduler.mark_exchange_done(loop.robot.id)
                 try:
                     if hasattr(loop.scheduler, "report_stage_action_done"):
