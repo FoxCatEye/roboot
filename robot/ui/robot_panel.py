@@ -925,6 +925,33 @@ class RobotPanel(QWidget):
                     started += 1
                 except Exception as e:
                     logger.error("启动 %s 失败：%s", robot.name, e)
+        # **启动时若已在 playing 阶段 → 按初始问询顺序通知庄家**（用户 12-24）：
+        #   「在启动时，如果是 playing 阶段，按初始问询顺序问询」
+        #   刚启动时 `_notify_target` 为空、各台谁都不会主动问询 →
+        #   必须定向通知初始顺序的队首（庄家），后续由上一家通知下家。
+        try:
+            _start_order = list(getattr(self.manager, "_default_play_order", None) or [])
+            if not _start_order:
+                _start_order = list(getattr(self.manager, "_exec", None) or [])
+            # 剔除已胡牌玩家
+            _hu = set(getattr(self.manager, "_hu_done_ids", None) or set())
+            _start_order = [r for r in _start_order if r not in _hu]
+            # 用已启动的第一台设备探测当前界面
+            _probe = None
+            for _r in list(self.manager.list_robots()):
+                if _r.id in _start_order:
+                    _lp = getattr(_r, "_loop", None)
+                    if _lp is not None and getattr(_lp, "poco_game", None) is not None:
+                        _probe = _lp.poco_game
+                        break
+            _in_play = bool(_probe and _probe.detect_screen() == "playing")
+            if _in_play and _start_order:
+                _first = _start_order[0]
+                self.manager.notify_check(_first)
+                self._log_info("启动时已在牌局中 → 按初始顺序通知 %s 开始问询" % _first)
+        except Exception as e:
+            logger.debug("[启动] playing 初始问询失败：%s", e)
+
         if started:
             self._log_info("启动机器人区 %d 个机器人" % started)
         QTimer.singleShot(300, self.refresh)
@@ -948,6 +975,13 @@ class RobotPanel(QWidget):
 
         # **后台线程停止，UI 不阻塞**（用户 01-01 修复：
         # 原来在主线程 `loop.wait(8000)` × N 台 → 窗口假死几十秒）
+        # **停止时清掉定向问询目标**（用户 12-24）：否则残留的
+        #   `_notify_target` 会让下次启动后只有那 1 台能问询。
+        try:
+            self.manager.clear_notify_target()
+        except Exception as e:
+            logger.debug("[停止] 清问询目标失败：%s", e)
+
         self._log_info("正在停止 %d 个机器人…" % len(_running))
 
         def _done():

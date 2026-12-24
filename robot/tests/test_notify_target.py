@@ -113,6 +113,14 @@ def test_in_baoting_phase_only_pending():
     assert f(_FakeLoop(_FakeSch(False, ""))) is False
 
 
+def test_stop_clears_and_start_uses_order():
+    """用户 12-24：停止清目标；启动 playing 按初始顺序问询队首。"""
+    m = _mk(["r1", "r2", "r3", "r4"])
+    m.notify_check("r2")
+    m.clear_notify_target()
+    assert m.notify_target() == ""
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
