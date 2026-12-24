@@ -1,3 +1,45 @@
+## [1.5.177] - 2026-12-24
+
+### 修正 1.5.176：广播**永不清空**定向目标（`playing_hint` 判据不可靠）
+
+#### 现象（1.5.176 实测 09:51:40–46，两台乒乓）
+```
+09:51:40 [机器人2][庄下] step 结束，通知下家 robot_1
+09:51:40 [机器人4][庄家] step 结束，通知下家 robot_2      ← 机器人4 没被通知却也在问询
+09:51:41 [机器人2][庄下] step 开始（问询开始）
+09:51:42 [机器人4][庄家] step 开始（问询开始）            ← 两台同时
+09:51:43 [机器人4][庄家] step 开始（问询开始）            ← 又来
+```
+
+#### 根因（1.5.176 的修法不成立）
+1.5.176 让 `notify_check("")` 在 **非 playing** 时清空 `_notify_target`，
+判据是 `playing_hint()`（任一台上报 `playing`）。但 `_screen_reports` **经常是空的**
+（调查员日志「调查员已就绪，等待各机器人上报界面判定（当前 0 个上报）」），
+于是广播被判成"非 playing" → 清空目标 → `_step_body` 定向门控失效
+→ 所有台都能问询。
+
+#### 修复
+1. `notify_check(target="")`：**广播永不清空定向目标**，只负责唤醒。
+   目标只在**阶段切换**时显式清空。
+2. 新增/沿用 `clear_notify_target()`，并在以下位置清空 `_notify_target`：
+   - `reset_turn_queue()`（启动 / 新局）
+   - `begin_restart()`（进入重开局）
+   - `_finish_restart_locked()`（重开局结束）
+   - `announce_stage()`（调查员播报阶段）
+   - `set_pre_phase()`（准备 / 换三张 / 定缺）
+3. 删除 `playing_hint()` 的判据依赖（方法保留，不再参与目标清空）。
+
+#### 测试更新 `robot/tests/test_notify_target.py`（4 项）
+`test_broadcast_never_clears_target`（广播不清空）、
+`test_stage_switch_clears_target`（`set_pre_phase` 清空）、
+`test_clear_notify_target_explicit`、`test_in_baoting_phase_only_pending`。
+
+#### 验证
+- `test_notify_target.py` **4/4 通过**。
+- 全量 46 个测试文件：**39 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.5.176 → 1.5.177**
+
 ## [1.5.176] - 2026-12-23
 
 ### 修复监控发现的 4 个问题（问询混乱根因 / 报听噪声 / 垃圾副露校正 / 残留广播）

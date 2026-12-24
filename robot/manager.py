@@ -386,6 +386,7 @@ class RobotManager:
             self._turn_lock.notify_all()
         # 唤醒等待中的机器人
         with self._notify_cv:
+            self._notify_target = ""   # 阶段切换 → 清定向目标
             self._notify_cv.notify_all()
 
     # ------------------------------------------------------------------
@@ -1941,15 +1942,15 @@ class RobotManager:
                   （playing 阶段用：每次只问询 1 台，由上一个通知下一个）。
         """
         with self._notify_cv:
-            # **playing 阶段广播不清空定向目标**（用户 12-23）：
-            #   `_step_inner` 等收尾路径会调 `notify_check()`（空 target），
-            #   若把 `_notify_target` 清空 → `_step_body` 的定向门控失效 →
-            #   所有台被唤醒、都能问询（实测 18:28:36 机器人3/机器人4 反复
-            #   同时 step）。只在**非 playing 阶段**才允许清空目标。
+            # **广播永不清空定向目标**（用户 12-24 实测）：
+            #   原来靠 `playing_hint()`（任一台上报 playing）判断，但
+            #   `_screen_reports` 经常是空的（调查员日志「当前 0 个上报」）
+            #   → 误判非 playing → 广播清空目标 → `_step_body` 定向门控失效
+            #   → 两台反复同时问询（实测 09:51:40–46 机器人2/机器人4 乒乓）。
+            #   现在：广播只负责**唤醒**，目标只在阶段切换时显式清空
+            #   （`clear_notify_target()`：准备/换三张/结算/新局开始）。
             if target:
                 self._notify_target = target
-            elif not self.playing_hint():
-                self._notify_target = ""
             self._notify_gen += 1
             self._last_notify_ts = time.time()
             self._notify_cv.notify_all()
@@ -2039,6 +2040,7 @@ class RobotManager:
                 否则各台各自兜底点击、阶段无人推进。
         """
         with self._notify_cv:
+            self._notify_target = ""   # 阶段切换 → 清定向目标
             if self._restart_mode:
                 return
             # **防抖**（用户 12-17 实测 23:19）：刚结束重开局流程后立刻又被
@@ -2879,6 +2881,7 @@ class RobotManager:
           · 没收到通知前**静默**（不自主轮询探测）
         """
         with self._notify_cv:
+            self._notify_target = ""   # 阶段切换 → 清定向目标
             self._stage_announcement = (phase, time.time())
             self._notify_gen += 1
             self._notify_cv.notify_all()
@@ -3017,6 +3020,7 @@ class RobotManager:
     def set_pre_phase(self, phase: str) -> None:
         """设置当前前置阶段，切换时清空对应的完成集合。"""
         with self._notify_cv:
+            self._notify_target = ""   # 阶段切换 → 清定向目标
             if self._pre_phase == phase:
                 return
             self._pre_phase = phase
@@ -3340,6 +3344,8 @@ class RobotManager:
         logger.info("[诊断] _finish_restart_locked 入口（已持 _notify_cv，"
                     "即将抢 _turn_lock）")
         self._restart_phase = ""
+        # 重开局结束 → 清定向目标（下一阶段各台各自处理）
+        self._notify_target = ""
         self._restart_mode = False
         self._restart_remaining = set()
         self._checker = None

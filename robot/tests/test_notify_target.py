@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
-"""定向问询目标与报听阶段判定回归测试（用户 12-23）。
+"""定向问询目标与报听阶段判定回归测试（用户 12-23 / 12-24）。
 
 覆盖：
-  ① playing 阶段**广播不清空定向目标** —— 否则 `_step_body` 的定向门控失效，
-     所有台被唤醒、都能问询（实测 18:28:36 两台同时 step 开始）。
-  ② 非 playing 阶段广播**可以清空**目标（准备/换三张/结算各台各自处理）。
+  ① **广播永不清空定向目标** —— 广播只负责唤醒；否则 `_step_body` 的定向门控
+     失效，两台会反复同时问询（实测 09:51:40–46 机器人2/机器人4 乒乓）。
+     原来靠 `playing_hint()`（任一台上报 playing）判断，但 `_screen_reports`
+     经常为空（调查员日志「当前 0 个上报」）→ 误判 → 清空 → 混乱。
+  ② **阶段切换才清空目标**：`set_pre_phase()` / `reset_turn_queue()` /
+     `announce_stage()` / `begin_restart()` / 重开局结束时显式清空，
+     让准备/换三张/结算阶段各台各自处理自己的界面。
   ③ 报听检查阶段**只认报听过渡态**：`pre_phase == "ready"`（结算/继续游戏）
      不算报听阶段，不该去找报听按钮（实测 18:30:36 准备阶段反复报听检查）。
 
@@ -40,35 +44,42 @@ def _mk(rids):
     m._notify_target = ""
     m._last_notify_ts = 0.0
     m._screen_reports = {}
+    m._pre_phase = ""
+    m._pre_phase_stack = []
+    m._ready_done = set()
+    m._exchange_done = set()
+    m._dingque_done = set()
+    m._turn_queue = list(rids)
+    m._turn_owner = None
     return m
 
 
-def test_broadcast_keeps_target_in_playing():
-    """playing 阶段：广播（空 target）不得清空定向目标。"""
+def test_broadcast_never_clears_target():
+    """① 广播（空 target）永不清空定向目标，只负责唤醒。"""
     m = _mk(["r1", "r2", "r3", "r4"])
-    m.report_screen("r1", "playing")
     m.notify_check("r2")                 # 定向：只有 r2 该问询
     assert m.notify_target() == "r2"
-    m.notify_check()                     # 收尾路径的广播
+    m.notify_check()                     # 收尾路径广播
     assert m.notify_target() == "r2", \
-        "playing 下广播不该清空定向目标，实际 %r" % m.notify_target()
-
-
-def test_broadcast_clears_target_outside_playing():
-    """非 playing 阶段：广播可以清空目标（各台各自处理自己的界面）。"""
-    m = _mk(["r1", "r2", "r3", "r4"])
-    m.report_screen("r1", "settle_continue")
-    m.notify_check("r2")
+        "广播不得清空目标，实际 %r" % m.notify_target()
+    # 再广播多次也不清空
+    for _ in range(3):
+        m.notify_check()
     assert m.notify_target() == "r2"
-    m.notify_check()
+
+
+def test_stage_switch_clears_target():
+    """② 阶段切换（set_pre_phase）才清空定向目标。"""
+    m = _mk(["r1", "r2", "r3", "r4"])
+    m.notify_check("r2")
+    m.set_pre_phase("ready")
     assert m.notify_target() == "", \
-        "非 playing 广播应清空目标，实际 %r" % m.notify_target()
+        "切到准备阶段应清空目标，实际 %r" % m.notify_target()
 
 
 def test_clear_notify_target_explicit():
-    """显式清空接口（换三张/结算/大厅阶段用）。"""
+    """② 显式清空接口（换三张/结算/大厅阶段用）。"""
     m = _mk(["r1", "r2"])
-    m.report_screen("r1", "playing")
     m.notify_check("r2")
     m.clear_notify_target()
     assert m.notify_target() == ""
@@ -91,7 +102,7 @@ class _FakeSch(object):
 
 
 def test_in_baoting_phase_only_pending():
-    """报听阶段只认过渡态：pre_phase=ready 不算。"""
+    """③ 报听阶段只认过渡态：pre_phase=ready 不算。"""
     f = RobotLoop._in_baoting_phase
     assert f(_FakeLoop(_FakeSch(False, "ready"))) is False, \
         "准备阶段不该算报听阶段"
