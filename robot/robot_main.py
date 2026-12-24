@@ -1304,6 +1304,23 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         return None
         except Exception as _e_ph:
             logger.debug("[阶段通知] 处理异常：%s", _e_ph)
+        # **每步上报当前界面（节流 2 秒）**（用户 12-24）：
+        #   调查员靠各台上报判定阶段，而门控3/门控4 等分支会在上报之前
+        #   `return None` → 调查员「当前 0 个上报」→ 换三张/报听永远推不动
+        #   （实测 17:27:25 起反复「等待各机器人上报界面判定（当前 0 个上报）」）。
+        try:
+            _sch_r = getattr(self, "scheduler", None)
+            if (_sch_r is not None and self._use_poco
+                    and self.poco_game is not None
+                    and time.time() - getattr(self, "_last_scr_report_ts", 0.0)
+                    > 2.0):
+                _scr_r = self.poco_game.detect_screen()
+                if _scr_r:
+                    _sch_r.report_screen(self.robot.id, _scr_r)
+                    self._last_scr_report_ts = time.time()
+        except Exception:
+            pass
+
         # **启动后、调查员通知前 → 全员静默**（用户 12-24）：
         #   启动瞬间各台线程几乎同时开跑，若谁都可以自我问询就会互相打架；
         #   规则是"启动后调查员未通知前，所有参与对局的机器人静默"，
