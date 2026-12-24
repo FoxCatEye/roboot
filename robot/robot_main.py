@@ -6660,7 +6660,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     def _log_detected_screen(self, screen: str) -> None:
         """把检测结果输出到日志（带中文名）。"""
         name = self.SCREEN_NAMES.get(screen, screen)
-        self._emit_log("INFO", "启动检测：当前界面 = %s" % name)
+        # **降为 debug**（用户 12-24）：启动时每台都打一行「启动检测：
+        #   当前界面 = 游戏中（有一方请出牌）」，而调查员随后会统一打印
+        #   「调查员启动判定：全局阶段=playing（robot_1=…；robot_2=…）」，
+        #   单台的这两行纯属噪声。
+        logger.debug("启动检测：当前界面 = %s", name)
 
     def _step_startup_detect(self) -> Optional[Decision]:
         """启动后首次执行：截图、检测当前界面，并按界面类型做对应动作。
@@ -6699,9 +6703,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 self.scheduler.report_screen(self.robot.id, screen)
         except Exception as ex:
             logger.debug("[界面检测] 上报调查员失败：%s", ex)
-        self._emit_log(
-            "INFO", "已上报启动界面状态（%s）给调查员，等待统一判定"
-            % self.SCREEN_NAMES.get(screen, screen))
+        # **降为 debug**（用户 12-24）：启动时每台都打一行「已上报启动界面
+        #   状态…给调查员」，汇总由调查员统一打印，单台重复没有信息量。
+        logger.debug("已上报启动界面状态（%s）给调查员，等待统一判定",
+                     self.SCREEN_NAMES.get(screen, screen))
         return None
 
     def _step_probe(self) -> Optional[Decision]:
