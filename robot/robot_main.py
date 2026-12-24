@@ -677,7 +677,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #   ② 未胡牌玩家均被问询、但都无操作、无【请出牌】（牌堆摸完）
         #   满足任一条 → playing 结束，进入结算阶段。
         try:
-            if (not sch.is_restart_mode()) and sch.playing_finished():
+            if ((not sch.is_restart_mode())
+                    and sch.playing_finished()
+                    # **准备阶段不再判定**（用户 12-24）：大局结算完成进入准备
+                    #   后，残留的 _hu_players 仍会让 playing_finished 为真 →
+                    #   begin_restart(force=True) 把全场拉回 settle（实测
+                    #   10:02:32 大局完成 → 10:02:34 又回 settle，死循环）。
+                    and str(sch.pre_phase() or "") != "ready"):
                 _rsn = sch.playing_finished_reason()
                 self._emit_log(
                     "INFO",
@@ -720,7 +726,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # **阶段判定权归调查员**（用户 12-03 bug2）：
                 # 机器人上报"疑似结算"事实 → 调查员确认阶段为"结算中"，
                 # 由**调查员**统一 begin_restart（机器人不再自行触发）。
-                if _phase == "settle" and not sch.is_restart_mode():
+                if (_phase == "settle"
+                        and not sch.is_restart_mode()
+                        # 准备阶段不再重进结算（用户 12-24）
+                        and str(sch.pre_phase() or "") != "ready"):
                     # **"是否已过结算"守卫**（用户 12-04）：
                     #   重开局刚结束的瞬间，残留 settle 上报可能让上面
                     #   _consensus 仍判成 settle。但若已有机器人上报

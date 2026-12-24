@@ -2814,6 +2814,14 @@ class RobotManager:
                 self._notify_cv.notify_all()
                 return False
             self._restart_phase = PHASE_READY
+            # **同意齐了 → 清掉旧的界面上报**（用户 12-24）：画面已经变成
+            #   准备界面，残留的 settle 上报会让调查员误判「又有结算」→
+            #   `begin_restart(force=True)` 把全场拉回 settle（实测
+            #   10:02:32 大局完成 → 10:02:34 又回 settle，死循环）。
+            try:
+                self._screen_reports = {}
+            except Exception:
+                pass
             self._ready_done = set()
             self._notify_gen += 1
             self._notify_cv.notify_all()
