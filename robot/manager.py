@@ -372,6 +372,9 @@ class RobotManager:
         """启动时重置轮转顺序，并发出初始通知让队首开始探测。"""
         with self._turn_lock:
             self._turn_queue = list(self._exec)
+            # **启动/新局 → 复位"问询已启动"**（用户 12-24）：
+            #   调查员通知之前，所有机器人静默。
+            self._ask_started = False
             self._turn_owner = None
             self._first_actor = None
             # 重置重开局流程状态（防止上一轮残留导致新一轮卡在 restart 流程）
@@ -1952,6 +1955,11 @@ class RobotManager:
             if target:
                 self._notify_target_ts = time.time()
                 self._notify_target = target
+            # **问询已启动**（用户 12-24）：启动后调查员未通知前，
+            #   所有参与对局的机器人必须**静默**（不自我问询、不操作）。
+            # **广播也算"已通知"**（用户 12-24）：调查员广播唤醒各台
+            #   各自处理界面时，同样结束启动静默。
+            self._ask_started = True
             self._notify_gen += 1
             self._last_notify_ts = time.time()
             self._notify_cv.notify_all()
@@ -1992,6 +2000,14 @@ class RobotManager:
             self._notify_target = ""
             self._notify_gen += 1
             self._notify_cv.notify_all()
+
+    def ask_started(self) -> bool:
+        """问询是否已由调查员启动（用户 12-24）。
+
+        启动后、调查员通知前 → False，所有参与对局的机器人**静默**
+        （不自我问询、不操作），等调查员按初始顺序通知。
+        """
+        return bool(getattr(self, "_ask_started", False))
 
     def notify_target(self) -> str:
         """当前定向问询的目标 robot_id（空 = 本轮广播）。"""

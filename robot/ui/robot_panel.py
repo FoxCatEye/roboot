@@ -925,48 +925,15 @@ class RobotPanel(QWidget):
                     started += 1
                 except Exception as e:
                     logger.error("启动 %s 失败：%s", robot.name, e)
-        # **启动瞬间就锁定问询目标**（用户 12-24）：
-        #   4 台 RobotLoop 线程几乎同时开始跑，`_notify_target` 此刻为空 →
-        #   定向门控不拦任何人 → **4 台一起问询**（实测 13:32:42 机器人2/3
-        #   同时 step 开始，交棒互相打架）。所以在**启动任何一台之前**
-        #   就把目标定成初始顺序的队首（庄家），之后只有它能被问询。
+        # **启动后全员静默，等调查员通知**（用户 12-24）：
+        #   规则：「启动后，调查员未通知前，所有参与对局的机器人静默」。
+        #   所以这里**不预设、也不通知**任何问询目标 —— 只清空目标，
+        #   由调查员启动判定后按初始问询顺序通知第一台（见
+        #   `_checker_judge_startup`）。
         try:
-            _ord0 = list(getattr(self.manager, "_default_play_order", None) or [])
-            if not _ord0:
-                _ord0 = list(getattr(self.manager, "_exec", None) or [])
-            _hu0 = set(getattr(self.manager, "_hu_done_ids", None) or set())
-            _ord0 = [r for r in _ord0 if r not in _hu0]
-            if _ord0:
-                self.manager.notify_check(_ord0[0])
+            self.manager.clear_notify_target()
         except Exception as e:
-            logger.debug("[启动] 预设问询目标失败：%s", e)
-        # **启动时若已在 playing 阶段 → 按初始问询顺序通知庄家**（用户 12-24）：
-        #   「在启动时，如果是 playing 阶段，按初始问询顺序问询」
-        #   刚启动时 `_notify_target` 为空、各台谁都不会主动问询 →
-        #   必须定向通知初始顺序的队首（庄家），后续由上一家通知下家。
-        try:
-            _start_order = list(getattr(self.manager, "_default_play_order", None) or [])
-            if not _start_order:
-                _start_order = list(getattr(self.manager, "_exec", None) or [])
-            # 剔除已胡牌玩家
-            _hu = set(getattr(self.manager, "_hu_done_ids", None) or set())
-            _start_order = [r for r in _start_order if r not in _hu]
-            # 用已启动的第一台设备探测当前界面
-            _probe = None
-            for _r in list(self.manager.list_robots()):
-                if _r.id in _start_order:
-                    _lp = getattr(_r, "_loop", None)
-                    if _lp is not None and getattr(_lp, "poco_game", None) is not None:
-                        _probe = _lp.poco_game
-                        break
-            _in_play = bool(_probe and _probe.detect_screen() == "playing")
-            if _in_play and _start_order:
-                _first = _start_order[0]
-                # 目标已在**启动前**设成队首，这里只需保证它仍是队首
-                self.manager.notify_check(_first)
-                self._log_info("启动时已在牌局中 → 按初始顺序由 %s 开始问询" % _first)
-        except Exception as e:
-            logger.debug("[启动] playing 初始问询失败：%s", e)
+            logger.debug("[启动] 清问询目标失败：%s", e)
 
         if started:
             self._log_info("启动机器人区 %d 个机器人" % started)

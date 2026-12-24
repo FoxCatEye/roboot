@@ -888,6 +888,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         # playing = 全员已在牌局中，无需派任何待办
         if stage == "playing":
+            # **调查员启动后第一件事：按初始问询顺序通知队首**（用户 12-24）
+            #   「启动后，调查员未通知前，所有参与对局的机器人静默」
+            try:
+                _ord = sch.active_play_order() or list(exec_ids)
+                if _ord:
+                    sch.notify_check(_ord[0])
+                    self._emit_log(
+                        "INFO",
+                        "调查员：牌局进行中 → 按初始问询顺序通知 %s 开始问询"
+                        % _ord[0])
+            except Exception as _e_as:
+                logger.debug("[启动判定] 通知队首失败：%s", _e_as)
             return True
 
         # 按阶段派待办：给需要操作的机器人
@@ -904,6 +916,11 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         % (stage, label))
                 except Exception as _e:
                     logger.debug("[启动判定] 派待办失败：%s", _e)
+        # **非 playing 阶段**：派完待办后广播唤醒，各台各自处理自己的界面
+        try:
+            sch.notify_check()
+        except Exception as _e_bc:
+            logger.debug("[启动判定] 广播唤醒失败：%s", _e_bc)
         return True
 
     def _startup_screen_to_task(self, screen: str) -> str:
@@ -1206,6 +1223,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         return None
         except Exception as _e_ph:
             logger.debug("[阶段通知] 处理异常：%s", _e_ph)
+        # **启动后、调查员通知前 → 全员静默**（用户 12-24）：
+        #   启动瞬间各台线程几乎同时开跑，若谁都可以自我问询就会互相打架；
+        #   规则是"启动后调查员未通知前，所有参与对局的机器人静默"，
+        #   由调查员启动判定后按初始问询顺序通知第一台。
+        #   （没有调查员时不生效，避免单机/无调查员场景卡死）
+        try:
+            _sch_s = getattr(self, "scheduler", None)
+            if (_sch_s is not None
+                    and not _sch_s.ask_started()
+                    and any(_sch_s.is_checker(r) for r in _sch_s._robots)):
+                return None
+        except Exception:
+            pass
+
         # **已上报 → 只等检查员通知，不做其他判断**（用户 17:19 第 2 点）。
         #
         # 上报后本阶段的事已经做完了，剩下的等检查员统一推进，

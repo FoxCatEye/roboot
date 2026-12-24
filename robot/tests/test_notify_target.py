@@ -121,6 +121,27 @@ def test_stop_clears_and_start_uses_order():
     assert m.notify_target() == ""
 
 
+def test_startup_silence_until_checker_notifies():
+    """用户 12-24：启动后调查员未通知前，所有机器人静默。
+
+    · reset_turn_queue()（启动/新局）→ ask_started() 为 False（静默）
+    · 调查员定向通知或广播之后 → ask_started() 为 True（可以工作）
+    """
+    m = _mk(["r1", "r2", "r3", "r4"])
+    m._turn_queue = list(m._exec)
+    m._turn_owner = None
+    m._first_actor = None
+    m.reset_turn_queue()
+    assert m.ask_started() is False, "启动后应为静默"
+    m.notify_check("r1")                 # 调查员按初始顺序通知队首
+    assert m.ask_started() is True, "调查员通知后应结束静默"
+    assert m.notify_target() == "r1"
+    m.reset_turn_queue()
+    assert m.ask_started() is False, "新局应重新静默"
+    m.notify_check()                     # 非 playing 阶段广播唤醒
+    assert m.ask_started() is True, "广播也算已通知"
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
