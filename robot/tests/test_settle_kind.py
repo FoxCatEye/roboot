@@ -141,6 +141,22 @@ def test_set_settle_actor_pins_and_enters_settle():
     assert m.is_settle_actor(other) is False, "其余玩家不是发起者"
 
 
+def test_agree_before_again_still_counts():
+    """用户 12-24：先点【同意】也要记为已加入（实测 17:18:36 漏记 1 台）。
+
+    场景：阶段还是 settle 时机器人2 就点了【同意】，随后机器人1 才点
+    【再来一局】把阶段推到 agree —— 前者的同意不能丢。
+    """
+    m = _mk(["r1", "r2"])
+    m.report_screen("r1", "settle_jiesuan")
+    m.report_screen("r2", "settle_jiesuan")
+    m.set_settle_actor("r1")
+    assert m.restart_phase() == "settle"
+    m.mark_agree_done("r2")            # 阶段还是 settle 时先同意
+    c, t, left = m.joined_summary()
+    assert (c, t, left) == (2, 2, 0), "先同意的也要算已加入，实际 %s" % ((c, t, left),)
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

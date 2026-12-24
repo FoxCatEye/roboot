@@ -2989,8 +2989,16 @@ class RobotManager:
         Returns: True 表示除 settle_actor 外的机器人都已同意，进入准备阶段。
         """
         with self._notify_cv:
-            if self._restart_phase != PHASE_AGREE:
+            # **先点【同意】也要记上**（用户 12-24）：实测 17:18:36 机器人2
+            #   先点了【同意】（此时阶段还是 settle），17:18:38 机器人1 才点
+            #   【再来一局】把阶段推到 agree → 前者被拒 → 「已加入 1/2」漏 1 台。
+            #   所以只要有结算流程在跑就记录意图，阶段只决定"何时推进"。
+            if self._restart_phase not in (PHASE_SETTLE, PHASE_AGAIN,
+                                           PHASE_AGREE):
                 return False
+            if robot_id == self._settle_actor:
+                return False          # 发起者不需要点【同意】
+            self._agree_done.add(robot_id)
             self._agree_done.add(robot_id)
             need = set(self._exec) - ({self._settle_actor} if self._settle_actor else set())
             if need - self._agree_done:
