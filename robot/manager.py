@@ -1950,6 +1950,7 @@ class RobotManager:
             #   现在：广播只负责**唤醒**，目标只在阶段切换时显式清空
             #   （`clear_notify_target()`：准备/换三张/结算/新局开始）。
             if target:
+                self._notify_target_ts = time.time()
                 self._notify_target = target
             self._notify_gen += 1
             self._last_notify_ts = time.time()
@@ -1969,6 +1970,22 @@ class RobotManager:
             pass
         return False
 
+    def notify_target_stale(self, sec: float = 8.0) -> bool:
+        """定向目标是否**长时间没有推进**（用户 12-24）。
+
+        定向问询下若目标那台没动作（胡牌后不再出牌 / 掉线 / 卡住），
+        其余台会在静默门控里无限等待（实测 10:14:51 交棒 robot_4 后
+        全场 3 分钟零业务日志）。超过 sec 秒即视为失效，由调用方清空目标。
+        """
+        try:
+            _tgt = str(getattr(self, "_notify_target", "") or "")
+            if not _tgt:
+                return False
+            _ts = float(getattr(self, "_notify_target_ts", 0.0) or 0.0)
+            return bool(_ts) and (time.time() - _ts) > sec
+        except Exception:
+            return False
+
     def clear_notify_target(self) -> None:
         """显式清空定向目标（换三张/结算/大厅等非 playing 阶段用）。"""
         with self._notify_cv:
@@ -1980,19 +1997,37 @@ class RobotManager:
         """当前定向问询的目标 robot_id（空 = 本轮广播）。"""
         return str(getattr(self, "_notify_target", "") or "")
 
-    def next_player_by_role(self, robot_id: str) -> str:
-        """按**身份顺序**（庄→下→对→上）的下一个玩家（用户 12-21）。
+    def active_play_order(self) -> list:
+        """**当前有效问询顺序**：默认身份顺序里**去掉已胡牌的玩家**
+        （用户 12-24）。
 
-        4 人：庄 → 庄下 → 庄对 → 庄上 → 庄…
-        3 人：庄 → 庄下 → 庄上（少"对"）
-        2 人：庄 → 庄对（少"下"、"上"）
-        顺序由 `set_default_play_order()` 按庄家身份生成；
-        没有身份顺序时退回执行区顺序。
+        规则：谁胡牌，直接从顺序里去掉。例：4 人
+        庄 → 庄下 → 庄对 → 庄上 → 庄…，庄下胡牌后变成
+        庄 → 庄对 → 庄上 → 庄…
         """
         try:
             _order = list(getattr(self, "_default_play_order", None) or [])
             if not _order:
                 _order = list(self._exec or [])
+            _hu = set(getattr(self, "_hu_done_ids", set()) or set())
+            _out = [r for r in _order if r not in _hu]
+            return _out
+        except Exception:
+            return []
+
+    def next_player_by_role(self, robot_id: str) -> str:
+        """按**身份顺序**（庄→下→对→上）的下一个玩家（用户 12-24）。
+
+        4 人：庄 → 庄下 → 庄对 → 庄上 → 庄…
+        3 人：庄 → 庄下 → 庄上（少"对"）
+        2 人：庄 → 庄对（少"下"、"上"）
+
+        **已胡牌的玩家不在顺序里**（`active_play_order()` 已剔除）：
+        胡牌后不再出牌/不再问询，交棒给它就是静默死锁
+        （实测 10:14:51 机器人2 交棒给已胡的 robot_4，全场 3 分钟无日志）。
+        """
+        try:
+            _order = self.active_play_order()
             if not _order or robot_id not in _order:
                 return ""
             _i = _order.index(robot_id)
@@ -3310,6 +3345,13 @@ class RobotManager:
                 logger.info("[诊断] mark_ready_done：%s 返回 False（还差 %d 个），耗时 %.2fs",
                             robot_id, len(need - self._ready_done), _diag_t.time() - _t0)
                 return False
+            # **全员就绪 = 新一局开始 → 恢复问询顺序**（用户 12-24）：
+            #   胡牌玩家已被 `active_play_order()` 从顺序里剔除，
+            #   新一局必须清空已胡记录，否则顺序永远缺人。
+            try:
+                self.reset_hu_done()
+            except Exception:
+                pass
             # 全员完成
             if in_pre:
                 self._pre_phase = ""

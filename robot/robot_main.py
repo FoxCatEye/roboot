@@ -1755,7 +1755,20 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 except Exception:
                     _tgt = ""
                 if _tgt and _tgt != self.robot.id:
-                    return None      # 未接到问询通知 → 本轮不问询
+                    # **目标长时间没推进 → 释放**（用户 12-24）：否则全场静默死锁
+                    if self.scheduler.notify_target_stale(8.0):
+                        self._emit_log(
+                            "WARN",
+                            "问询目标 %s 超过 8 秒无动作 → 清空定向目标，恢复广播问询" % _tgt)
+                        try:
+                            self.scheduler.clear_notify_target()
+                        except Exception:
+                            pass
+                    else:
+                        self._emit_log_throttled(
+                            "INFO", "本机非问询目标（目标=%s），本轮不问询" % _tgt,
+                            key="not_target", interval=10.0)
+                        return None      # 未接到问询通知 → 本轮不问询
 
                 # **碰/杠后本机仍在自己的回合**（用户 12-23）：
                 #   不需要等别人通知，直接进入出牌决策。

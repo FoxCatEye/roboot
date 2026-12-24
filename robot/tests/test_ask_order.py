@@ -38,6 +38,7 @@ def _mk(rids):
     m._turn_queue = list(rids)
     m._turn_owner = None
     m._ask_circle_seen = set()
+    m._hu_done_ids = set()
     m._last_activity_ts = 0.0
     return m
 
@@ -87,6 +88,22 @@ def test_three_and_two_player_order():
     assert m2.set_default_play_order({"r1": "dealer", "r2": "up"})
     assert m2._default_play_order == ["r1", "r2"]
     assert m2.next_player_by_role("r2") == "r1"
+
+
+def test_hu_player_removed_from_order():
+    """用户 12-24：谁胡牌直接从顺序里去掉。
+
+    4 人 庄 r4 → 庄下 r2 → 庄对 r1 → 庄上 r3；
+    庄下 r2 胡牌后变成 庄 r4 → 庄对 r1 → 庄上 r3 → 庄 r4。
+    """
+    m = _mk(["r1", "r2", "r3", "r4"])
+    assert m.set_default_play_order(
+        {"r4": "dealer", "r2": "down", "r1": "up", "r3": "up2"})
+    m.mark_hu_done("r2")            # 庄下胡牌
+    assert m.active_play_order() == ["r4", "r1", "r3"],         "顺序应剔除已胡的 r2，实际 %s" % m.active_play_order()
+    assert m.next_player_by_role("r4") == "r1",         "庄 r4 的下家应是庄对 r1（跳过已胡的庄下）"
+    assert m.next_player_by_role("r1") == "r3"
+    assert m.next_player_by_role("r3") == "r4"
 
 
 if __name__ == "__main__":
