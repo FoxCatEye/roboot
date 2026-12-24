@@ -2249,7 +2249,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _scr_mc = self.poco_game.detect_screen()
                 except Exception:
                     _scr_mc = ""
-                if _scr_mc not in ("settle_continue", "settle_jiesuan",
+                if _scr_mc not in ("settle_jiesuan",
                                     "bigsettle_invite", "bigsettle_noinvite"):
                     try:
                         self.scheduler.mark_continue_done(self.robot.id)
@@ -2268,7 +2268,9 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         _scr_rd = self.poco_game.detect_screen()
                 except Exception:
                     _scr_rd = ""
-                _SETTLE_SCREENS = ("settle_continue", "settle_jiesuan",
+                # 只挡**大局结算**：小局结算（settle_continue）点【继续游戏】
+                # 本来就算已准备，不能一起挡掉。
+                _SETTLE_SCREENS = ("settle_jiesuan",
                                    "bigsettle_invite", "bigsettle_noinvite")
                 if _scr_rd in _SETTLE_SCREENS:
                     self._emit_log_throttled(
@@ -4699,14 +4701,29 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             elif (_sc == self.SCREEN_PLAYING
                   or self._looks_like_playing_now()):
                 # 已是牌局中 → 结束重开局流程
-                self._emit_log("INFO", "重开局检查：本机界面已是牌局中，结束重开局流程")
-                try:
-                    sch.finish_restart("非检查员发现界面已回到牌局")
-                except Exception as e:
-                    logger.debug("[重开局] 结束失败：%s", e)
-                self._continue_done = False
-                self._reset_fail()
-            else:
+            # **对局结束等待态 → 只上报界面，静默**（用户 12-24）：
+            #   「所有玩家清空副露后，上报界面类型，然后静默，调查员汇总后按流程走」
+            #   原来这里会 `finish_restart("非检查员发现界面已回到牌局")`，把结算流程
+            #   直接掐断（实测 17:44:08 两台都「本机界面已是牌局中，结束重开局流程」，
+            #   随后调查员「准备状态 0/2」「当前 0 个上报」）。
+                if getattr(self, "_settle_waiting", False):
+                    try:
+                        sch.report_screen(self.robot.id, _sc or "playing")
+                    except Exception:
+                        pass
+                    self._emit_log_throttled(
+                        "INFO",
+                        "对局已结束（等待调查员派结算流程）→ 仅上报界面 %s，本机静默"
+                        % (_sc or "playing"),
+                        key="settle_waiting_silent", interval=8.0)
+                else:
+                    self._emit_log("INFO", "重开局检查：本机界面已是牌局中，结束重开局流程")
+                    try:
+                        sch.finish_restart("非检查员发现界面已回到牌局")
+                    except Exception as e:
+                        logger.debug("[重开局] 结束失败：%s", e)
+                    self._continue_done = False
+                    self._reset_fail()
                 # 未检查到 → 上报 unknown（需回退）
                 try:
                     sch.report_screen(self.robot.id, "unknown")
@@ -11359,6 +11376,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if self._melds:
             self._emit_log("INFO", "清空副露记录（%d 个）%s" % (
                 len(self._melds), ("：" + reason) if reason else ""))
+        # **对局结束等待态**（用户 12-24）：
+        #   「所有玩家清空副露后，上报界面类型，然后静默，调查员汇总后按流程走」
+        #   清副露的原因带「有人胡牌/本局结束」→ 进入等待态（只上报、不判断）；
+        #   新一局开始 → 退出等待态，恢复正常问询。
+        try:
+            if ("有人胡牌" in reason) or ("本局结束" in reason):
+                self._settle_waiting = True
+            elif ("新一局开始" in reason or "新的大局开始" in reason
+                  or "重开局完成" in reason):
+                self._settle_waiting = False
+        except Exception:
+            pass
         self._melds = []
         self._pending_meld_kind = None
         # 副露清空后，"碰/杠后等请出牌"的标记也必须一起清掉
