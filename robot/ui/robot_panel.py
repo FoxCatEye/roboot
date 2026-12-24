@@ -925,6 +925,21 @@ class RobotPanel(QWidget):
                     started += 1
                 except Exception as e:
                     logger.error("启动 %s 失败：%s", robot.name, e)
+        # **启动瞬间就锁定问询目标**（用户 12-24）：
+        #   4 台 RobotLoop 线程几乎同时开始跑，`_notify_target` 此刻为空 →
+        #   定向门控不拦任何人 → **4 台一起问询**（实测 13:32:42 机器人2/3
+        #   同时 step 开始，交棒互相打架）。所以在**启动任何一台之前**
+        #   就把目标定成初始顺序的队首（庄家），之后只有它能被问询。
+        try:
+            _ord0 = list(getattr(self.manager, "_default_play_order", None) or [])
+            if not _ord0:
+                _ord0 = list(getattr(self.manager, "_exec", None) or [])
+            _hu0 = set(getattr(self.manager, "_hu_done_ids", None) or set())
+            _ord0 = [r for r in _ord0 if r not in _hu0]
+            if _ord0:
+                self.manager.notify_check(_ord0[0])
+        except Exception as e:
+            logger.debug("[启动] 预设问询目标失败：%s", e)
         # **启动时若已在 playing 阶段 → 按初始问询顺序通知庄家**（用户 12-24）：
         #   「在启动时，如果是 playing 阶段，按初始问询顺序问询」
         #   刚启动时 `_notify_target` 为空、各台谁都不会主动问询 →
@@ -947,8 +962,9 @@ class RobotPanel(QWidget):
             _in_play = bool(_probe and _probe.detect_screen() == "playing")
             if _in_play and _start_order:
                 _first = _start_order[0]
+                # 目标已在**启动前**设成队首，这里只需保证它仍是队首
                 self.manager.notify_check(_first)
-                self._log_info("启动时已在牌局中 → 按初始顺序通知 %s 开始问询" % _first)
+                self._log_info("启动时已在牌局中 → 按初始顺序由 %s 开始问询" % _first)
         except Exception as e:
             logger.debug("[启动] playing 初始问询失败：%s", e)
 
