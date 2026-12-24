@@ -749,10 +749,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             key="checker_settle_continue", interval=5.0)
                     elif _kind == "jiesuan":
                         # —— 大局结算：1 台点【结算】-【再来一局】，其余点【同意】 ——
+                        # **必须全员上报结算后才动作**（用户 12-24）：「对局结束时，需要
+                        #   所有玩家上报后静默」——没收齐前调查员不挑发起者、不下发指令。
+                        if not sch.all_reported_settle():
+                            _rs = sch.reported_settle_ids()
+                            _pn = len(sch._participants())
+                            self._emit_log_throttled(
+                                "INFO",
+                                "调查员：等待全部玩家上报结算（%d/%d）" % (len(_rs), _pn),
+                                key="settle_wait_all", interval=3.0)
+                            return None
                         _actor = str(getattr(sch, "_settle_actor", "") or "")
                         if not _actor:
                             _actor = sch.pick_settle_actor()
                             if _actor:
+                                try:
+                                    # **钉住发起者并进入 settle 阶段**（用户 12-24）：
+                                    #   被通知的那台据此执行「点【结算】→【再来一局】→上报」。
+                                    sch.set_settle_actor(_actor)
+                                except Exception as _e_sa:
+                                    logger.debug("[调查员] 指定发起者失败：%s", _e_sa)
                                 try:
                                     sch.notify_check(_actor)   # 定向：只通知它去点
                                 except Exception as _e_na:

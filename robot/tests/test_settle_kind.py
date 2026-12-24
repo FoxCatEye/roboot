@@ -102,6 +102,45 @@ def test_jiesuan_join_flow():
     assert (c, t, left) == (2, 2, 0), (c, t, left)
 
 
+def test_all_reported_settle_required():
+    """用户 12-24：对局结束时，需**所有玩家上报**后才动作。"""
+    m = _mk(["r1", "r2"])
+    m.report_screen("r1", "settle_jiesuan")
+    assert m.all_reported_settle() is False, "只有 1 台上报，不能动作"
+    m.report_screen("r2", "settle_jiesuan")
+    assert m.all_reported_settle() is True, "全员上报后才动作"
+
+
+def test_stale_settle_report_ignored():
+    """过期上报要丢弃（实测 17:06:50 机器人已回牌局却仍被判大局结算）。"""
+    m = _mk(["r1", "r2"])
+    m.report_screen("r1", "settle_jiesuan")
+    m.report_screen("r2", "settle_jiesuan")
+    for rep in m._screen_reports.values():
+        rep["ts"] -= 60.0          # 全部改成 60 秒前
+    assert m.settle_kind() == "", "过期上报不该判出类型"
+    assert m.all_reported_settle() is False, "过期上报不该算已上报"
+
+
+def test_set_settle_actor_pins_and_enters_settle():
+    """用户 12-24：调查员通知随机玩家后，该玩家应有对应操作。
+
+    `set_settle_actor()` 必须把阶段推到 settle 并钉住发起者，
+    这样被通知的机器人 `is_settle_actor()` 为真 → 执行【结算】-【再来一局】。
+    """
+    m = _mk(["r1", "r2"])
+    m.report_screen("r1", "settle_jiesuan")
+    m.report_screen("r2", "settle_jiesuan")
+    assert m.all_reported_settle() is True
+    actor = m.pick_settle_actor()
+    m.set_settle_actor(actor)
+    assert m.restart_phase() == "settle", m.restart_phase()
+    assert m.is_settle_actor(actor) is True
+    assert m.notify_target() == actor, "定向目标应是发起者"
+    other = "r2" if actor == "r1" else "r1"
+    assert m.is_settle_actor(other) is False, "其余玩家不是发起者"
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

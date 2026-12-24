@@ -1937,7 +1937,7 @@ class RobotManager:
     _SETTLE_CONTINUE = ("settle_continue",)
     _SETTLE_JIESUAN = ("settle_jiesuan", "bigsettle_invite", "bigsettle_noinvite")
 
-    def settle_kind(self) -> str:
+    def settle_kind(self, within: float = 8.0) -> str:
         """**结算类型**（用户 12-24）：`"continue"` / `"jiesuan"` / `""`。
 
         调查员必须知道是哪一种结算，才能分流：
@@ -1947,9 +1947,21 @@ class RobotManager:
         按多数派取（各台上报的界面可能短暂不一致）。
         """
         _c = _j = 0
+        _now = time.time()
         try:
             for _rep in (self._screen_reports or {}).values():
                 if not isinstance(_rep, dict):
+                    continue
+                # **只用新鲜上报**（用户 12-24）：实测 17:06:50 机器人已经回到
+                #   牌局中（自己打日志「界面已是牌局中，结束重开局流程」），
+                #   但 `_screen_reports` 里还留着几秒前对局结束时的
+                #   `settle_jiesuan` → 调查员据此误判「大局结算」并随机通知
+                #   一台去点【结算】。过期上报必须丢弃。
+                try:
+                    _ts = float(_rep.get("ts", 0.0) or 0.0)
+                except Exception:
+                    _ts = 0.0
+                if within > 0 and (not _ts or (_now - _ts) > within):
                     continue
                 _scr = str(_rep.get("screen", "") or "")
                 if _scr in self._SETTLE_CONTINUE:
@@ -1963,6 +1975,61 @@ class RobotManager:
         if _j > _c:
             return "jiesuan"
         return ""
+
+    def reported_settle_ids(self, within: float = 8.0) -> set:
+        """**已上报结算**的玩家（只看新鲜上报，用户 12-24）。"""
+        _out = set()
+        _now = time.time()
+        try:
+            for _rid, _rep in (self._screen_reports or {}).items():
+                if not isinstance(_rep, dict):
+                    continue
+                try:
+                    _ts = float(_rep.get("ts", 0.0) or 0.0)
+                except Exception:
+                    _ts = 0.0
+                if within > 0 and (not _ts or (_now - _ts) > within):
+                    continue
+                _scr = str(_rep.get("screen", "") or "")
+                if (_scr in self._SETTLE_CONTINUE
+                        or _scr in self._SETTLE_JIESUAN):
+                    _out.add(_rid)
+        except Exception:
+            return set()
+        return _out
+
+    def all_reported_settle(self, within: float = 8.0) -> bool:
+        """**所有对局玩家都已上报结算**（用户 12-24）。
+
+        「对局结束时，需要所有玩家上报后静默」——没收齐之前调查员不动作，
+        更不能反复挑发起者（实测 17:06:46–50 连挑 robot_1/robot_2 各两次）。
+        """
+        try:
+            _need = set(self._participants())
+            if not _need:
+                return False
+            return _need.issubset(self.reported_settle_ids(within))
+        except Exception:
+            return False
+
+    def set_settle_actor(self, robot_id: str) -> None:
+        """**调查员指定发起者**（用户 12-24）：随机通知的那 1 台。
+
+        直接进入 `settle` 阶段并把发起者钉住，被通知的机器人据此
+        执行「点【结算】→【再来一局】→ 上报」，其余玩家等【同意】。
+        """
+        with self._notify_cv:
+            self._restart_mode = True
+            self._restart_phase = PHASE_SETTLE
+            self._settle_actor = robot_id or None
+            self._restart_remaining = set(self._participants())
+            self._agree_done = set()
+            self._notify_target = robot_id or ""
+            self._notify_target_ts = time.time()
+            self._ask_started = True
+            self._notify_gen += 1
+            self._notify_cv.notify_all()
+        logger.info("调查员指定结算发起者：%s（进入 settle 阶段）", robot_id)
 
     def joined_ids(self) -> set:
         """大局结算里**已加入**的玩家（点了【再来一局】或【同意】）。"""
