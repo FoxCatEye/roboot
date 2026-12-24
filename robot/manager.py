@@ -1934,6 +1934,63 @@ class RobotManager:
             else:
                 self._robot_tasks.clear()
 
+    _SETTLE_CONTINUE = ("settle_continue",)
+    _SETTLE_JIESUAN = ("settle_jiesuan", "bigsettle_invite", "bigsettle_noinvite")
+
+    def settle_kind(self) -> str:
+        """**结算类型**（用户 12-24）：`"continue"` / `"jiesuan"` / `""`。
+
+        调查员必须知道是哪一种结算，才能分流：
+          · 继续游戏（小局结算）→ 通知**所有**玩家点【继续游戏】，记为**已准备**；
+          · 结算（大局结算）→ 随机通知 **1 台** 点【结算】-【再来一局】记为已加入，
+            再通知**其余**玩家点【同意】，全部已加入 → 准备阶段。
+        按多数派取（各台上报的界面可能短暂不一致）。
+        """
+        _c = _j = 0
+        try:
+            for _rep in (self._screen_reports or {}).values():
+                if not isinstance(_rep, dict):
+                    continue
+                _scr = str(_rep.get("screen", "") or "")
+                if _scr in self._SETTLE_CONTINUE:
+                    _c += 1
+                elif _scr in self._SETTLE_JIESUAN:
+                    _j += 1
+        except Exception:
+            return ""
+        if _c > _j:
+            return "continue"
+        if _j > _c:
+            return "jiesuan"
+        return ""
+
+    def joined_ids(self) -> set:
+        """大局结算里**已加入**的玩家（点了【再来一局】或【同意】）。"""
+        _s = set(getattr(self, "_agree_done", set()) or set())
+        _a = str(getattr(self, "_settle_actor", "") or "")
+        if _a:
+            _s.add(_a)
+        return _s
+
+    def joined_summary(self) -> tuple:
+        """大局结算「已加入」汇总 (已加入, 对局人数, 还差几个)。"""
+        _need = set(self._participants())
+        _done = self.joined_ids() & _need
+        return (len(_done), len(_need), len(_need - _done))
+
+    def pick_settle_actor(self, exclude=()) -> str:
+        """大局结算：**随机挑 1 个**还没加入的玩家去点【结算】-【再来一局】。"""
+        import random as _rnd
+        try:
+            _need = [r for r in self._participants()
+                     if r not in set(exclude or ())]
+            _left = [r for r in _need if r not in self.joined_ids()]
+            if not _left:
+                _left = _need
+            return _rnd.choice(_left) if _left else ""
+        except Exception:
+            return ""
+
     def notify_check(self, target: str = "") -> None:
         """通知机器人开始问询。
 
@@ -2263,6 +2320,15 @@ class RobotManager:
         """
         with self._notify_cv:
             self._restart_remaining.discard(robot_id)
+            # **点【继续游戏】= 已准备**（用户 12-24）：
+            #   「继续游戏：…点击后上报，调查员记为已准备」
+            try:
+                # 两套都要记：`ready_summary()` 读 `_ready_state`，
+                # 阶段收齐读 `_ready_done`。
+                self._ready_done.add(robot_id)
+                self._ready_state[robot_id] = True
+            except Exception:
+                pass
             done = not self._restart_remaining
             if done:
                 # 成功路径：小局结算的「继续游戏」全部点完，流程到此结束

@@ -1,3 +1,59 @@
+## [1.5.185] - 2026-12-24
+
+### 结算上报带类型，调查员按类型分流（继续游戏 / 结算）
+
+#### 用户规则
+> 调查员接收到的结算上报需要包含该结算类型（继续游戏 or 结算），调查员根据
+> 上报的结算类型来判断接下来该如何处理。
+>
+> **继续游戏**：通知所有对局玩家，小局结算阶段，点击【继续游戏】，点击后上报，
+> 调查员记为**已准备**，所有玩家准备后进入下一阶段。
+>
+> **结算**：随机通知 1 个玩家，点击【结算】，再点击【再来一局】，上报【再来一局】
+> 点击成功，调查员记为**已加入**；调查员收到上报后，通知剩余玩家点击【同意】，
+> 点击后上报，调查员记为**已加入**；所有玩家加入 → 进入准备阶段。
+
+#### 问题
+调查员的 `_SCREEN_TO_PHASE` 把 `settle_continue` 和 `settle_jiesuan` 都映射成
+`settle`，**类型信息丢失** → 两种结算走同一套处理（广播 + `begin_restart`），
+于是「继续游戏」时准备状态一直 0/N、「结算」时没人被指定去点【结算】。
+
+#### 改动
+**`robot/manager.py`**
+1. 新增 `settle_kind()`：按多数派返回 `"continue"` / `"jiesuan"` / `""`：
+   - `settle_continue` → continue
+   - `settle_jiesuan` / `bigsettle_invite` / `bigsettle_noinvite` → jiesuan
+2. `mark_continue_done()`：**同时记为已准备**（`_ready_done` + `_ready_state`），
+   落实「点击后上报，调查员记为已准备」。
+3. 新增 `joined_ids()` / `joined_summary()`（已加入 N/M = 发起者 + 已同意）。
+4. 新增 `pick_settle_actor()`：**随机挑 1 个**还没加入的玩家去点【结算】。
+
+**`robot/robot_main.py`**
+5. 调查员按类型分流（`_step_checker_only` 结算分支）：
+   - **continue** → `announce_stage("ready")` + 广播通知所有玩家点【继续游戏】，
+     日志「调查员：收到【继续游戏】上报（小局结算）→ 通知所有对局玩家点击
+     【继续游戏】；已准备 N/M，还差 K 个」；
+   - **jiesuan** → 没有发起者时 `pick_settle_actor()` + **定向通知**它，
+     日志「调查员：收到【结算】上报（大局结算）→ 随机通知 X 点击
+     【结算】-【再来一局】」；已有发起者时广播通知其余玩家点【同意】，
+     日志「调查员：X 已点【再来一局】→ 通知其余玩家点击【同意】；已加入 N/M」；
+   - **类型未定**（各台界面不一致）→ 广播兜底。
+6. 机器人上报**带类型**：
+   - 点完【继续游戏】（`_finish_continue`）→ `report_screen(rid, "settle_continue")`
+   - 点完【再来一局】→ `report_screen(rid, "settle_jiesuan")`
+   - 点完【同意】→ `report_screen(rid, "settle_jiesuan")`
+
+#### 新增测试 `robot/tests/test_settle_kind.py`（5 项）
+`test_settle_kind_continue` / `test_settle_kind_jiesuan` /
+`test_settle_kind_tie_is_empty` / `test_continue_counts_as_ready` /
+`test_jiesuan_join_flow`。
+
+#### 验证
+- `test_settle_kind.py` **5/5 通过**。
+- 全量 47 个测试文件：**40 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.5.184 → 1.5.185**
+
 ## [1.5.184] - 2026-12-24
 
 ### 修复：启动静默变成"哑巴"→ 调查员收不到上报，永远判不出阶段

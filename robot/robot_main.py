@@ -712,17 +712,82 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         "INFO",
                         "调查员汇总各机器人上报 → 全域状态广播：%s"
                         % getattr(sch, "PHASE_NAMES", {}).get(_phase, _phase))
-                # **规则 3（用户 12-23）**：调查员收到结算上报 →
-                #   通知**所有玩家**进入结算流程（广播问询，不挑单台）。
+                # **调查员按结算类型分流**（用户 12-24）：
+                #   上报里必须带结算类型（`settle_continue` / `settle_jiesuan`），
+                #   调查员据此决定接下来怎么处理：
+                #     · 继续游戏（小局结算）→ 通知**所有**玩家点【继续游戏】，
+                #       点后上报，调查员记为**已准备**；全部已准备 → 下一阶段；
+                #     · 结算（大局结算）→ 随机通知 **1 台** 点【结算】-【再来一局】，
+                #       上报成功后记为**已加入**；再通知**其余**玩家点【同意】，
+                #       点后上报记为已加入；全部已加入 → 准备阶段。
                 if _phase == "settle":
+                    _kind = ""
                     try:
-                        sch.notify_check()
-                    except Exception as _e_nc:
-                        logger.debug("[调查员] 结算广播异常：%s", _e_nc)
-                    self._emit_log_throttled(
-                        "INFO",
-                        "调查员：收到结算上报 → 通知所有玩家进入结算流程",
-                        key="checker_settle_bc", interval=5.0)
+                        _kind = sch.settle_kind()
+                    except Exception as _e_sk:
+                        logger.debug("[调查员] 取结算类型失败：%s", _e_sk)
+                    if _kind == "continue":
+                        # —— 小局结算：全体点【继续游戏】 ——
+                        try:
+                            sch.announce_stage("ready", "小局结算：全体点【继续游戏】")
+                        except Exception:
+                            pass
+                        try:
+                            sch.notify_check()          # 广播：每台都有自己的按钮
+                        except Exception as _e_nc:
+                            logger.debug("[调查员] 继续游戏广播异常：%s", _e_nc)
+                        _rc, _rt, _rp = (0, 0, 0)
+                        try:
+                            _rc, _rt, _rp = sch.ready_summary()
+                        except Exception:
+                            pass
+                        self._emit_log_throttled(
+                            "INFO",
+                            "调查员：收到【继续游戏】上报（小局结算）→ 通知所有对局玩家"
+                            "点击【继续游戏】；已准备 %d/%d%s"
+                            % (_rc, _rt, ("，还差 %d 个" % _rp) if _rp > 0 else ""),
+                            key="checker_settle_continue", interval=5.0)
+                    elif _kind == "jiesuan":
+                        # —— 大局结算：1 台点【结算】-【再来一局】，其余点【同意】 ——
+                        _actor = str(getattr(sch, "_settle_actor", "") or "")
+                        if not _actor:
+                            _actor = sch.pick_settle_actor()
+                            if _actor:
+                                try:
+                                    sch.notify_check(_actor)   # 定向：只通知它去点
+                                except Exception as _e_na:
+                                    logger.debug("[调查员] 通知结算发起者失败：%s", _e_na)
+                                self._emit_log(
+                                    "INFO",
+                                    "调查员：收到【结算】上报（大局结算）→ 随机通知 %s 点击"
+                                    "【结算】-【再来一局】" % _actor)
+                        else:
+                            # 已有发起者：通知其余玩家点【同意】
+                            try:
+                                sch.notify_check()
+                            except Exception as _e_nc2:
+                                logger.debug("[调查员] 同意广播异常：%s", _e_nc2)
+                            _jc, _jt, _jp = (0, 0, 0)
+                            try:
+                                _jc, _jt, _jp = sch.joined_summary()
+                            except Exception:
+                                pass
+                            self._emit_log_throttled(
+                                "INFO",
+                                "调查员：%s 已点【再来一局】→ 通知其余玩家点击【同意】；"
+                                "已加入 %d/%d%s"
+                                % (_actor, _jc, _jt, ("，还差 %d 个" % _jp) if _jp > 0 else ""),
+                                key="checker_settle_agree", interval=5.0)
+                    else:
+                        # 类型还判不出（各台界面不一致）→ 广播让各台各自处理
+                        try:
+                            sch.notify_check()
+                        except Exception as _e_nc3:
+                            logger.debug("[调查员] 结算广播异常：%s", _e_nc3)
+                        self._emit_log_throttled(
+                            "INFO",
+                            "调查员：收到结算上报（类型未定）→ 广播各台按界面处理",
+                            key="checker_settle_unknown", interval=5.0)
                 # **阶段判定权归调查员**（用户 12-03 bug2）：
                 # 机器人上报"疑似结算"事实 → 调查员确认阶段为"结算中"，
                 # 由**调查员**统一 begin_restart（机器人不再自行触发）。
@@ -2288,6 +2353,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #   统一走 `_report_ready()`，同时 mark_ready + 上报阶段动作完成，
         #   否则调查员的 `stage_all_done("ready")` 永远凑不齐。
         #   汇总日志（已准备 N/M）由调查员统一打印，本机不自己数。
+        # **上报里带上结算类型**（用户 12-24）：调查员据此分流——
+        #   「继续游戏」= 小局结算 → 记为**已准备**；
+        #   「结算」= 大局结算 → 记为**已加入**。
+        try:
+            if sch is not None:
+                sch.report_screen(self.robot.id, "settle_continue")
+        except Exception:
+            pass
         try:
             self._report_ready("点【继续游戏】")
         except Exception as e:
@@ -4936,6 +5009,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         except Exception:
                             pass
                         self._emit_log("INFO", "已点「同意」")
+                        # **上报里带上结算类型**（用户 12-24）：调查员靠它分流
+                        try:
+                            if self.scheduler is not None:
+                                self.scheduler.report_screen(self.robot.id, "settle_jiesuan")
+                        except Exception:
+                            pass
                     return None
 
             if not sch.is_settle_actor(self.robot.id):
@@ -4978,6 +5057,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     pass
                 self._emit_log(
                     "INFO", "已点「再来一局」，通知其他机器人点「同意」")
+                # **上报里带上结算类型**（用户 12-24）：调查员靠它分流
+                try:
+                    if self.scheduler is not None:
+                        self.scheduler.report_screen(
+                            self.robot.id, "settle_jiesuan")
+                except Exception:
+                    pass
                 # **大局完成计数**（用户 12-21 验收口径）：
                 #   「再来一局」点成功 = 一个大局结束，日志直接给出累计数，
                 #   验收"连续 10 个大局"时不用靠猜。
