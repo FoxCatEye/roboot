@@ -1941,9 +1941,38 @@ class RobotManager:
                   （playing 阶段用：每次只问询 1 台，由上一个通知下一个）。
         """
         with self._notify_cv:
-            self._notify_target = target or ""
+            # **playing 阶段广播不清空定向目标**（用户 12-23）：
+            #   `_step_inner` 等收尾路径会调 `notify_check()`（空 target），
+            #   若把 `_notify_target` 清空 → `_step_body` 的定向门控失效 →
+            #   所有台被唤醒、都能问询（实测 18:28:36 机器人3/机器人4 反复
+            #   同时 step）。只在**非 playing 阶段**才允许清空目标。
+            if target:
+                self._notify_target = target
+            elif not self.playing_hint():
+                self._notify_target = ""
             self._notify_gen += 1
             self._last_notify_ts = time.time()
+            self._notify_cv.notify_all()
+
+    def playing_hint(self) -> bool:
+        """粗略判断当前是否 playing（用各台最近上报的界面）。
+
+        广播时据此决定是否保留定向目标：playing 保留（定向问询生效），
+        其余阶段清空（各台各自处理自己的界面）。
+        """
+        try:
+            for _rep in (self._screen_reports or {}).values():
+                if isinstance(_rep, dict) and _rep.get("screen") == "playing":
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def clear_notify_target(self) -> None:
+        """显式清空定向目标（换三张/结算/大厅等非 playing 阶段用）。"""
+        with self._notify_cv:
+            self._notify_target = ""
+            self._notify_gen += 1
             self._notify_cv.notify_all()
 
     def notify_target(self) -> str:

@@ -1131,10 +1131,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             _sch = getattr(self, "scheduler", None)
             if _sch is None:
                 return False
-            if getattr(_sch, "_baoting_check_pending", False):
-                return True
-            _pre = str(_sch.pre_phase() or "")
-            return _pre in ("ready", "exchange", "dingque")
+            # **只认报听检查过渡态**（用户 12-23）：报听检查阶段严格位于
+            #   「换三张之后、playing 之前」。原来把 pre_phase ∈
+            #   ready/exchange/dingque 也算进来 → 「结算→继续游戏」会把
+            #   pre_phase 设成 ready，于是结算阶段每步都在找报听按钮
+            #   （实测 18:30:36 机器人1 在准备阶段反复「报听检查：need=True」）。
+            return bool(getattr(_sch, "_baoting_check_pending", False))
         except Exception:
             return False
 
@@ -6883,7 +6885,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     key="ready_wait", interval=8.0)
                 try:
                     self._release_turn(acted=False)
-                    self.scheduler.notify_check()
+                    self._notify_siblings()
                 except Exception:
                     pass
                 return None
@@ -6917,7 +6919,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             key="ask_circle_wait", interval=6.0)
                         try:
                             self._release_turn(acted=False)
-                            self.scheduler.notify_check()
+                            self._notify_siblings()
                         except Exception:
                             pass
                         return None
@@ -7007,7 +7009,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 key="baoting_skip", interval=5.0)
             try:
                 self._release_turn(acted=False)
-                self.scheduler.notify_check()
+                self._notify_siblings()
             except Exception:
                 pass
             return None
@@ -7019,10 +7021,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         finally:
             acted = bool(getattr(self, "_acted_this_step", False))
             self._release_turn(acted=acted)
-            try:
-                self.scheduler.notify_check()
-            except Exception:
-                pass
+            # **不在这里广播**（用户 12-23）：交棒由 `_step_body` 末尾负责
+            #   （playing → `_notify_next_player()` 定向；非 playing → 广播）。
+            #   这里再广播一次会清空 `_notify_target` → 定向门控失效 →
+            #   所有台被唤醒、都能问询（实测 18:28:36 两台同时 step 开始）。
 
     def _resolve_zimo(self, buttons, W: int, H: int) -> None:
         """把「自摸」按钮认成「胡」。
@@ -11100,6 +11102,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 直接清空副露会让机器人回到 14 张基准，
         # 但它实际已经碰/杠过 → 永远对不上 → 永久卡死（实测 15:13）。
         try:
+            if hand_n <= 0:
+                # **读不到手牌 → 不下发校正**（用户 12-23）：结算/换三张/
+                #   过渡帧里手牌识别为 0，`_expected_meld_count_for(0)` 会算出
+                #   垃圾值（实测「副露应为 5 组（现有 0 组）」），下发后全场
+                #   副露记录被污染。
+                self._emit_log_throttled(
+                    "WARN", "读不到手牌（0 张），暂不下发副露校正",
+                    key="meld_fix_no_hand", interval=10.0)
+                return
             _expect_melds = self._expected_meld_count_for(hand_n)
             sch = getattr(self, "scheduler", None)
             if sch is not None and hasattr(sch, "publish_meld_correction"):

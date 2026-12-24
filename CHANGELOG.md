@@ -1,3 +1,65 @@
+## [1.5.176] - 2026-12-23
+
+### 修复监控发现的 4 个问题（问询混乱根因 / 报听噪声 / 垃圾副露校正 / 残留广播）
+
+#### 问题 1（**问询混乱根因**）：`_step_inner` 的 finally 每步都广播
+```python
+finally:
+    self._release_turn(acted=acted)
+    self.scheduler.notify_check()      # ← 空 target = 广播
+```
+`notify_check("")` 把 `_notify_target` 清空 → `_step_body` 的定向门控
+（`if _tgt and _tgt != self.robot.id: return None`）失效 → 所有台被唤醒。
+
+现场证据：
+```
+18:28:35 [机器人3][庄家] step 结束，通知下家 robot_4 开始问询
+18:28:35 [机器人4][庄下] step 结束，通知下家 robot_2 开始问询
+18:28:36 [机器人3][庄家] step 开始（问询开始）      ← 已交棒却又被唤醒
+18:28:36 [机器人3][庄家] step 结束，通知下家 robot_4
+18:28:36 [机器人4][庄下] step 开始（问询开始）
+```
+**修复**：删除 `_step_inner` finally 的广播（交棒已由 `_step_body` 末尾负责：
+playing → `_notify_next_player()` 定向；非 playing → 广播）。
+
+#### 问题 2：`_in_baoting_phase()` 把准备阶段也算成报听阶段
+判据原为 `pre_phase ∈ ready/exchange/dingque`，但「结算→继续游戏」也把
+`pre_phase` 设成 `ready` → 结算阶段每步都在找报听按钮。
+```
+18:30:36 [机器人1][庄上] 报听检查：need=True baoting_flag=False 报叫按钮=None
+18:30:36 [机器人5] 准备状态：已准备 0/4，还差 4 个
+```
+**修复**：`_in_baoting_phase()` 改为**只认报听过渡态**
+（`_baoting_check_pending`），严格对应「换三张之后、playing 之前」。
+
+#### 问题 3：读不到手牌时下发垃圾副露校正
+`_expected_meld_count_for(0)` 算出 5 组并广播给全场：
+```
+18:30:35 [机器人3][庄家] 收到检查员副露校正：副露应为 5 组（现有 0 组），新增 5 组
+```
+**修复**：`hand_n <= 0` 时**直接不下发**，只打节流 WARN
+「读不到手牌（0 张），暂不下发副露校正」。
+
+#### 问题 4：`notify_check` 广播会清空定向目标 + 3 处残留广播
+- `notify_check(target="")`：新增 `playing_hint()`（任一台上报 playing 即视为
+  playing）；**playing 下广播不清空定向目标**，只有非 playing 才清空。
+- 新增 `clear_notify_target()`（换三张/结算/大厅阶段显式清空）。
+- 3 处 `_release_turn + notify_check()` 广播改为 `_notify_siblings()`
+  （已是定向感知封装）。
+
+#### 新增测试 `robot/tests/test_notify_target.py`（4 项）
+`test_broadcast_keeps_target_in_playing`、
+`test_broadcast_clears_target_outside_playing`、
+`test_clear_notify_target_explicit`、
+`test_in_baoting_phase_only_pending`。
+
+#### 验证
+- `test_notify_target.py` **4/4 通过**。
+- 全量 46 个测试文件：**39 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+- 配置文件 md5 前后一致。
+
+**版本号：1.5.175 → 1.5.176**
+
 ## [1.5.175] - 2026-12-23
 
 ### 修复：碰/杠与胡牌后的广播唤醒所有台 → playing 定向问询混乱
