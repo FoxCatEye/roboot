@@ -2240,17 +2240,47 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #   只有 1 台真正点到【继续游戏】，其余 3 台界面已是
                 #   「已准备」却没记账，几分钟都推进不了）。
                 #   守卫只保留给"阶段上报"（避免重复刷日志）。
+                # **结算界面不算已准备**（用户 12-24 实测）：两台都停在大局结算界面
+                #   （房间 260851 / 第 4/4 局 / 有【结算】按钮）时，这里无条件记账会让
+                #   调查员「全体已准备 2/2」→ 错误进 exchange → 门控3/报听 0/2 卡死。
+                _scr_mc = ""
                 try:
-                    self.scheduler.mark_continue_done(self.robot.id)
+                    if self._use_poco and self.poco_game is not None:
+                        _scr_mc = self.poco_game.detect_screen()
                 except Exception:
-                    pass
+                    _scr_mc = ""
+                if _scr_mc not in ("settle_continue", "settle_jiesuan",
+                                    "bigsettle_invite", "bigsettle_noinvite"):
+                    try:
+                        self.scheduler.mark_continue_done(self.robot.id)
+                    except Exception:
+                        pass
                 # **③ 界面已是「已准备」= 准备阶段-已准备**（用户 12-21）：
                 #   统一走 `_report_ready()`（内部已含 mark_ready +
                 #   report_stage_action_done，且只在准备阶段生效）。
+                # **结算界面不能算「已准备」**（用户 12-24 实测）：
+                #   两台都停在大局结算界面（房间 260851 / 第 4/4 局 / 有【结算】按钮），
+                #   却被这里无条件记成已准备 → 调查员「全体已准备 2/2」→ 错误进入
+                #   exchange（换三张）→ 门控3 卡住、报听 0/2 卡死。
+                _scr_rd = ""
                 try:
-                    self._report_ready("界面已是已准备")
+                    if self._use_poco and self.poco_game is not None:
+                        _scr_rd = self.poco_game.detect_screen()
                 except Exception:
-                    pass
+                    _scr_rd = ""
+                _SETTLE_SCREENS = ("settle_continue", "settle_jiesuan",
+                                   "bigsettle_invite", "bigsettle_noinvite")
+                if _scr_rd in _SETTLE_SCREENS:
+                    self._emit_log_throttled(
+                        "INFO",
+                        "仍在结算界面（%s）→ 不上报已准备，等调查员派结算流程"
+                        % _scr_rd,
+                        key="still_settle_no_ready", interval=8.0)
+                else:
+                    try:
+                        self._report_ready("界面已是已准备")
+                    except Exception:
+                        pass
                 if not getattr(self, "_stage_reported_once", False):
                     self._stage_reported_once = True
                     self._stage_reported_for = "ready"
