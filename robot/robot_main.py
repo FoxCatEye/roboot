@@ -1233,6 +1233,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if (_sch_s is not None
                     and not _sch_s.ask_started()
                     and any(_sch_s.is_checker(r) for r in _sch_s._robots)):
+                # **静默但不哑**：仍要把当前界面报给调查员（它靠这个判定阶段），
+                #   只是不操作、不问询。否则调查员永远「当前 0 个上报」→ 死锁。
+                try:
+                    _rep0 = (_sch_s.screen_reports() or {}).get(self.robot.id)
+                    if (not _rep0 and self._use_poco
+                            and self.poco_game is not None):
+                        _scr0 = self.poco_game.detect_screen()
+                        if _scr0:
+                            _sch_s.report_screen(self.robot.id, _scr0)
+                except Exception:
+                    pass
                 return None
         except Exception:
             pass
