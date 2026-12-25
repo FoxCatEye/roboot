@@ -15,6 +15,7 @@ from collections import Counter
 from typing import Optional
 
 from robot.paths import load_tiles
+from robot.engine import rongchang_score as _rc
 from robot.engine.state import (
     Decision, DiscardCandidate, GameSnapshot,
 )
@@ -31,6 +32,8 @@ class DecisionEngine:
         """
         self._tiles = tiles or load_tiles()
         self.t = self._tiles
+        # 最近一次决策各候选的**番型潜力**（荣昌计分加权用，日志/解释）
+        self._last_fan_pot = {}
 
     # ------------------------------------------------------------------
     # 主入口
@@ -71,15 +74,41 @@ class DecisionEngine:
         _can = self._can_win(hand, rules, seen, n_melds=n_melds)
         _win_ms = int((time.time() - _t_win) * 1000)
         if _can:
-            return Decision(
-                action="win",
-                recommended=None,
-                score=10.0,
-                confidence=1.0,
-                reasoning="手牌已成胡牌（%d 张%s）" % (
-                    len(hand), "，%d 副露" % n_melds if n_melds else ""),
-                metadata={"hand_size": len(hand), "n_melds": n_melds},
-            )
+            # **荣昌计分：低分胡牌可以放弃**（用户 12-24 确认允许）
+            #   三条同时满足才放弃：
+            #     ① 牌堆剩余 >= 20（牌还多，有时间做大牌）
+            #     ② 本机是庄家
+            #     ③ 当前成胡总分 < PASS_THRESHOLD（默认 8 分）
+            _score_total, _score_items = _rc.score_completed(
+                hand, getattr(snapshot, "my_melds", []) or [])
+            _pass = False
+            try:
+                _deck = ctx.get("deck_count", None)
+                _thr = float(kb_strategy.get("rc_pass_threshold", 8) or 8)
+                _pass = bool(ctx.get("rc_score", True)
+                             and ctx.get("is_dealer", False)
+                             and _deck is not None and int(_deck) >= 20
+                             and _score_total < _thr)
+            except Exception:
+                _pass = False
+            if _pass:
+                logger.info("[荣昌计分] 放弃低分胡（%s 共 %d 分 < 阈值，"
+                            "牌堆 %s 张，庄家）→ 继续做牌",
+                            _rc.describe(_score_items), _score_total,
+                            ctx.get("deck_count"))
+            else:
+                return Decision(
+                    action="win",
+                    recommended=None,
+                    score=10.0,
+                    confidence=1.0,
+                    reasoning="手牌已成胡牌（%d 张%s）｜%s 共 %d 分" % (
+                        len(hand), "，%d 副露" % n_melds if n_melds else "",
+                        _rc.describe(_score_items), _score_total),
+                    metadata={"hand_size": len(hand), "n_melds": n_melds,
+                              "rc_score": _score_total,
+                              "rc_items": _score_items},
+                )
 
         # 2) 决策要打哪张：先用 tiles.rank_discards 拿到候选
         #    rank_discards 期望 **14 张手牌（含刚摸）**，它自己会遍历"打出 k"，
@@ -154,6 +183,29 @@ class DecisionEngine:
 
         # 4) 用策略引擎重排（禁用牌 / 风格 / 清一色偏好等）
         scored = self._apply_strategy(all_cands, rules, kb_strategy)
+
+        # 4.5) **荣昌计分加权**（用户 12-24）：番型潜力参与排序
+        #   打出某张后剩余手牌的「番型潜力」越高越优先 → 引擎会在
+        #   "进张略少但番型分高"时改选番型牌（保清一色/七对/根）。
+        try:
+            _fan_w = float(kb_strategy.get("rc_fan_weight", 0.5) or 0.0)
+        except Exception:
+            _fan_w = 0.5
+        if _fan_w > 0 and scored:
+            _melds = getattr(snapshot, "my_melds", []) or []
+            _fan_map = {}
+            _new = []
+            for _c, _sc in scored:
+                try:
+                    _rest = list(hand14)
+                    _rest.remove(_c["kind"])
+                    _pot = _rc.fan_potential(_rest, _melds)
+                except Exception:
+                    _pot = 0.0
+                _fan_map[_c["kind"]] = _pot
+                _new.append((_c, _sc + _fan_w * _pot))
+            scored = _new
+            self._last_fan_pot = _fan_map
         scored.sort(key=lambda x: -x[1])  # 分数降序
 
         # 5) 如果 chosen 也在 scored 里，直接用它；否则回落到榜首
@@ -195,6 +247,25 @@ class DecisionEngine:
         # 生成可读的决策依据：说明"为什么是这张"
         reason_text = self._explain_choice(chosen, scored, alts)
 
+        # **荣昌计分说明**（用户 12-24）：番型潜力 + 当前牌型
+        _fan_note = ""
+        try:
+            _melds = getattr(snapshot, "my_melds", []) or []
+            _rest_chosen = list(hand14)
+            _rest_chosen.remove(chosen["kind"])
+            _pot = float((self._last_fan_pot or {}).get(chosen["kind"], 0.0))
+            if _pot > 0:
+                _fan_note = "｜番型潜力 %.1f（%s）" % (
+                    _pot, _rc.explain_potential(_rest_chosen, _melds))
+            _cur_total, _cur_items = _rc.score_completed(hand, _melds)
+            if _cur_items:
+                _fan_note += "｜当前牌型 %s=%d 分" % (
+                    _rc.describe(_cur_items), _cur_total)
+        except Exception:
+            _fan_note = ""
+        if _fan_note:
+            reason_text = reason_text + _fan_note
+
         return Decision(
             action="discard",
             recommended=chosen["kind"],
@@ -205,6 +276,8 @@ class DecisionEngine:
             metadata={
                 "is_draw_phase": is_draw_phase,
                 "top_shanten": min((c["shanten"] for c in top), default=None),
+                "rc_fan_pot": float((self._last_fan_pot or {}).get(
+                    chosen["kind"], 0.0)),
             },
         )
 

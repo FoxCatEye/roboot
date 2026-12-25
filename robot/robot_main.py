@@ -11156,7 +11156,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if _que_forced:
             decision = self._make_que_decision(snapshot, forced)
         else:
-            decision = self.decision_engine.decide(snapshot, self.rules, self.kb.strategy)
+            # **荣昌计分上下文**（用户 12-24）：牌堆剩余 + 是否庄家
+            #   → 决策引擎据此判断"低分胡可以放弃"（牌堆 >= 20 且庄家）
+            _rc_ctx = {}
+            try:
+                _rc_ctx["deck_count"] = self._read_deck_count()
+                _rc_ctx["is_dealer"] = (
+                    str((getattr(self.scheduler, "_mj_roles", {}) or {})
+                        .get(self.robot.id, "")) == "dealer")
+                _rc_ctx["rc_score"] = True
+            except Exception:
+                _rc_ctx = {}
+            decision = self.decision_engine.decide(
+                snapshot, self.rules, self.kb.strategy, _rc_ctx)
         _dec_ms = int((time.time() - _t_dec) * 1000)
         if _dec_ms >= 300:
             self._emit_log(
