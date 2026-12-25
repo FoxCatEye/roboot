@@ -398,6 +398,12 @@ class RobotManager:
         # 唤醒等待中的机器人
         with self._notify_cv:
             self._notify_target = ""   # 阶段切换 → 清定向目标
+            # **胡牌后结算流程已启动**（用户 12-24 实测 60 分钟卡换三张）：
+            #   胡牌瞬间画面还带牌桌动画，其他台会误判"界面已是牌局中"而
+            #   `finish_restart()` 把刚建立的结算流程掐断 → 后续游戏真的进入
+            #   换三张界面时调度器已不在结算流程 → 全场停在阶段=check。
+            #   置位后禁止 `finish_restart()` 退出，直到结算流程真正完成。
+            self._hu_settle_pending = True
             self._notify_cv.notify_all()
 
     # ------------------------------------------------------------------
@@ -3724,6 +3730,11 @@ class RobotManager:
         """
         if not self._restart_mode:
             return
+        # **胡牌结算流程中禁止被"界面像牌局"掐断**（用户 12-24）
+        if getattr(self, "_hu_settle_pending", False):
+            logger.info("[结算保护] 胡牌结算流程进行中，忽略 finish_restart(%s)",
+                        reason or "外部结束")
+            return
         with self._notify_cv:
             self._finish_restart_locked()
             # 记录结束时刻 → 供 begin_restart 防抖使用（见 begin_restart）
@@ -3747,6 +3758,7 @@ class RobotManager:
         # 重开局结束 → 清定向目标（下一阶段各台各自处理）
         self._notify_target = ""
         self._restart_mode = False
+        self._hu_settle_pending = False   # 结算流程真正完成，解除保护
         self._restart_remaining = set()
         self._checker = None
         self._settle_actor = None

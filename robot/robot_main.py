@@ -4918,6 +4918,24 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 "推进重开局阶段 check→settle")
                 except Exception as _e:
                     logger.debug("[重开局] 推进 settle 失败：%s", _e)
+            # **换三张界面 → 说明新一局已真正开始**（用户 12-24 实测 60 分钟
+            #   卡换三张：结算被误退出后，游戏进了换三张，而调度器还停在
+            #   `settle:check`，机器人只重复打「重开局流程：阶段=check」从不去点
+            #   「换三张确定」。这里主动收尾残留结算流程并推进前置阶段。
+            elif _sc == "exchange":
+                try:
+                    if sch.is_restart_mode():
+                        sch.finish_restart("检测到换三张界面，新一局已开始")
+                except Exception as _e_ex0:
+                    logger.debug("[重开局] 换三张收尾失败：%s", _e_ex0)
+                try:
+                    self._push_pre_phase("exchange")
+                except Exception as _e_ex1:
+                    logger.debug("[前置阶段] 推进 exchange 失败：%s", _e_ex1)
+                self._emit_log(
+                    "INFO",
+                    "重开局检查：检测到换三张界面 → 结束残留结算流程，进入换三张阶段")
+
             elif _sc in ("ready", "ready_done"):
                 # 已准备界面 → 上报已点继续游戏（本步已完成）
                 try:
