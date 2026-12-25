@@ -152,6 +152,43 @@ def test_potential_shou_gen_bonus():
     assert S.fan_potential(a, []) > S.fan_potential(b, [])
 
 
+def test_qingyise_rush_three_offsuit():
+    """用户 12-24 实例：碰条5 + 手牌 8条3筒 → **应该冲清一色**。
+
+    修复前：潜力 4.03，打筒只 +0.40（≈0.7 张进张）→ 从不冲清一色。
+    修复后：阶梯加成 + 副露按张数计入 → 打筒比打条高 2.2 分
+    （≈ 3.7 张进张），能真正压过进张差。
+    """
+    ms = [_pong(1, 5)]                      # 碰 条5
+    hand = [_t(1, 1), _t(1, 2), _t(1, 3), _t(1, 4), _t(1, 6),
+            _t(1, 7), _t(1, 8), _t(1, 9),
+            _t(2, 1), _t(2, 4), _t(2, 7)]   # 8 条 + 3 筒
+    h_keep = list(hand)
+    h_keep.remove(_t(2, 7))                 # 打筒 → 冲清一色
+    h_give = list(hand)
+    h_give.remove(_t(1, 9))                 # 打条 → 放弃清一色
+    p_keep = S.fan_potential(h_keep, ms)
+    p_give = S.fan_potential(h_give, ms)
+    assert p_keep - p_give >= 2.0, \
+        "打筒应比打条高 >=2.0 分，实际 %.2f（%.2f vs %.2f）" % (
+            p_keep - p_give, p_keep, p_give)
+    # 说明里要报出「近清一色 11/14」（副露按张数计入）
+    assert "11/14" in S.explain_potential(hand, ms), \
+        S.explain_potential(hand, ms)
+
+
+def test_meld_counts_by_tiles():
+    """副露按**实际张数**计入花色统计（碰 3 张、杠 4 张）。"""
+    ms_pong = [_pong(1, 5)]
+    ms_gang = [_gang(1, 5)]
+    hand = [_t(1, 1), _t(2, 2)]
+    # 碰：条 3+1=4 张 / 总 5 张；杠：条 4+1=5 张 / 总 6 张
+    assert "4/5" in S.explain_potential(hand, ms_pong), \
+        S.explain_potential(hand, ms_pong)
+    assert "5/6" in S.explain_potential(hand, ms_gang), \
+        S.explain_potential(hand, ms_gang)
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

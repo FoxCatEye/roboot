@@ -270,13 +270,23 @@ def fan_potential(hand: Sequence[int],
     # 清一色
     try:
         _suits = [suit_of(k) for k in hand if suit_of(k) >= 0]
-        for _t, k in ms:
+        # **副露按实际张数计入**（碰/吃 3 张、杠 4 张）：原来每副露只加 1 个
+        #   花色样本，而 `total` 按 `3 * len(ms)` 算 → 占比被低估
+        #   （实测 碰条5 + 8条3筒 报 9/12 而不是 11/14）。
+        for _t2, k in ms:
             _s = suit_of(k)
             if _s >= 0:
-                _suits.append(_s)
+                _suits.extend([_s] * (4 if _t2 == "gang" else 3))
         if _suits:
             _best = max(_suits.count(s) for s in set(_suits))
-            val += (float(_best) / total) ** 2 * FAN_QINGYISE
+            _qy = (float(_best) / total) ** 2 * FAN_QINGYISE
+            # **临门一脚**（用户 12-24）：杂色只剩 1~3 张时清一色几乎到手。
+            #   只按占比平方算太弱（实测 碰条5+8条3筒 = 11/14 → 3.70，
+            #   打掉杂色潜力只 +0.40 → 被"少 1 张进张"压过去，从不冲清一色）。
+            #   阶梯加成让"差 3 张"也能压过进张差。
+            _other = total - _best
+            _qy += {1: 5.0, 2: 4.0, 3: 2.5}.get(_other, 0.0)
+            val += _qy
     except Exception:
         pass
 
@@ -329,9 +339,21 @@ def explain_potential(hand: Sequence[int],
     if is_qingyise(hand, melds):
         bits.append("清一色")
     elif hand:
+        # **分母用总张数（手牌 + 副露）**，与 `fan_potential()` 口径一致
+        #   （用户 12-24 实测：碰条5 + 8条3筒，8/11=72.7% 被漏报）
         _suits = [suit_of(k) for k in hand if suit_of(k) >= 0]
-        if _suits:
+        _ms_k = []
+        for _t2, k in _meld_kinds(melds):
+            _s2 = suit_of(k)
+            if _s2 >= 0:
+                _ms_k.extend([_s2] * (4 if _t2 == "gang" else 3))
+        _suits = _suits + _ms_k
+        _total = len(_suits)
+        if _total:
             _b = max(_suits.count(s) for s in set(_suits))
-            if float(_b) / max(1, len(hand)) >= 0.75:
-                bits.append("近清一色")
+            if float(_b) / _total >= 0.75:
+                bits.append("近清一色(%d/%d)" % (_b, _total))
+            elif float(_b) / _total >= 0.65:
+                bits.append("偏%s(%d/%d)" % (SUIT_NAMES.get(
+                    max(set(_suits), key=_suits.count), ""), _b, _total))
     return "｜".join(bits) if bits else "无明确方向"
