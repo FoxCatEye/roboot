@@ -1822,7 +1822,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # 先收齐**。若启动时已在对局中（跳过换三张/定缺等前置
                 # 阶段），每台都应尽快上报自己的庄家身份。
                 try:
-                    if self._report_role_for_order():
+                    # **顺序已设好就不再挡**（用户 12-24）：实测 11:03:24
+                    #   机器人2 已「麻将默认问询顺序已设置（身份=dealer）」，
+                    #   门控2 仍每轮打「卡在问询顺序未就绪」并 return。
+                    _order_ok = bool(getattr(self.scheduler,
+                                             "_default_play_order", None))
+                    if (not _order_ok) and self._report_role_for_order():
                         self._emit_log_throttled(
                             "WARN",
                             "[门控2] 卡在问询顺序未就绪"
@@ -1850,6 +1855,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 #   不在准备/换三张/定缺界面就返回 False，不会误触发。
                 try:
                     if self._check_pre_game_phases():
+                        # **上报不能被门控吞掉**（用户 12-24）：机器人2 点了
+                        #   【准备】后仍被门控3 挡，日志顺序显示「门控3 跳过」
+                        #   先于「检测到已准备」，准备上报因此缺失。
+                        try:
+                            self._report_ready("门控3：前置阶段界面")
+                        except Exception:
+                            pass
                         self._emit_log_throttled(
                             "WARN",
                             "[门控3] 卡在前置阶段（准备/换三张/定缺）"
