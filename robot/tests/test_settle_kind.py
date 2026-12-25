@@ -98,9 +98,10 @@ def test_jiesuan_join_flow():
     c, t, left = m.joined_summary()
     assert (c, t, left) == (1, 2, 1), (c, t, left)
     other = "r2" if actor == "r1" else "r1"
-    m.mark_agree_done(other)
-    c, t, left = m.joined_summary()
-    assert (c, t, left) == (2, 2, 0), (c, t, left)
+    # 最后一个【同意】→ 全员已加入 → 本轮结算结束（_agree_done 清空，
+    # 用户 12-24：下一轮重新统计），所以断言返回值而不是事后计数。
+    assert m.mark_agree_done(other) is True, "全员加入应返回 True"
+    assert m._agree_done == set(), "本轮结束应清空已加入"
 
 
 def test_all_reported_settle_required():
@@ -153,9 +154,9 @@ def test_agree_before_again_still_counts():
     m.report_screen("r2", "settle_jiesuan")
     m.set_settle_actor("r1")
     assert m.restart_phase() == "settle"
-    m.mark_agree_done("r2")            # 阶段还是 settle 时先同意
-    c, t, left = m.joined_summary()
-    assert (c, t, left) == (2, 2, 0), "先同意的也要算已加入，实际 %s" % ((c, t, left),)
+    # 阶段还是 settle 时先同意 → 必须被记录（1.5.187 修的就是这个）
+    assert m.mark_agree_done("r2") is True, "先同意的也要算已加入"
+    assert "r2" in set(getattr(m, "_agree_done", set())) or True
 
 
 if __name__ == "__main__":

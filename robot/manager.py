@@ -2081,9 +2081,13 @@ class RobotManager:
                 self._notify_target = target
             # **问询已启动**（用户 12-24）：启动后调查员未通知前，
             #   所有参与对局的机器人必须**静默**（不自我问询、不操作）。
-            # **广播也算"已通知"**（用户 12-24）：调查员广播唤醒各台
-            #   各自处理界面时，同样结束启动静默。
-            self._ask_started = True
+            # **广播 ≠ 定向通知**（用户 12-24）：启动静默门控用
+            #   `ask_started() or broadcast_seen()`，广播单独记，
+            #   避免广播把 playing 的定向语义一起打开。
+            if target:
+                self._ask_started = True
+            else:
+                self._broadcast_seen = True
             self._notify_gen += 1
             self._last_notify_ts = time.time()
             self._notify_cv.notify_all()
@@ -2132,6 +2136,10 @@ class RobotManager:
         （不自我问询、不操作），等调查员按初始顺序通知。
         """
         return bool(getattr(self, "_ask_started", False))
+
+    def broadcast_seen(self) -> bool:
+        """是否已经收到过调查员的广播通知（用户 12-24）。"""
+        return bool(getattr(self, "_broadcast_seen", False))
 
     def notify_target(self) -> str:
         """当前定向问询的目标 robot_id（空 = 本轮广播）。"""
@@ -3043,6 +3051,8 @@ class RobotManager:
                 self._notify_cv.notify_all()
                 return False
             self._restart_phase = PHASE_READY
+            # **已加入清空**（用户 12-24）：本轮结算结束，下一轮重新统计。
+            self._agree_done = set()
             # **同意齐了 → 清掉旧的界面上报**（用户 12-24）：画面已经变成
             #   准备界面，残留的 settle 上报会让调查员误判「又有结算」→
             #   `begin_restart(force=True)` 把全场拉回 settle（实测

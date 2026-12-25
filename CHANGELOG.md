@@ -1,3 +1,42 @@
+## [1.5.195] - 2026-12-24
+
+### P2：等待态优先级、启动判定取最早阶段、ask_started 语义收窄、已加入复位、阶段汇总日志
+
+#### 冲突4：对局结束等待态被门控抢执行权
+**修复**：`_step_body` 里把「对局结束等待态」判断**提到门控1 之前**：
+`_settle_waiting 且 not is_restart_mode()` → 只上报界面 + 静默 return
+（日志「对局已结束（等待调查员派结算流程）→ 仅上报界面 X，本机静默」）。
+`is_restart_mode()` 时**不挡**，否则继续游戏 / 【结算】-【再来一局】/【同意】都执行不了。
+
+#### 冲突5：启动判定用瞬时界面导致抖动
+**修复**：`_checker_judge_startup()` 中，各台阶段不一致时
+`stage = min(counts, key=阶段序)`（**取最早阶段**），并打日志
+「调查员启动判定：各台阶段不一致 [...] → 取最早阶段 X」。
+
+#### 冲突6：`ask_started` 被任何广播置真，削弱 playing 定向门控
+**修复**（`robot/manager.py`）
+- `notify_check(target)`：**仅定向通知**置 `_ask_started = True`；广播改置
+  `_broadcast_seen = True`（新增 `broadcast_seen()` 访问器）。
+- 启动静默门控判据改为 `ask_started() or broadcast_seen()`。
+
+#### 缺失5：`mark_agree_done` 完成后 `_agree_done` 未清空
+**修复**：推进到 `PHASE_READY` 时 `_agree_done = set()`，下一轮重新统计。
+
+#### 缺失6：无阶段级可观测性
+**修复**：`_step_checker_only()` 每 10 秒节流打印
+```
+【阶段】<阶段> 已完成 N/M｜界面一致 K/M｜已等待 Ss｜未完成=[...]
+```
+卡住时一眼定位「卡在哪个阶段、谁没完成、界面是否一致、等了多久」。
+
+#### 测试
+- 新增 `test_flow_stages.py::test_ask_started_only_on_target`。
+- `test_settle_kind.py`：已加入完成后按新口径断言（返回 True + 清空）。
+- `test_notify_target.py`：广播断言改为 `broadcast_seen()`。
+- 全量 48 个测试文件：**41 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.5.194 → 1.5.195**
+
 ## [1.5.194] - 2026-12-24
 
 ### P1：完成判定对齐规范（看到【已准备】/【已换牌】才算完成）+ ready 计数分桶

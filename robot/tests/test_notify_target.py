@@ -139,7 +139,9 @@ def test_startup_silence_until_checker_notifies():
     m.reset_turn_queue()
     assert m.ask_started() is False, "新局应重新静默"
     m.notify_check()                     # 非 playing 阶段广播唤醒
-    assert m.ask_started() is True, "广播也算已通知"
+    # 用户 12-24：广播只置 broadcast_seen，定向才置 ask_started
+    assert m.broadcast_seen() is True, "广播应置 broadcast_seen"
+    assert m.ask_started() is False, "广播不应置 ask_started"
 
 
 if __name__ == "__main__":

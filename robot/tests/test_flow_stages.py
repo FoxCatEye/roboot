@@ -133,6 +133,18 @@ def test_ready_buckets_separate():
     assert (c, t, left) == (2, 2, 0), (c, t, left)
 
 
+def test_ask_started_only_on_target():
+    """④ 广播只置 broadcast_seen，定向通知才置 ask_started。"""
+    m = _mk(["r1", "r2"])
+    m._ask_started = False
+    m._broadcast_seen = False
+    m.notify_check()                     # 广播
+    assert m.ask_started() is False, "广播不应置 ask_started"
+    assert m.broadcast_seen() is True, "广播应置 broadcast_seen"
+    m.notify_check("r1")                 # 定向
+    assert m.ask_started() is True, "定向通知应置 ask_started"
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

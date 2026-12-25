@@ -958,9 +958,18 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
 
         # 多数派（平票按 settle > prepare > playing）
         order = {"settle": 0, "prepare": 1, "playing": 2}
-        stage = sorted(counts.items(),
-                       key=lambda kv: (-kv[1], order.get(kv[0], 9)))[0][0]
-
+        # **各台界面不一致时取「最早阶段」**（用户 12-24）：
+        #   实测 11:03:21 robot_1=准备界面 / robot_2=换三张 → 判成 prepare，
+        #   随后被单台的 exchange 上报带走 → 阶段抖动。
+        _stages = list(counts.keys())
+        if len(_stages) > 1:
+            stage = min(_stages, key=lambda s: order.get(s, 9))
+            self._emit_log(
+                "INFO",
+                "调查员启动判定：各台阶段不一致 %s → 取最早阶段 %s"
+                % (_stages, stage))
+        else:
+            stage = _stages[0]
         self._emit_log(
             "INFO",
             "调查员启动判定：全局阶段=%s（%s）"
@@ -1361,7 +1370,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         try:
             _sch_s = getattr(self, "scheduler", None)
             if (_sch_s is not None
-                    and not _sch_s.ask_started()
+                    and not (_sch_s.ask_started()
+                                or _sch_s.broadcast_seen())
                     and any(_sch_s.is_checker(r) for r in _sch_s._robots)):
                 # **静默但不哑**：仍要把当前界面报给调查员（它靠这个判定阶段），
                 #   只是不操作、不问询。否则调查员永远「当前 0 个上报」→ 死锁。
@@ -1835,6 +1845,30 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 # （在等报听结果）→ `_default_play_order` 设不了 →
                 # `_report_role_for_order` 每步都判"顺序未就绪"→ 重复上报
                 # → **无限循环**（实测 13:45–13:50 跑了 1033 次，零出牌）。
+                # **对局结束等待态优先于任何门控**（用户 12-24）：
+                #   清副露 → 上报界面 → 静默，等调查员派结算流程；
+                #   但**结算流程已启动**（restart_mode）时不能挡，否则继续游戏 /
+                #   【结算】-【再来一局】/【同意】都执行不了。
+                try:
+                    if (getattr(self, "_settle_waiting", False)
+                            and not self.scheduler.is_restart_mode()):
+                        _sw = ""
+                        try:
+                            if self._use_poco and self.poco_game is not None:
+                                _sw = self.poco_game.detect_screen()
+                                if _sw:
+                                    self.scheduler.report_screen(self.robot.id, _sw)
+                        except Exception:
+                            pass
+                        self._emit_log_throttled(
+                            "INFO",
+                            "对局已结束（等待调查员派结算流程）→ 仅上报界面 %s，本机静默"
+                            % (_sw or "?"),
+                            key="settle_waiting_gate", interval=8.0)
+                        return None
+                except Exception:
+                    pass
+
                 try:
                     _bc = None
                     if self._use_poco and self.poco_game is not None:
@@ -13230,3 +13264,31 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                                     self._log_prefix(), flat)
         if _HAS_QT:
             self.log_signal.emit(level, message)
+
+
+        # **阶段级可观测性**（用户 12-24）：卡住时一眼看出"卡在哪个阶段、
+        #   谁还没完成、界面是否一致、已经等了多少秒"。
+        try:
+            _cur = str(sch.pre_phase() or "") or "playing"
+            _need = set(sch._participants())
+            _reps = (getattr(sch, "_stage_done_reports", {}) or {}).get(_cur, set())
+            _done = set(_reps) & _need
+            _unchk = set()
+            try:
+                _unchk = sch.stage_unchecked_ids(_cur)
+            except Exception:
+                pass
+            _wts = 0.0
+            try:
+                _wts = time.time() - float(getattr(sch, "_pre_phase_ts", 0.0) or 0.0)
+            except Exception:
+                _wts = 0.0
+            self._emit_log_throttled(
+                "INFO",
+                "【阶段】%s 已完成 %d/%d｜界面一致 %d/%d｜已等待 %.0fs｜未完成=%s"
+                % (_cur, len(_done), len(_need),
+                   len(_need) - len(_unchk), len(_need), max(0.0, _wts),
+                   sorted(_need - _done) or "无"),
+                key="stage_summary", interval=10.0)
+        except Exception as _e_ss:
+            logger.debug("[调查员] 阶段汇总异常：%s", _e_ss)
