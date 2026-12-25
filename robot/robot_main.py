@@ -643,6 +643,33 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                         % (_rid, _PH_NAMES.get(_ph, _ph)))
         except Exception as _e_pmt:
             logger.debug("[调查员] 催报异常：%s", _e_pmt)
+
+        # **阶段级可观测性**（用户 12-24）：卡住时一眼看出"卡在哪个阶段、
+        #   谁还没完成、界面是否一致、已经等了多少秒"。
+        try:
+            _cur = str(sch.pre_phase() or "") or "playing"
+            _need = set(sch._participants())
+            _reps = (getattr(sch, "_stage_done_reports", {}) or {}).get(_cur, set())
+            _done = set(_reps) & _need
+            _unchk = set()
+            try:
+                _unchk = sch.stage_unchecked_ids(_cur)
+            except Exception:
+                pass
+            _wts = 0.0
+            try:
+                _wts = time.time() - float(getattr(sch, "_pre_phase_ts", 0.0) or 0.0)
+            except Exception:
+                _wts = 0.0
+            self._emit_log_throttled(
+                "INFO",
+                "【阶段】%s 已完成 %d/%d｜界面一致 %d/%d｜已等待 %.0fs｜未完成=%s"
+                % (_cur, len(_done), len(_need),
+                   len(_need) - len(_unchk), len(_need), max(0.0, _wts),
+                   sorted(_need - _done) or "无"),
+                key="stage_summary", interval=10.0)
+        except Exception as _e_ss:
+            logger.debug("[调查员] 阶段汇总异常：%s", _e_ss)
         # **准备状态汇总只在准备阶段打印**（用户 12-21）：
         #   「准备状态：已准备 N/M，还差 K 个」是**全场汇总**，
         #   由调查员统计各机器人上报后统一打印；
@@ -13265,30 +13292,3 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         if _HAS_QT:
             self.log_signal.emit(level, message)
 
-
-        # **阶段级可观测性**（用户 12-24）：卡住时一眼看出"卡在哪个阶段、
-        #   谁还没完成、界面是否一致、已经等了多少秒"。
-        try:
-            _cur = str(sch.pre_phase() or "") or "playing"
-            _need = set(sch._participants())
-            _reps = (getattr(sch, "_stage_done_reports", {}) or {}).get(_cur, set())
-            _done = set(_reps) & _need
-            _unchk = set()
-            try:
-                _unchk = sch.stage_unchecked_ids(_cur)
-            except Exception:
-                pass
-            _wts = 0.0
-            try:
-                _wts = time.time() - float(getattr(sch, "_pre_phase_ts", 0.0) or 0.0)
-            except Exception:
-                _wts = 0.0
-            self._emit_log_throttled(
-                "INFO",
-                "【阶段】%s 已完成 %d/%d｜界面一致 %d/%d｜已等待 %.0fs｜未完成=%s"
-                % (_cur, len(_done), len(_need),
-                   len(_need) - len(_unchk), len(_need), max(0.0, _wts),
-                   sorted(_need - _done) or "无"),
-                key="stage_summary", interval=10.0)
-        except Exception as _e_ss:
-            logger.debug("[调查员] 阶段汇总异常：%s", _e_ss)
