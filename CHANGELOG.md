@@ -1,3 +1,36 @@
+## [1.5.194] - 2026-12-24
+
+### P1：完成判定对齐规范（看到【已准备】/【已换牌】才算完成）+ ready 计数分桶
+
+#### 缺失3：准备 / 继续游戏不等【已准备】就上报
+**规范**：「玩家需要点击准备（会显示【已准备】）才算完成阶段」。
+**修复**：新增 `_confirm_ready_ui(timeout=8s)` —— 采样 `detect_screen() == "ready_done"`
+才算数；`_report_ready()` 对**本机刚点过按钮**的两条路径
+（reason 含「点【准备】」/「点【继续游戏】」）先做确认，8 秒未见 → 打节流 WARN
+「点击后 8 秒仍未显示【已准备】，本步不上报」，**不写计数**。
+「界面已是已准备」「门控3 补报」等路径不拦（否则会把上报又吞掉）。
+
+#### 缺失2：换三张不等【已换牌】就上报
+`_exchange_done_flag` 由项目 handler 在「确定按钮消失 = 已换牌」时置真，
+原来只等**进入牌局**才上报 exchange 完成。现在在
+`if _exchange_done_flag:` 分支里**补一次** `report_stage_action_done(rid,"exchange")`
+（幂等）→ 看到【已换牌】即算完成，不必等到发牌。
+
+#### 冲突3：准备阶段与结算(继续游戏) 共用同一个 ready 计数
+`mark_continue_done()` 原来直接写 `_ready_done/_ready_state` → 两套「已准备」串数。
+**修复（`robot/manager.py`）**
+- 新增 `_continue_ready` 桶：`mark_continue_done()` 只写它；
+- `ready_summary()` = `(_ready_state | _ready_done | _continue_ready) & participants`，
+  **展示口径不变**；
+- `enter_ready_phase()` 同时清两个桶。
+
+#### 测试
+- 新增 `test_flow_stages.py::test_ready_buckets_separate`（分桶不串数、展示合并）。
+- `test_settle_kind.py`：断言改为「记入 `_continue_ready`」。
+- 全量 48 个测试文件：**41 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.5.193 → 1.5.194**
+
 ## [1.5.193] - 2026-12-24
 
 ### 修复「全员已准备（0/2）」自相矛盾 + 全局阶段广播防抖

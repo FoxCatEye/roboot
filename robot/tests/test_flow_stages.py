@@ -46,6 +46,9 @@ def _mk(rids):
     m._mj_roles = {}
     m._hu_done_ids = set()
     m._notify_gen = 0
+    m._restart_remaining = set(rids)
+    m._restart_mode = False
+    m._restart_phase = ""
     m._notify_target = ""
     m._notify_target_ts = 0.0
     return m
@@ -114,6 +117,20 @@ def test_baoting_included_in_phase_detection():
         scheduler = _Sch()
 
     assert RobotLoop._in_baoting_phase(_Loop()) is True
+
+
+def test_ready_buckets_separate():
+    """③ 两套「已准备」分桶：继续游戏不污染准备桶，展示合并计数。"""
+    m = _mk(["r1", "r2"])
+    m._continue_ready = set()
+    m.mark_continue_done("r1")          # 点【继续游戏】
+    assert "r1" in m._continue_ready, "应记入 continue 桶"
+    assert "r1" not in m._ready_done, "不应污染准备桶"
+    c, t, left = m.ready_summary()
+    assert (c, t, left) == (1, 2, 1), (c, t, left)
+    m.mark_ready("r2")                  # 点【准备】
+    c, t, left = m.ready_summary()
+    assert (c, t, left) == (2, 2, 0), (c, t, left)
 
 
 if __name__ == "__main__":

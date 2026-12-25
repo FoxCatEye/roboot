@@ -43,6 +43,7 @@ def _mk(rids):
     m._notify_gen = 0
     m._hu_done_ids = set()
     m._ready_state = {}
+    m._continue_ready = set()
     m._restart_phase = PHASE_AGREE
     return m
 
@@ -78,7 +79,7 @@ def test_continue_counts_as_ready():
     m.report_screen("r2", "settle_continue")
     assert m.ready_summary()[0] == 0
     m.mark_continue_done("r1")
-    assert "r1" in m._ready_done, "点【继续游戏】应记为已准备"
+    assert "r1" in m._continue_ready, "点【继续游戏】应记入 continue 桶"
     c, t, left = m.ready_summary()
     assert (c, t, left) == (1, 2, 1), (c, t, left)
     # 全员点完【继续游戏】→ 小局结算结束，进入**新一轮准备阶段**

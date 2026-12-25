@@ -3033,6 +3033,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             #    同样要全员完成才进入定缺
             if self._need_exchange() and self._looks_like_exchange(shot):
                 if getattr(self, "_exchange_done_flag", False):
+                    # **看到【已换牌】就算完成**（用户 12-24 规范）：
+                    #   `_exchange_done_flag` 由项目 handler 在「确定按钮消失 = 已换牌」时置真，
+                    #   原来只等进入牌局才上报，这里补一次上报（幂等），不必等到发牌。
+                    try:
+                        if hasattr(self.scheduler, "report_stage_action_done"):
+                            self.scheduler.report_stage_action_done(
+                                self.robot.id, "exchange")
+                    except Exception:
+                        pass
                     self._emit_log_throttled(
                         "INFO", "前置阶段：已换三张，等待其他机器人",
                         key="wait_exchange", interval=5.0)
@@ -3624,6 +3633,30 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return False
 
+    def _confirm_ready_ui(self, timeout: float = 8.0,
+                           gap: float = 0.6) -> bool:
+        """**确认画面已显示【已准备】**（用户 12-24 流程规范）。
+
+        「玩家需要点击准备（会显示【已准备】）才算完成阶段」——
+        点完按钮不等确认就上报，会出现"点了但没生效也算完成"。
+        这里采样到 `ready_done` 界面才算数；无 Poco（单测/截图模式）不拦。
+        """
+        if not (getattr(self, "_use_poco", False)
+                and getattr(self, "poco_game", None) is not None):
+            return True
+        tries = max(1, int(timeout / gap)) if gap > 0 else 1
+        for i in range(tries):
+            if getattr(self, "_stop_requested", False):
+                return False
+            try:
+                if self.poco_game.detect_screen() == "ready_done":
+                    return True
+            except Exception:
+                pass
+            if (i + 1) < tries and gap > 0:
+                time.sleep(gap)
+        return False
+
     def _report_ready(self, reason: str = "") -> None:
         """**上报「准备阶段-已准备」**（用户 12-21 统一入口）。
 
@@ -3643,6 +3676,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if not sch.in_ready_phase():
                 return          # 非准备阶段 → 不统计、不上报
         except Exception:
+            return
+        # **点完必须看到【已准备】才算完成**（用户 12-24 规范）：
+        #   「玩家需要点击准备（会显示【已准备】）才算完成阶段」。
+        #   只对"本机刚点过按钮"的路径做确认；界面本来就是已准备
+        #   （reason=界面已是已准备）或门控补报的路径不拦，避免把上报又吞掉。
+        _need_cfm = ("点【准备】" in reason) or ("点【继续游戏】" in reason)
+        if _need_cfm and not self._confirm_ready_ui():
+            self._emit_log_throttled(
+                "WARN",
+                "点击后 8 秒仍未显示【已准备】，本步不上报（%s）" % (reason or "-"),
+                key="ready_ui_unconfirmed", interval=10.0)
             return
         try:
             sch.mark_ready(self.robot.id)

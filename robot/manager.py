@@ -2419,7 +2419,9 @@ class RobotManager:
             try:
                 # 两套都要记：`ready_summary()` 读 `_ready_state`，
                 # 阶段收齐读 `_ready_done`。
-                self._ready_done.add(robot_id)
+                # **继续游戏单独记桶**（用户 12-24）：与「准备阶段点【准备】」
+                #   分开存，避免两套"已准备"串数；展示与收齐时再合并。
+                self._continue_ready.add(robot_id)
                 self._ready_state[robot_id] = True
             except Exception:
                 pass
@@ -3449,8 +3451,15 @@ class RobotManager:
     def ready_summary(self) -> tuple:
         """准备阶段汇总 (已准备, 总数, 还差几个)，供调查员统一打印。"""
         need = self._participants()
-        done = set(rid for rid, ok in self._ready_state.items()
-                   if ok and rid in need)
+        # **两套"已准备"分桶、展示时合并**（用户 12-24）：
+        #   _ready_done/_ready_state = 准备阶段点【准备】；
+        #   _continue_ready          = 结算(继续游戏)点【继续游戏】。
+        #   原来 mark_continue_done 直接写 _ready_done → 两套串数。
+        _cont = set(getattr(self, "_continue_ready", set()) or set())
+        _ready = set(r for r, ok in (getattr(self, "_ready_state", {}) or {}).items()
+                     if ok and r in need)
+        _ready |= set(getattr(self, "_ready_done", set()) or set()) & need
+        done = _ready | (_cont & need)
         return (len(done), len(need), len(need - done))
 
     def in_ready_phase(self) -> bool:
@@ -3487,6 +3496,7 @@ class RobotManager:
                 need = self._participants()
                 self._ready_state = {rid: False for rid in need}
                 self._ready_done = set()
+                self._continue_ready = set()   # 继续游戏桶也要清（用户 12-24）
                 # **新一轮的换三张/定缺也要清零**（用户 12-23）：
                 #   否则上一局的 `_exchange_done` 残留 → 本局只要 1 台点确定
                 #   就判「全部机器人完成」，换三张被跳过。
