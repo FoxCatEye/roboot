@@ -4925,6 +4925,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             elif _sc == "exchange":
                 try:
                     if sch.is_restart_mode():
+                        # **强制解除结算保护**：真实画面已到换三张，残留结算
+                        #   流程必须收尾（否则被 `_hu_settle_pending` 挡住 → 反复重入）
+                        try:
+                            sch._hu_settle_pending = False
+                        except Exception:
+                            pass
                         sch.finish_restart("检测到换三张界面，新一局已开始")
                 except Exception as _e_ex0:
                     logger.debug("[重开局] 换三张收尾失败：%s", _e_ex0)

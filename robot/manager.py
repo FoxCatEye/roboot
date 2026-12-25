@@ -3411,6 +3411,9 @@ class RobotManager:
     def set_pre_phase(self, phase: str) -> None:
         """设置当前前置阶段，切换时清空对应的完成集合。"""
         with self._notify_cv:
+            # **进入前置阶段（准备/换三张/报听）→ 结算已结束，解除保护**
+            if str(phase or "") in ("ready", "exchange", "baoting", "dingque"):
+                self._hu_settle_pending = False
             self._notify_target = ""   # 阶段切换 → 清定向目标
             if self._pre_phase == phase:
                 return
