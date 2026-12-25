@@ -2317,6 +2317,7 @@ class RobotManager:
         "playing": "游戏中",
         "settle": "结算中",
         "prepare": "准备中",
+        "baoting": "报听检查",
     }
 
     def publish_global_phase(self, phase: str, by_robot: str = "") -> bool:
@@ -2875,7 +2876,15 @@ class RobotManager:
         条件：**任意一台**上报未检查到即回退
         （流程原文：「任意机器人未检查到 2 种情况，视为…失败」）。
         """
-        return self.not_found_count(phase) >= 1
+        # **回退收紧为「多数台未检查到」**（用户 12-24 实测抖动）：
+        #   原来「任意 1 台未检查到即回退」→ 单台慢半拍就回退，
+        #   紧接着别的台又报完成 → 又推进 → 阶段来回摆
+        #   （实测 11:03:23-24 exchange ↔ ready 各一次）。
+        _need = len(set(self._participants()))
+        _nf = self.not_found_count(phase)
+        if _need <= 0:
+            return _nf >= 1
+        return _nf > (_need / 2.0)
 
     def begin_agree_watch(self) -> None:
         """进入 agree 阶段时记录起始时间（供失败回退判定）。"""
@@ -3112,6 +3121,10 @@ class RobotManager:
         避免 `_exec` 漏算导致阶段永远凑不齐。
         """
         with self._notify_cv:
+            # **报听检查是正式阶段**（用户 12-24）：收齐口径用
+            #   `baoting_all_done()`（含庄家身份上报 + 闲家上报）。
+            if phase == "baoting":
+                return self.baoting_all_done()
             need = set(self._participants())
             reps = getattr(self, "_stage_done_reports", None)
             if not isinstance(reps, dict):
@@ -3141,6 +3154,62 @@ class RobotManager:
         logger.info("[阶段检查] %s 上报：%s 阶段动作完成（%d/%d）",
                     robot_id, p or "-", self.stage_done_count(p),
                     len(self._exec or []))
+
+    _STAGE_SCREENS = {
+        "ready": ("ready", "ready_done", "waiting", "lobby",
+                  "settle_continue"),
+        "exchange": ("exchange",),
+        "dingque": ("dingque",),
+        "baoting": ("playing", "baoting"),
+    }
+
+    def _fresh_screen_map(self, within: float = 8.0) -> dict:
+        """各机器人**新鲜**界面判定 {rid: screen}（丢弃过期上报）。"""
+        _out = {}
+        _now = time.time()
+        try:
+            for _rid, _rep in (self._screen_reports or {}).items():
+                if not isinstance(_rep, dict):
+                    continue
+                try:
+                    _ts = float(_rep.get("ts", 0.0) or 0.0)
+                except Exception:
+                    _ts = 0.0
+                if within > 0 and (not _ts or (_now - _ts) > within):
+                    continue
+                _out[_rid] = str(_rep.get("screen", "") or "")
+        except Exception:
+            return {}
+        return _out
+
+    def stage_unchecked_ids(self, phase: str = "",
+                            within: float = 8.0) -> set:
+        """**界面不在当前阶段**的参与者（用户 12-24）。
+
+        用于两件事：① 推进前要求「全员界面一致」；② 回退判定只在多数台
+        不在该阶段时才触发（单台慢半拍不再造成阶段来回摆）。
+        """
+        _p = phase or (getattr(self, "_pre_phase", "") or "")
+        _allowed = self._STAGE_SCREENS.get(_p, ())
+        if not _allowed:
+            return set()
+        _scr = self._fresh_screen_map(within)
+        _need = set(self._participants())
+        # **没有新鲜上报 ≠ 界面不一致**：过期/缺失按"未知"处理，不算未检查到，
+        #   否则某台短暂没上报就会假回退；推进仍由 `stage_all_done()`
+        #   （动作完成）把关，不会漏掉它。
+        return set(r for r in _need
+                   if (_scr.get(r, "") and
+                       _scr.get(r, "") not in _allowed))
+
+    def stage_screen_consistent(self, phase: str = "",
+                                within: float = 8.0) -> bool:
+        """**全员界面是否都落在当前阶段**（推进前置条件）。"""
+        _p = phase or (getattr(self, "_pre_phase", "") or "")
+        _allowed = self._STAGE_SCREENS.get(_p, ())
+        if not _allowed:
+            return True
+        return not self.stage_unchecked_ids(_p, within)
 
     def advance_stage_if_done(self, next_phase: str, reason: str = "") -> bool:
         """调查员：当前阶段全部已做 → 推进到 next_phase（重新播报）。

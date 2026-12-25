@@ -904,6 +904,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 order.append("dingque")
         except Exception:
             pass
+        # **报听检查是正式阶段**（用户 12-24）：
+        #   流程「换三张 n/n → 报听检查 n/n → playing」，原来它是过渡态
+        #   （`_baoting_check_pending`），不在阶段顺序里 → 没有 n/n 播报、
+        #   没有统一推进，只能靠超时兜底。这里插到 exchange 之后。
+        try:
+            if self._need_baoting():
+                order.insert(len(order) - (1 if "dingque" in order else 0),
+                             "baoting")
+        except Exception:
+            pass
         return order
 
     def _checker_judge_startup(self) -> bool:
@@ -1068,7 +1078,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             #   非准备阶段（大局结算/playing）即使阶段上报凑齐也不推进。
             if cur == "ready" and not sch.in_ready_phase():
                 return
-            if hasattr(sch, "stage_all_done") and sch.stage_all_done(cur):
+            # **推进前要求「全员界面一致」**（用户 12-24 实测抖动）：
+            #   只看「动作完成」会让单台抢先推进 → 另一台未检查到 → 回退 →
+            #   来回摆（实测 11:03:23-24 exchange ↔ ready）。
+            _scr_ok = True
+            try:
+                if hasattr(sch, "stage_screen_consistent"):
+                    _scr_ok = sch.stage_screen_consistent(cur)
+            except Exception:
+                _scr_ok = True
+            if (hasattr(sch, "stage_all_done") and sch.stage_all_done(cur)
+                    and _scr_ok):
                 if nxt:
                     if hasattr(sch, "advance_stage_if_done"):
                         advanced = sch.advance_stage_if_done(
@@ -1243,7 +1263,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             #   ready/exchange/dingque 也算进来 → 「结算→继续游戏」会把
             #   pre_phase 设成 ready，于是结算阶段每步都在找报听按钮
             #   （实测 18:30:36 机器人1 在准备阶段反复「报听检查：need=True」）。
-            return bool(getattr(_sch, "_baoting_check_pending", False))
+            # **报听检查是正式阶段**（用户 12-24）：`pre_phase == "baoting"`',
+            #   或仍处于报听过渡态，都算在报听检查阶段。
+            return bool(getattr(_sch, "_baoting_check_pending", False)) or (
+                str(_sch.pre_phase() or "") == "baoting")
         except Exception:
             return False
 

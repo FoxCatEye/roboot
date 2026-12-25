@@ -92,13 +92,17 @@ def test_rollback_clears_done():
 
 
 def test_not_found_triggers_rollback():
-    """任一"未检查到"上报 → 应判定回退（流程图规则）。"""
+    """未检查到上报 → 回退（回退阈值已收紧为「多数台」）。"""
     m = _mgr(3)
     m.push_pre_phase("dingque")
     assert not m.should_rollback_by_reports()
+    # 回退收紧为「多数台未检查到」（用户 12-24 实测阶段抖动）
     m.report_not_found("r2", "dingque")
-    assert m.should_rollback_by_reports(), \
-        "任一台未检查到就应回退（流程图：任意机器人未检查到→回退）"
+    assert not m.should_rollback_by_reports(), (
+        "3 人局仅 1 台未检查到不应回退（防阶段抖动）")
+    m.report_not_found("r1", "dingque")
+    assert m.should_rollback_by_reports(), (
+        "多数台（2/3）未检查到才回退")
 
 
 def main():

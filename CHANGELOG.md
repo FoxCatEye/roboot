@@ -1,3 +1,47 @@
+## [1.5.192] - 2026-12-24
+
+### P0：阶段推进加「全员界面一致」+ 回退收紧；报听检查纳入正式阶段机
+
+#### 冲突1（最严重）：阶段来回摆
+```
+11:03:23 [机器人1] 已上报本步完成（准备），本阶段已上报 1 个
+11:03:23 [机器人2] 阶段检查：exchange 阶段连续 2 次未检查到 → 需要回退
+11:03:24 [调查员] exchange 阶段有机器人未检查到 → 回退到 ready
+```
+`advance_stage_if_done()` 只看「动作完成」（`stage_all_done`），不看**全员界面是否一致**
+→ 单台抢先报 exchange 完成就推进 → 另一台还在准备界面 → 回退 → **来回摆**。
+
+**修复**
+- `robot/manager.py` 新增：
+  - `_fresh_screen_map(within=8s)`：各台**新鲜**界面判定（丢弃过期上报）；
+  - `stage_unchecked_ids(phase)`：界面**不属于**当前阶段的参与者
+    （**没有新鲜上报按"未知"处理，不算不一致**，避免假回退）；
+  - `stage_screen_consistent(phase)`：全员界面一致才为真；
+  - `_STAGE_SCREENS` 映射：`ready` 接受 `ready/ready_done/waiting/lobby/settle_continue`，
+    `exchange` 接受 `exchange`，`baoting` 接受 `playing/baoting`。
+- `robot/robot_main.py::_checker_drive_pre_phases()`：
+  推进条件改为 `stage_all_done(cur) and stage_screen_consistent(cur)`。
+- `should_rollback_by_reports()`：**回退阈值收紧为「多数台未检查到」**
+  （原「任意 1 台即回退」是抖动的另一半原因）。
+
+#### 缺失1：报听检查不是正式阶段
+`_PRE_PHASE_ORDER = ["ready","exchange","dingque"]` 里**没有报听检查**，
+它是 `_baoting_check_pending` 过渡态 → 无 n/n 播报、无统一推进、只能靠超时兜底。
+
+**修复**
+- `_pre_phase_order()` 在 `exchange` 之后插入 `baoting`（`_need_baoting()` 为真时）；
+- `stage_all_done("baoting")` 走 `baoting_all_done()`（含庄家身份 + 闲家上报，N=对局人数）；
+- `PHASE_NAMES["baoting"] = "报听检查"`；
+- `_in_baoting_phase()` 判据扩展为「报听过渡态 **或** `pre_phase == "baoting"`」。
+
+#### 测试
+- 新增 `robot/tests/test_flow_stages.py`（4 项）：界面一致才推进、过期上报不算不一致、
+  报听是正式阶段、`_in_baoting_phase` 认 `pre_phase`。
+- `test_stage_announce.py::test_not_found_triggers_rollback` 口径更新为「多数台才回退」。
+- 全量 48 个测试文件：**41 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.5.191 → 1.5.192**
+
 ## [1.5.191] - 2026-12-24
 
 ### 修复：门控2/门控3 一直报并吞掉准备上报
