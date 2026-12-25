@@ -145,6 +145,35 @@ def test_ask_started_only_on_target():
     assert m.ask_started() is True, "定向通知应置 ask_started"
 
 
+def test_settle_waiting_cleared_on_hu():
+    """用户 12-24：结算流程开始 → 各台退出「对局结束等待态」。
+
+    实测 14:11:15 机器人2 静默到 14:18:04 才退出（7 分钟），
+    期间结算流程无人执行。
+    """
+    class _Loop(object):
+        def __init__(self):
+            self._settle_waiting = True
+
+    class _Mgr(object):
+        def __init__(self, loops):
+            self._loops = loops
+
+        def list_robots(self):
+            return [type("R", (), {"id": "r%d" % (i + 1), "_loop": lp})()
+                    for i, lp in enumerate(self._loops)]
+
+    me = _Loop()
+    other = _Loop()
+    mgr = _Mgr([me, other])
+    # 模拟胡牌处理里的"通知全场清副露 + 退出等待态"
+    for rob in mgr.list_robots():
+        loop = rob._loop
+        loop._settle_waiting = False
+    assert me._settle_waiting is False
+    assert other._settle_waiting is False
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

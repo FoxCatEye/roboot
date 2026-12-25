@@ -2291,6 +2291,17 @@ class RobotManager:
         """
         with self._notify_cv:
             self._notify_target = ""   # 阶段切换 → 清定向目标
+            # **结算阶段清掉前置阶段**（用户 12-24）：进入结算时 `pre_phase`
+            #   还停在上一次（实测结算时汇总显示「exchange 未完成 1/2」，
+            #   语义错误，且会让阶段机以为还在换三张）。
+            self._pre_phase = ""
+            try:
+                _sdr = getattr(self, "_stage_done_reports", None)
+                if isinstance(_sdr, dict):
+                    _sdr.pop("exchange", None)
+                    _sdr.pop("ready", None)
+            except Exception:
+                pass
             if self._restart_mode:
                 return
             # **防抖**（用户 12-17 实测 23:19）：刚结束重开局流程后立刻又被

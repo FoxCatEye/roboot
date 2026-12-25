@@ -648,8 +648,30 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #   谁还没完成、界面是否一致、已经等了多少秒"。
         try:
             _cur = str(sch.pre_phase() or "") or "playing"
+            # **结算走重开局流程，不经 `pre_phase`**（用户 12-24）：结算时
+            #   `pre_phase` 还停在上一次（实测显示「exchange 未完成 1/2」），
+            #   语义错了。结算中按 `restart_phase()` 显示，并统计「已加入/已准备」。
+            if sch.is_restart_mode():
+                _rp = str(sch.restart_phase() or "")
+                _cur = ("settle:" + _rp) if _rp else "settle"
             _need = set(sch._participants())
-            _reps = (getattr(sch, "_stage_done_reports", {}) or {}).get(_cur, set())
+            _reps = set()
+            if _cur.startswith("settle"):
+                try:
+                    if _cur.endswith("agree") or _cur.endswith("again"):
+                        # 大局结算：已点【再来一局】+ 已点【同意】
+                        _reps = sch.joined_ids()
+                    else:
+                        # 继续游戏 / 准备：已点【继续游戏】+ 已点【准备】
+                        _reps = (sch.joined_ids()
+                                 | set(getattr(sch, "_continue_ready", set())
+                                       or set())
+                                 | set(getattr(sch, "_ready_done", set())
+                                       or set()))
+                except Exception:
+                    _reps = set()
+            else:
+                _reps = (getattr(sch, "_stage_done_reports", {}) or {}).get(_cur, set())
             _done = set(_reps) & _need
             _unchk = set()
             try:
@@ -7935,13 +7957,22 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                 # 清空所有其他机器人副露（本局结束，全员清零）。
                                 self._reset_baoting("有人胡牌，本局结束")
                                 self._clear_melds("有人胡牌，本局结束")
+                                # **退出「对局结束等待态」**（用户 12-24 实测）：
+                                #   等待态 = 「清副露后上报界面、静默，等调查员派结算」，
+                                #   只适用于**还没进结算流程**的短暂窗口。现在调查员
+                                #   马上要 begin_restart 派结算 → 必须退出等待态，
+                                #   否则各台继续静默 → 结算流程无人执行
+                                #   （实测 14:11:15 机器人2 静默到 14:18:04 才退出）。
                                 try:
                                     for rob in self.scheduler.list_robots():
                                         loop = getattr(rob, '_loop', None)
                                         if loop is not None and loop is not self:
                                             loop._clear_melds("有人胡牌，本局结束")
+                                            # **各台也退出等待态**（用户 12-24）
+                                            loop._settle_waiting = False
                                 except Exception:
                                     pass
+                                self._settle_waiting = False
                                 try:
                                     self.scheduler.clear_discards()
                                 except Exception:
@@ -8412,8 +8443,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             loop = getattr(rob, '_loop', None)
                             if loop is not None and loop is not self:
                                 loop._clear_melds("有人胡牌，本局结束")
+                                # **各台退出「对局结束等待态」**（用户 12-24）：
+                                #   结算流程马上开始 → 不能继续静默等待
+                                loop._settle_waiting = False
                     except Exception:
                         pass
+                    # 本机也退出等待态（结算流程马上开始）
+                    self._settle_waiting = False
                     try:
                         self.scheduler.clear_discards()
                     except Exception:
