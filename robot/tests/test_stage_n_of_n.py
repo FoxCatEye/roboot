@@ -49,15 +49,18 @@ def _mk(ids):
 def test_no_action_reset_by_action():
     """② 未胡玩家全部无操作 → 结束；有操作则重新计算。"""
     m = _mk(["r1", "r2", "r3", "r4"])
+    m._no_action_window = 20.0
+    m._no_action_asked_ts = {}
     m.mark_hu("r4")            # 1 家胡牌 → 3 家未胡
     m.mark_asked_no_action("r1")
     m.mark_asked_no_action("r2")
     m.mark_asked_no_action("r3")
-    assert m.playing_finished() is True, "3 人未胡且都无操作 → 应结束"
+    assert m.playing_finished(deck_zero=True) is True, (
+        "3 人未胡且都无操作 + 牌堆0 → 应结束")
     # 中间出现一次操作 → 重新计算
     m.mark_activity("r2")
     assert m._no_action_asked == set(), "有操作后应清零重新计算"
-    assert m.playing_finished() is False, "重新计算后不应立即结束"
+    assert m.playing_finished(deck_zero=True) is False, "重新计算后不应立即结束"
 
 
 def test_agree_counts_initiator():

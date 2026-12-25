@@ -27,6 +27,16 @@ def _mk_manager(exec_ids):
     m._exec = list(exec_ids)
     m._hu_players = set()
     m._no_action_asked = set()
+    m._no_action_asked_ts = {}
+    m._deck_zero_seen = False
+    m._deck_zero_ts = 0.0
+    m._deck_zero_by = ""
+    m._no_action_window = 20.0
+    m._screen_reports = {}
+    m._standby = []
+    m._robots = {}
+    m._ready_done = set()
+    m._ready_state = {}
     return m
 
 
@@ -54,11 +64,11 @@ def test_all_no_action_means_deck_exhausted():
     """② 未胡牌玩家均被问询且无操作无【请出牌】→ playing 结束。"""
     m = _mk_manager(["r1", "r2", "r3"])
     m.mark_asked_no_action("r1")
-    assert m.playing_finished() is False, "只问询了 1 家不该结束"
+    assert m.playing_finished(deck_zero=True) is False, "只问询了 1 家不该结束"
     m.mark_asked_no_action("r2")
-    assert m.playing_finished() is False, "还差 1 家"
+    assert m.playing_finished(deck_zero=True) is False, "还差 1 家"
     m.mark_asked_no_action("r3")
-    assert m.playing_finished() is True, "全部无操作 → 牌堆摸完 → 结束"
+    assert m.playing_finished(deck_zero=True) is True, "全部无操作 → 牌堆摸完 → 结束"
 
 
 def test_hu_counts_towards_both_rules():
@@ -67,10 +77,10 @@ def test_hu_counts_towards_both_rules():
     m.mark_hu("r1")
     m.mark_asked_no_action("r2")
     m.mark_asked_no_action("r3")
-    assert m.playing_finished() is False, \
+    assert m.playing_finished(deck_zero=True) is False, \
         "还剩 1 家未胡牌未问询完，不该结束"
     m.mark_asked_no_action("r4")
-    assert m.playing_finished() is True, \
+    assert m.playing_finished(deck_zero=True) is True, \
         "未胡牌的 3 家都已问询且无操作 → 结束"
 
 

@@ -154,6 +154,14 @@ class RobotManager:
         #   _no_action_asked  本局被问询过且无操作、无【请出牌】的机器人
         self._hu_players: set = set()
         self._no_action_asked: set = set()
+        # 「被问询且无操作」的**时刻**（规则②要求同一圈，用户 12-24）
+        self._no_action_asked_ts: dict = {}
+        # 「牌堆为 0」的事实（规则②的硬条件，用户 12-24）
+        self._deck_zero_seen: bool = False
+        self._deck_zero_ts: float = 0.0
+        self._deck_zero_by: str = ""
+        # 规则②「无操作」记录的有效窗口（秒）
+        self._no_action_window: float = 20.0
         # **大局完成计数**（用户 12-21 验收口径：连续 10 个大局）
         self._big_settle_n = 0
         # **调查员**（用户 12-01）：手动指定、只判定不操作、不绑定设备
@@ -1176,14 +1184,56 @@ class RobotManager:
 
     def mark_asked_no_action(self, robot_id: str) -> None:
         """记录本局**被问询过、且无操作、无【请出牌】**的机器人
-        （用户 12-21 判定规则②：牌堆摸完）。"""
+        （用户 12-21 判定规则②：牌堆摸完）。
+
+        同时记录**时刻**（用户 12-24）：规则②要求是"同一圈"的结论，
+        超出窗口的旧记录不算数（否则早先某一轮的空问询会一直算数）。
+        """
         if not robot_id:
             return
         try:
             with self._turn_lock:
                 self._no_action_asked.add(robot_id)
+                self._no_action_asked_ts[robot_id] = time.time()
         except Exception:
             pass
+
+    def mark_deck_zero(self, robot_id: str = "") -> bool:
+        """上报「牌堆为 0」**事实**（用户 12-24）。
+
+        规则②「未胡牌玩家均被问询但无操作」**必须**牌堆真为 0 才成立；
+        读不到牌堆就不判规则②（宁可等，也不误判进结算）。
+        """
+        with self._turn_lock:
+            self._deck_zero_seen = True
+            self._deck_zero_ts = time.time()
+            self._deck_zero_by = robot_id or ""
+        return True
+
+    def deck_zero_seen(self, within: float = 20.0) -> bool:
+        """是否**近期**有机器人报过「牌堆为 0」。"""
+        try:
+            if not getattr(self, "_deck_zero_seen", False):
+                return False
+            _ts = float(getattr(self, "_deck_zero_ts", 0.0) or 0.0)
+            if within > 0 and _ts > 0 and (time.time() - _ts) > within:
+                return False
+            return True
+        except Exception:
+            return False
+
+    def no_action_fresh_ids(self, window: float = 20.0) -> set:
+        """**窗口内**被问询过且无操作的机器人集合（规则②用）。"""
+        _out = set()
+        _now = time.time()
+        try:
+            for _rid, _ts in (getattr(self, "_no_action_asked_ts", {})
+                              or {}).items():
+                if _ts > 0 and (window <= 0 or (_now - _ts) <= window):
+                    _out.add(_rid)
+        except Exception:
+            return set()
+        return _out
 
     def note_big_settle(self) -> int:
         """记一次**大局结算**（用户 12-21 验收口径）。
@@ -1214,7 +1264,7 @@ class RobotManager:
         except Exception:
             pass
 
-    def playing_finished(self) -> bool:
+    def playing_finished(self, deck_zero: bool = False) -> bool:
         """**playing 阶段是否已结束**（用户 12-21 规则）。
 
         ① **胡牌人数 = 参与对局人数 − 1** → 结束。
@@ -1222,19 +1272,33 @@ class RobotManager:
            对局人数 2 → 胡 1 家即结束。
         ② **未胡牌玩家均被问询、但都无操作、无【请出牌】** → 牌堆摸完 →
            playing 结束、进入结算。
+
+        Args:
+            deck_zero: 是否**牌堆真为 0**。规则②的**硬条件**（用户 12-24
+                实测误判 815 次）：原来只要"都问询过且无操作"就算摸完，
+                而定向问询下轮次没到本台时也会被记进去 → 正常对局被误判
+                进结算。读不到牌堆（False）时**只**按规则①判定。
+
+        口径：参与人数用 `_participants()`（有设备且非调查员），
+        与 `_hu_players` / `_no_action_asked` 一致（用户 12-24）。
         """
         try:
             with self._turn_lock:
-                _part = len(self._exec or [])
+                _part = len(self._participants())
                 if not _part:
                     return False
                 _hu = len(self._hu_players)
                 if _hu >= _part - 1:
                     return True
                 _wei = _part - _hu
-                if _wei > 0 and len(self._no_action_asked) >= _wei:
-                    return True
-                return False
+                if _wei <= 0:
+                    return False
+                if not deck_zero:
+                    return False
+                # **未胡牌玩家**（胡牌的不算）必须都被问询过且无操作
+                _alive = set(self._participants()) - set(self._hu_players)
+                _noact = self.no_action_fresh_ids(self._no_action_window)
+                return bool(_alive) and _alive.issubset(_noact)
         except Exception:
             return False
 
@@ -2196,6 +2260,9 @@ class RobotManager:
         try:
             with self._turn_lock:
                 self._no_action_asked = set()
+                # **时间戳表也要清**（用户 12-24）：否则 `no_action_fresh_ids()`
+                #   仍能读到旧记录 → "有操作就重新计算"失效。
+                self._no_action_asked_ts = {}
         except Exception:
             pass
 

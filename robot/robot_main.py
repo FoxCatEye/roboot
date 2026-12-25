@@ -707,16 +707,19 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         #   满足任一条 → playing 结束，进入结算阶段。
         try:
             if ((not sch.is_restart_mode())
-                    and sch.playing_finished()
+                    and sch.playing_finished(
+                        deck_zero=self._deck_zero_hint())
                     # **准备阶段不再判定**（用户 12-24）：大局结算完成进入准备
                     #   后，残留的 _hu_players 仍会让 playing_finished 为真 →
                     #   begin_restart(force=True) 把全场拉回 settle（实测
                     #   10:02:32 大局完成 → 10:02:34 又回 settle，死循环）。
                     and str(sch.pre_phase() or "") != "ready"):
                 _rsn = sch.playing_finished_reason()
+                _dk = self._read_deck_count()
                 self._emit_log(
                     "INFO",
-                    "调查员：playing 阶段结束（%s）→ 进入结算阶段" % _rsn)
+                    "调查员：playing 阶段结束（%s）→ 进入结算阶段｜牌堆=%s"
+                    % (_rsn, (_dk if _dk >= 0 else "未知")))
                 try:
                     sch.begin_restart(self.robot.id, force=True)
                 except Exception as _e_br:
@@ -944,6 +947,49 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             pass
         return order
+
+    def _deck_zero_hint(self) -> bool:
+        """牌堆是否为 0（规则②硬条件）。
+
+        优先用调度器记录的事实（机器人上报过），否则现读一台的牌堆数。
+        读不到 → False（不判规则②）。
+        """
+        try:
+            if self.scheduler.deck_zero_seen():
+                return True
+        except Exception:
+            pass
+        _dc = self._read_deck_count()
+        if _dc >= 0:
+            try:
+                if _dc <= 0:
+                    self.scheduler.mark_deck_zero()
+            except Exception:
+                pass
+            return _dc <= 0
+        return False
+
+    def _read_deck_count(self) -> int:
+        """读**任意一台有设备**机器人的牌堆剩余张数（用户 12-24）。
+
+        规则②「牌堆摸完」的硬条件。读不到返回 -1（表示未知）。
+        """
+        try:
+            for _r in list(self.scheduler.list_robots()):
+                if getattr(_r, "is_checker_only", False):
+                    continue
+                _lp = getattr(_r, "_loop", None)
+                if _lp is None:
+                    continue
+                _pg = getattr(_lp, "poco_game", None)
+                if _pg is None:
+                    continue
+                _dc = _pg.deck_count()
+                if _dc is not None:
+                    return int(_dc)
+        except Exception as e:
+            logger.debug("[牌堆] 读取失败：%s", e)
+        return -1
 
     def _checker_judge_startup(self) -> bool:
         """检查员**启动统一判定**（用户 12-03 启动检测调整）。
@@ -4484,6 +4530,13 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if self._use_poco and self.poco_game is not None:
                 try:
                     dc = self.poco_game.deck_count()
+                    if dc is not None and dc <= 0:
+                        # **上报「牌堆为 0」事实**（用户 12-24）：规则②的硬条件，
+                        #   调查员据此判定"牌堆摸完"。
+                        try:
+                            sch.mark_deck_zero(getattr(self.robot, "id", ""))
+                        except Exception:
+                            pass
                     if (dc is not None and dc <= 0
                             and not self._peers_active_recently(window=15.0)):
                         return True
@@ -7813,7 +7866,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             #   （胡牌玩家数 ≥ 总人数 − 1）。结束了就**直接进结算流程**、
                             #   上报调查员，**不再通知下家问询**。
                             try:
-                                if self.scheduler.playing_finished():
+                                # 只看规则①（胡牌人数）；规则②需要牌堆为 0，
+                                # 由调查员统一判定（用户 12-24）
+                                if self.scheduler.playing_finished(
+                                        deck_zero=False):
                                     self._hu_ended_game = True
                                     self._emit_log(
                                         "INFO",

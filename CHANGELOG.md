@@ -1,3 +1,63 @@
+## [1.5.198] - 2026-12-24
+
+### 修复：playing 结束规则②误判（815 次）—— 必须牌堆真为 0
+
+#### 现象（实机 13:35:36，画面+日志双证）
+```
+13:35:36 [机器人1][庄对] 识别到 0 副露，13 张手牌：…      ← 两台都在正常对局
+13:35:36 [机器人2][庄家] 识别到 0 副露，14 张手牌：…
+13:35:36 [机器人1][庄对] 未检测到【请出牌】，step结束，通知下家开始问询
+13:35:36 [机器人2][庄家] 未检测到【请出牌】，step结束，通知下家开始问询
+13:35:36 [调查员] playing 阶段结束（未胡牌玩家均已问询且无操作无【请出牌】→ 牌堆摸完）→ 进入结算阶段
+13:35:36 机器人 robot_5 点了「胡」，进入重开局流程，等待 2 个机器人点「继续游戏」
+```
+两台**都在正常对局**（画面：13 张 / 14 张手牌，都没到结算界面），
+却被判成「牌堆摸完」→ 进结算 → 立刻又被「本机界面已是牌局中」推翻 → 循环。
+**本次运行 `playing 阶段结束` 出现 815 次。**
+
+#### 根因
+`manager.playing_finished()` 的规则②：
+```python
+_wei = _part - _hu
+if _wei > 0 and len(self._no_action_asked) >= _wei:
+    return True          # ← 只要"都问询过且无操作"就算牌堆摸完
+```
+1. **不检查牌堆是否真为 0** —— 规则②被当成「这一圈没人动」。定向问询下，
+   轮次没到本台时（正常现象）也会被记进 `_no_action_asked`。
+2. **`_no_action_asked` 只在有实际动作时清零** —— 没动作时旧记录一直算数。
+3. `_part` 用 `_exec`（可能含调查员），与 `_hu_players` 口径不一致。
+
+#### 修复
+**`robot/manager.py`**
+- `playing_finished(deck_zero: bool = False)`：规则②**必须牌堆为 0**才成立；
+  读不到牌堆（False）时**只**按规则①判定（宁可等，也不误判）。
+- 规则②的未胡牌集合改为 `_participants() − _hu_players`，要求
+  `未胡玩家 ⊆ 窗口内无操作集合`（`_no_action_window`，默认 20 秒）——
+  落实「同一圈」语义。
+- `mark_asked_no_action()` 记录**时刻**；`mark_activity()` 同时清
+  `_no_action_asked_ts`（否则「有操作就重新计算」失效）。
+- 新增 `mark_deck_zero()` / `deck_zero_seen()`：机器人读到牌堆 0 → 上报事实。
+- `_part` 口径改为 `_participants()`。
+
+**`robot/robot_main.py`**
+- 调查员：`_deck_zero_hint()`（优先用调度器记录的事实，否则现读一台牌堆数）
+  → 传给 `playing_finished(deck_zero=...)`。
+- 结束日志补**证据**：`playing 阶段结束（…）→ 进入结算阶段｜牌堆=45`。
+- 机器人读到牌堆 0 → `mark_deck_zero()` 上报。
+- 机器人侧胡牌分支只判规则①（`deck_zero=False`），规则②统一由调查员判。
+
+#### 新增测试 `robot/tests/test_playing_finish_deck.py`（5 项）
+`test_rule2_requires_deck_zero` / `test_rule2_ignores_stale_asks` /
+`test_rule1_uses_participants` / `test_deck_zero_marked_by_robot` /
+`test_action_resets_no_action_window`。
+
+#### 验证
+- `test_playing_finish_deck.py` **5/5 通过**。
+- `test_playing_finish.py` / `test_stage_n_of_n.py` 按新语义更新。
+- 全量 49 个测试文件：**42 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.5.197 → 1.5.198**
+
 ## [1.5.197] - 2026-12-24
 
 ### 修复：阶段汇总「已等待 1798172472s」
