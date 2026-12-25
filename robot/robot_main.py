@@ -1091,6 +1091,15 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     and _scr_ok):
                 if nxt:
                     if hasattr(sch, "advance_stage_if_done"):
+                        # **推进前先取准备汇总**（用户 12-24 实测）：
+                        #   `advance_stage_if_done()` 会清当前阶段上报/准备状态 →
+                        #   推进后再读 `ready_summary()` 会打印成「全员已准备（0/2）」，自相矛盾。
+                        _rc0, _rt0 = 0, 0
+                        try:
+                            if cur == "ready":
+                                _rc0, _rt0, _ = sch.ready_summary()
+                        except Exception:
+                            pass
                         advanced = sch.advance_stage_if_done(
                             nxt, "全员动作完成")
                     else:
@@ -1100,7 +1109,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                             # **准备阶段结束 → 通知所有玩家进入换三张阶段**
                             # （用户 12-21）：打印实际就绪人数，并清空准备
                             # 统计，实现「准备阶段结束不再判断准备状态」。
-                            _rc, _rt, _ = sch.ready_summary()
+                            _rc, _rt = _rc0, _rt0   # 推进前已取值
                             self._emit_log(
                                 "INFO",
                                 "调查员：全员已准备（%d/%d）→ 通知所有玩家"

@@ -98,6 +98,7 @@ def _mk_manager(n=3):
     m._dingque_done = set()
     m._exchange_done = set()
     m._ask_round = 0
+    m._global_phase_stable = 0.0   # 测试里关掉阶段广播防抖
     return m
 
 

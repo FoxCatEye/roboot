@@ -2334,9 +2334,35 @@ class RobotManager:
                          self.PHASE_PLAYING_WAIT):
             return False
         with self._notify_cv:
-            changed = (phase != self._global_phase)
-            self._global_phase = phase
-            self._global_phase_ts = time.time()
+            # **阶段广播防抖**（用户 12-24 实测）：各台界面不同步时，
+            #   单台的瞬时判定会让全局阶段在「结算/游戏中/准备中」之间
+            #   来回刷（实测 11:40:06-12 十几秒刷了 6 次）。
+            #   新阶段必须**持续 STABLE 秒**才真正切换。
+            STABLE = float(getattr(self, "_global_phase_stable", 2.0) or 0.0)
+            changed = False
+            if phase == self._global_phase:
+                self._global_phase_pending = ""
+                self._global_phase_ts = time.time()
+            else:
+                _pend = getattr(self, "_global_phase_pending", "")
+                _pts = float(getattr(self, "_global_phase_pending_ts", 0.0) or 0.0)
+                if STABLE <= 0:
+                    # 防抖关闭（单测/调试）→ 立即切换
+                    self._global_phase = phase
+                    self._global_phase_ts = time.time()
+                    self._global_phase_pending = ""
+                    self._global_phase_by = by_robot or ""
+                    return True
+                if _pend != phase:
+                    self._global_phase_pending = phase
+                    self._global_phase_pending_ts = time.time()
+                    return False          # 先记待定，不切换
+                if (time.time() - _pts) < STABLE:
+                    return False          # 还不够稳定
+                self._global_phase_pending = ""
+                changed = True
+                self._global_phase = phase
+                self._global_phase_ts = time.time()
             self._global_phase_by = by_robot or ""
             # **问询者**（用户 12-01）：该机器人是"问询阶段"，
             # 其他机器人是"等待问询"
