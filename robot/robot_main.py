@@ -658,8 +658,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 pass
             _wts = 0.0
             try:
-                _wts = time.time() - float(getattr(sch, "_pre_phase_ts", 0.0) or 0.0)
+                _pts = float(getattr(sch, "_pre_phase_ts", 0.0) or 0.0)
+                _wts = (time.time() - _pts) if _pts > 0 else 0.0
             except Exception:
+                _wts = 0.0
                 _wts = 0.0
             self._emit_log_throttled(
                 "INFO",
