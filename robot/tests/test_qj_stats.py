@@ -187,7 +187,7 @@ def test_step_body_has_fanji_fallback():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body)
+    src = inspect.getsource(RobotLoop._step_body_impl)
     assert "_run_fanji_flow" in src, "_step_body 必须有番鸡兜底调用"
     assert "fanji" in src, "_step_body 要检查番鸡按钮"
 
@@ -253,7 +253,7 @@ def test_settle_continue_clicked():
     from robot.robot_main import RobotLoop
     src = inspect.getsource(PocoGameProvider.button_center)
     assert "BtnNext" in src, "button_center 必须能识别 Btns/BtnNext（继续游戏）"
-    src2 = inspect.getsource(RobotLoop._step_body)
+    src2 = inspect.getsource(RobotLoop._step_body_impl)
     assert "继续游戏" in src2, "_step_body 要有结算面板点继续游戏的兜底"
 
 

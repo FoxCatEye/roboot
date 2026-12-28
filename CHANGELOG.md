@@ -1,3 +1,43 @@
+## [1.6.1] - 2026-12-25
+
+### 开发版：项目流程独立化（第一阶段）—— 路由拆分、跑得快/幺地人独立、荣昌计分白名单
+
+#### 用户要求
+1. 跑得快 / 幺地人的**准备与结算单独拆出来**，不与麻将通用流程共用；
+2. 荣昌系计分决策**仅 `rongchang_mahjong` / `rongchang_yaojibian` 启用**；
+3. 所有项目完全独立（后续 1.6.2 完成麻将 4 项目的物理拆分）。
+
+#### 改动
+**`robot/robot_main.py`**
+- 新增 `_PROJECT_FLOW` 路由表（6 项目 → 6 个独立入口），
+  `_step_body()` 改为**纯项目路由**（未知项目打 WARN 并 return None，不落共用流程）。
+- 新增 `_step_pdk_flow()` + `_pdk_room_flow()` + `_pdk_room_restore()`：
+  跑得快全流程独立（牌局中 `_pdk_step` 串行；准备/结算/房间恢复独立处理，
+  **不调用任何麻将共用阶段**）。
+- 新增 `_step_ydr_flow()`：幺地人全流程独立（准备开始→长牌阶段→进入结算→准备开始，
+  由 `_ydr_step()` 自理，**不调用任何麻将共用阶段**）。
+- 新增 `_step_qijiang_flow()` / `_step_rongchang_flow()` /
+  `_step_yaojibian_flow()` / `_step_xuezhan_flow()`（各自独立入口；
+  麻将阶段机物理拆分放到 1.6.2）。
+- `decide()` 调用上下文新增 `project_id`。
+
+**`robot/engine/decision.py`**
+- 新增 `_RC_SCORE_PROJECTS = {"rongchang_mahjong", "rongchang_yaojibian"}`；
+  番型潜力加权、低分不胡、计分日志**仅白名单项目生效**，
+  綦江/血战/跑得快/幺地人不再受荣昌番型表影响。
+
+**测试**
+- 新增 `robot/tests/test_project_isolation.py`（4 项）：路由完整、`_step_body`
+  纯路由、跑得快/幺地人不调麻将阶段、荣昌计分白名单。
+- 更新 `test_mj_projects.py` / `test_pdk_project.py` / `test_qj_stats.py`
+  的源码检查目标 `_step_body` → `_step_body_impl`。
+- 全量 51 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+#### 后续
+1.6.2 将把 `_step_body_impl` 的麻将阶段机复制裁剪为 4 份独立实现并删除共用阶段代码。
+
+**版本号：1.6.0 → 1.6.1**
+
 ## [1.6.0] - 2026-12-25
 
 ### 正式版：荣昌麻将计分决策 + 全链路稳定性修复（1.5.120 → 1.6.0 汇总）

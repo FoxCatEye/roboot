@@ -304,7 +304,7 @@ def test_step_body_handles_baoting_transition():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body)
+    src = inspect.getsource(RobotLoop._step_body_impl)
     assert "_handle_baoting_check_transition" in src,         "_step_body 必须处理报听检查过渡态，否则问询顺序永远设不了"
 
 

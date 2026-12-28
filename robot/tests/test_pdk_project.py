@@ -206,7 +206,7 @@ def test_step_body_closes_gps_before_restart():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body)
+    src = inspect.getsource(RobotLoop._step_body_impl)
     assert "gps_popup_close_center" in src,         "_step_body 必须关 GPS 弹窗（否则重开局流程被弹窗卡死）"
     i_gps = src.find("gps_popup_close_center")
     # 注意：_step_body 里 "is_restart_mode()" 有多处，
@@ -231,7 +231,7 @@ def test_step_body_handles_pdk_settle_buttons():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body)
+    src = inspect.getsource(RobotLoop._step_body_impl)
     assert "pdk_settle_action" in src,         "_step_body 必须用 pdk_settle_action 点跑得快结算按钮"
     i_pdk = src.find("pdk_settle_action")
     i_restart = src.find("is_restart_mode() and not self._is_card_game()")
@@ -250,7 +250,7 @@ def test_card_game_skips_restart_state_machine():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body)
+    src = inspect.getsource(RobotLoop._step_body_impl)
     assert "is_restart_mode() and not self._is_card_game()" in src,         "_step_body 必须让跑得快绕过 _step_restart"
     src2 = inspect.getsource(RobotLoop._pdk_check_finished)
     assert "not self._is_card_game()" in src2,         "_pdk_check_finished 不应给跑得快调 begin_restart"

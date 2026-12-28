@@ -1385,7 +1385,122 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         except Exception:
             return False
 
+    # **项目独立流程路由表**（用户 12-25）：6 个项目各自独立入口，
+    #   `_step_body` 只做分发，不承载任何项目专属阶段/流程代码。
+    _PROJECT_FLOW = {
+        "pdk_paodekuai":       "_step_pdk_flow",
+        "yaodiren":            "_step_ydr_flow",
+        "qijiang_mahjong":     "_step_qijiang_flow",
+        "rongchang_mahjong":   "_step_rongchang_flow",
+        "rongchang_yaojibian": "_step_yaojibian_flow",
+        "xuezhan_mahjong":     "_step_xuezhan_flow",
+    }
+
+    def _project_id(self) -> str:
+        """当前机器人所属项目 ID。"""
+        try:
+            _pid = str(getattr(getattr(self.robot, "project", None),
+                               "id", "") or "")
+            if _pid:
+                return _pid
+            from config.app_config import get as _cfg_get
+            return str(_cfg_get("robot.project_id", "") or "")
+        except Exception:
+            return ""
+
+    def _step_pdk_flow(self) -> Optional[Decision]:
+        """**跑得快独立全流程**（用户 12-25）：准备 → 出牌 → 结算，
+        不调用任何麻将共用阶段。
+        """
+        try:
+            if self._pdk_in_game():
+                _lock = getattr(self.scheduler, "pdk_step_lock", None)
+                if _lock is not None:
+                    with _lock:
+                        ret = self._pdk_step()
+                else:
+                    ret = self._pdk_step()
+                self._notify_siblings()
+                return ret
+            # 非牌局中（准备 / 结算 / 邀请）→ 跑得快自己的界面处理
+            return self._pdk_room_flow()
+        except Exception as e:
+            logger.warning("[跑得快] 独立流程异常：%s", e)
+            return None
+
+    def _pdk_room_flow(self) -> Optional[Decision]:
+        """跑得快准备 / 结算 / 邀请（独立，不套麻将【继续游戏】）。"""
+        try:
+            _pg = getattr(self, "poco_game", None)
+            if _pg is None:
+                return None
+            _root = _pg._dump()
+            if not _root:
+                return None
+            return self._pdk_room_restore(_root)
+        except Exception as e:
+            logger.debug("[跑得快] 房间流程异常：%s", e)
+            return None
+
+    def _pdk_room_restore(self, root) -> Optional[Decision]:
+        """跑得快大厅/茶室/房间恢复（独立实现，不依赖麻将阶段）。"""
+        try:
+            from robot.projects.pdk_room import PdkRoomRestore
+            return PdkRoomRestore(self).handle(root)
+        except Exception as e:
+            logger.debug("[跑得快] 房间恢复异常：%s", e)
+            return None
+
+    def _step_ydr_flow(self) -> Optional[Decision]:
+        """**幺地人独立全流程**（用户 12-25）：
+        准备开始 → 长牌阶段 → 进入结算 → 准备开始，
+        由 `_ydr_step()` 自行处理，不调用任何麻将阶段。
+        """
+        try:
+            if not self._is_ydr() or not self._ydr_in_table():
+                return None
+            ret = self._ydr_step()
+            self._notify_siblings()
+            return ret
+        except Exception as e:
+            logger.warning("[幺地人] 独立流程异常：%s", e)
+            return None
+
+    def _step_qijiang_flow(self) -> Optional[Decision]:
+        """**綦江麻将独立入口**（用户 12-25）：番鸡 + 换三张，无报听/定缺。"""
+        return self._step_mahjong_flow("qijiang_mahjong")
+
+    def _step_rongchang_flow(self) -> Optional[Decision]:
+        """**荣昌麻将独立入口**（用户 12-25）：换三张 + 报听 + 计分决策。"""
+        return self._step_mahjong_flow("rongchang_mahjong")
+
+    def _step_yaojibian_flow(self) -> Optional[Decision]:
+        """**荣昌幺鸡变独立入口**（用户 12-25）：幺鸡变牌 + 报听 + 计分。"""
+        return self._step_mahjong_flow("rongchang_yaojibian")
+
+    def _step_xuezhan_flow(self) -> Optional[Decision]:
+        """**血战麻将独立入口**（用户 12-25）：换三张 + 定缺 + 血战到底。"""
+        return self._step_mahjong_flow("xuezhan_mahjong")
+
+    # 阶段 2（1.6.2+）将把 `_step_mahjong_flow` 的麻将阶段机
+    # 按 4 项目复制并裁剪为 4 份完全独立实现，删除共用阶段方法。
+    def _step_mahjong_flow(self, pid: str) -> Optional[Decision]:
+        """麻将项目当前共用内核（**过渡态**，阶段 2 物理拆分）。"""
+        return self._step_body_impl()
+
     def _step_body(self) -> Optional[Decision]:
+        """**纯项目路由**（用户 12-25）：按项目 ID 分发到独立流程，
+        不承载任何项目专属阶段/流程代码。未知项目不落共用流程。
+        """
+        _pid = self._project_id()
+        _fn = self._PROJECT_FLOW.get(_pid)
+        if _fn:
+            return getattr(self, _fn)()
+        if _pid:
+            logger.warning("[项目路由] 未知项目 %s → 不执行任何流程", _pid)
+        return None
+
+    def _step_body_impl(self) -> Optional[Decision]:
         """step 主体（原 step 方法），拆出来便于包 dump 复用边界。"""
         # **调查员**（用户 12-01）：只判定不操作，且不参与问询轮转
         try:
@@ -11189,6 +11304,8 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     str((getattr(self.scheduler, "_mj_roles", {}) or {})
                         .get(self.robot.id, "")) == "dealer")
                 _rc_ctx["rc_score"] = True
+                # **项目隔离**（用户 12-25）：荣昌计分仅荣昌两项目启用
+                _rc_ctx["project_id"] = self._project_id()
             except Exception:
                 _rc_ctx = {}
             decision = self.decision_engine.decide(

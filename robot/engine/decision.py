@@ -20,6 +20,10 @@ from robot.engine.state import (
     Decision, DiscardCandidate, GameSnapshot,
 )
 
+# **荣昌计分决策项目白名单**（用户 12-25）：仅荣昌麻将 / 荣昌幺鸡变启用，
+#   綦江 / 血战 / 跑得快 / 幺地人不受荣昌番型表与低分不胡影响。
+_RC_SCORE_PROJECTS = frozenset({"rongchang_mahjong", "rongchang_yaojibian"})
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,6 +61,10 @@ class DecisionEngine:
         """
         kb_strategy = kb_strategy or {}
         ctx = ctx or {}
+        # **荣昌计分是否启用**（用户 12-25）：仅荣昌两项目；
+        #   `ctx["rc_score"]` 显式 False 也可关闭。
+        _rc_on = (str(ctx.get("project_id", "") or "") in _RC_SCORE_PROJECTS
+                  and bool(ctx.get("rc_score", True)))
         # 14 张手牌 = hand + 刚摸。hand_with_drawn 总是追加 drawn（不判断重复），
         # 保证 _can_win 拿到完整 14 张（胡牌判定）与 rank_discards 的 14 张基础。
         hand = snapshot.hand_with_drawn()
@@ -85,7 +93,7 @@ class DecisionEngine:
             try:
                 _deck = ctx.get("deck_count", None)
                 _thr = float(kb_strategy.get("rc_pass_threshold", 8) or 8)
-                _pass = bool(ctx.get("rc_score", True)
+                _pass = bool(_rc_on
                              and ctx.get("is_dealer", False)
                              and _deck is not None and int(_deck) >= 20
                              and _score_total < _thr)
@@ -191,7 +199,7 @@ class DecisionEngine:
             _fan_w = float(kb_strategy.get("rc_fan_weight", 0.5) or 0.0)
         except Exception:
             _fan_w = 0.5
-        if _fan_w > 0 and scored:
+        if _rc_on and _fan_w > 0 and scored:
             _melds = getattr(snapshot, "my_melds", []) or []
             _fan_map = {}
             _new = []
@@ -247,22 +255,23 @@ class DecisionEngine:
         # 生成可读的决策依据：说明"为什么是这张"
         reason_text = self._explain_choice(chosen, scored, alts)
 
-        # **荣昌计分说明**（用户 12-24）：番型潜力 + 当前牌型
+        # **荣昌计分说明**（用户 12-24，仅荣昌系）：番型潜力 + 当前牌型
         _fan_note = ""
-        try:
-            _melds = getattr(snapshot, "my_melds", []) or []
-            _rest_chosen = list(hand14)
-            _rest_chosen.remove(chosen["kind"])
-            _pot = float((self._last_fan_pot or {}).get(chosen["kind"], 0.0))
-            if _pot > 0:
-                _fan_note = "｜番型潜力 %.1f（%s）" % (
-                    _pot, _rc.explain_potential(_rest_chosen, _melds))
-            _cur_total, _cur_items = _rc.score_completed(hand, _melds)
-            if _cur_items:
-                _fan_note += "｜当前牌型 %s=%d 分" % (
-                    _rc.describe(_cur_items), _cur_total)
-        except Exception:
-            _fan_note = ""
+        if _rc_on:
+            try:
+                _melds = getattr(snapshot, "my_melds", []) or []
+                _rest_chosen = list(hand14)
+                _rest_chosen.remove(chosen["kind"])
+                _pot = float((self._last_fan_pot or {}).get(chosen["kind"], 0.0))
+                if _pot > 0:
+                    _fan_note = "｜番型潜力 %.1f（%s）" % (
+                        _pot, _rc.explain_potential(_rest_chosen, _melds))
+                _cur_total, _cur_items = _rc.score_completed(hand, _melds)
+                if _cur_items:
+                    _fan_note += "｜当前牌型 %s=%d 分" % (
+                        _rc.describe(_cur_items), _cur_total)
+            except Exception:
+                _fan_note = ""
         if _fan_note:
             reason_text = reason_text + _fan_note
 
