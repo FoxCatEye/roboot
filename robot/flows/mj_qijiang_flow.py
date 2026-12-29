@@ -329,6 +329,12 @@ class QijiangFlow(object):
                                 _sc0 = getattr(self, "scheduler", None)
                                 if (_sc0 is not None
                                         and _sc0.is_restart_mode()):
+                                    # **已点过【继续游戏】→ 先解除结算保护**（用户 12-29）
+                                    try:
+                                        if getattr(self, "_continue_done", False):
+                                            _sc0._hu_settle_pending = False
+                                    except Exception:
+                                        pass
                                     _sc0.finish_restart("界面已在牌局中（兜底）")
                                     self._emit_log(
                                         "INFO",
@@ -408,6 +414,15 @@ class QijiangFlow(object):
                                     # (1887,984) 还在，另两台 ready_done 干等）。
                                     self._continue_done = True
                                     self._continue_ts = time.time()
+                                    # **点过【继续游戏】→ 解除结算保护**（用户 12-29 实测）：
+                                    #   新一局已开始，但 `_hu_settle_pending` 还留着 →
+                                    #   `finish_restart()` 被挡 → 永远卡在 阶段=check。
+                                    try:
+                                        _schc = getattr(self, "scheduler", None)
+                                        if _schc is not None:
+                                            _schc._hu_settle_pending = False
+                                    except Exception:
+                                        pass
                                     self._emit_log(
                                         "INFO",
                                         "结算面板(%s) → 点【继续游戏】"
@@ -1476,6 +1491,12 @@ class QijiangFlow(object):
                         key="settle_waiting_silent", interval=8.0)
                 else:
                     self._emit_log("INFO", "重开局检查：本机界面已是牌局中，结束重开局流程")
+                    try:
+                        # **已点过【继续游戏】→ 先解除结算保护**（用户 12-29）
+                        if getattr(self, "_continue_done", False):
+                            sch._hu_settle_pending = False
+                    except Exception:
+                        pass
                     try:
                         sch.finish_restart("非检查员发现界面已回到牌局")
                     except Exception as e:

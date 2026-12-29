@@ -158,6 +158,21 @@ def test_flow_watchdog_call_no_args():
         assert "self._watchdog_tick()" in src,             "%s 应以无参方式调用 _watchdog_tick" % m
 
 
+def test_continue_clears_settle_protection():
+    """点过【继续游戏】后要解除 `_hu_settle_pending` 保护（1.6.9）。
+
+    现象（用户 17:54:58）：两台都点了【继续游戏】、已进入新对局，
+    但 `finish_restart()` 被「结算保护」挡住 → 永远卡在 重开局 阶段=check。
+    """
+    import importlib
+    for m in ("mj_qijiang_flow", "mj_rongchang_flow",
+              "mj_rongchang_yaojibian_flow", "mj_xuezhan_flow"):
+        src = importlib.import_module("robot.flows." + m).__loader__.get_source(
+            "robot.flows." + m)
+        assert "_hu_settle_pending = False" in src,             "%s 点【继续游戏】后要解除结算保护" % m
+        assert src.count("_hu_settle_pending = False") >= 3,             "%s 应在 继续游戏/界面已在牌局中/check 三处解除保护" % m
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
