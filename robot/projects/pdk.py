@@ -141,6 +141,16 @@ class PdkHandler(ProjectHandler):
                                     % (ectx.get("next_robot") or _next_side,
                                        int(_n)),
                                     key="pdk_next_bidan", interval=3.0)
+                        # **2 人局兜底**（用户 12-29 实测）：下家 = 上家 = 唯一对手，
+                        #   侧位取不到时退回 opp_min_count —— 否则 next_count 为
+                        #   None → 「下家剩 1 张必出最大」规则静默失效
+                        #   （实测 17:07:37 机器人2 出了 10♥ 而不是最大的 2♠）。
+                        if ("next_count" not in ectx and _pc <= 2 and opp):
+                            try:
+                                ectx["next_count"] = int(min(opp))
+                                ectx["next_side"] = "opp_min"
+                            except Exception:
+                                pass
                     except Exception:
                         pass
                     # 记牌器 = 另外两家的手牌分布（各自视角）

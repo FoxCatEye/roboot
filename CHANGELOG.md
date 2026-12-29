@@ -1,3 +1,67 @@
+## [1.6.7] - 2026-12-29
+
+### 修复①：綦江麻将胡牌后番鸡流程丢失（1.6.2 生成 flow 时误删）
+
+#### 现象（用户 17:15:03–17:15:15）
+```
+17:15:03 [机器人2][庄家] 检测到操作按钮（胡），点击胡
+17:15:04 机器人 robot_2 点了「胡」，进入重开局流程，等待 2 个机器人点「继续游戏」
+17:15:07 [机器人2][庄家] 番鸡：未找到「番鸡」按钮，跳过番鸡流程
+17:15:08 [机器人2][庄家] 重开局流程：阶段=check
+17:15:11 [机器人1/2] 重开局检查：本机界面已是牌局中，结束重开局流程
+          → [结算保护] 胡牌结算流程进行中，忽略 finish_restart
+17:15:15 同样再循环一次 —— 一直卡在 check
+```
+用户规范：**有人胡牌 → 胡牌玩家点击番鸡 → 播放番鸡动画 → 对局结束，
+直接进入结算流程，不通知下家问询**。
+
+#### 根因
+1.6.2 生成 4 个 flow 时，用 `has_baoting` 当「保留番鸡」的条件：
+```python
+body = impl_body if has_baoting else drop_fanji(impl_body)
+```
+綦江**无报听**（has_baoting=False）→ 被 `drop_fanji` 删掉了
+「每步先看一眼番鸡按钮」的兜底块（替换成 `# 本项目无番鸡流程`）。
+胡牌瞬间那一次 `_run_fanji_flow()` 3 秒内没找到按钮（动画中）就跳过 →
+之后**再也没有人重试** → 永远卡在重开局 check。
+
+#### 修复
+1. `robot/flows/mj_qijiang_flow.py` 恢复番鸡兜底块（每步检查
+   `button_center("fanji", root=_gr)`，5 秒节流，找到就 `_run_fanji_flow()`）。
+2. `test_qj_stats.py` 断言收紧：从「字符串 `_run_fanji_flow`」改为
+   **真实调用** `self._run_fanji_flow()` —— 1.6.2 的漏检正是因为
+   注释里也出现了这个名字。
+
+### 修复②：跑得快「下家剩 1 张 → 单牌必出最大」规则静默失效
+
+#### 现象（用户 17:07:37）
+机器人1 出单 6 后只剩 1 张；机器人2（手牌 2♠ A♣ Q♥ Q♣ J♥ 10♥ 5♥ 4♥ 3♠ 3♦）
+选了 **单张(10)**，而不是最大的 **2♠**。
+
+#### 根因
+`robot_main._pdk_player_count()`：
+```python
+_mgr = getattr(self.scheduler, "manager", None) or getattr(self, "manager", None)
+```
+**这两个属性都不存在** → `_mgr = None` → 退回 `len(scheduler._exec)`
+（含调查员 = 3）→ **2 人局被判成 3 人局** →
+`pdk.py` 的 `_next_side` 映射取不到正确一侧 → `ectx["next_count"]` 没设 →
+`pdk_strategy.choose_move()` 的硬规则 `if next_count <= 1: 只保留最大单张`
+不触发 → 出小牌。
+
+#### 修复
+1. `_pdk_player_count()` 改为**直接读 manager 的 `_robots`**
+   （统计绑定了模拟器的机器人数 = 2）。
+2. `robot/projects/pdk.py` 增加 **2 人局兜底**：`next_count` 缺失且
+   `_pc <= 2` 时用 `opp_min_count`（2 人局下家 = 上家 = 唯一对手）。
+3. 新增 2 项测试（`_pdk_player_count` 读 `_robots`、2 人局 next_count 兜底）。
+
+#### 测试
+- `test_pdk_project.py` 增至 **21 项**；`test_qj_stats.py` **17 项**。
+- 全量 50 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.6 → 1.6.7**
+
 ## [1.6.6] - 2026-12-29
 
 ### 修复：跑得快点过【继续游戏】后卡住（「本局结束」标记陈旧）

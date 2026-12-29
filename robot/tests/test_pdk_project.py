@@ -333,6 +333,28 @@ def test_pdk_in_game_clears_stale_finished():
     assert "pdk_reset_finished" in src2,         "点完【继续游戏】/【再来一局】后要清除「本局结束」标记"
 
 
+def test_pdk_player_count_reads_robots():
+    """_pdk_player_count 必须直接读 manager 的 `_robots`（1.6.7）。
+
+    现象（用户 17:07:37）：2 人局被判成 3 人局 → 下家侧位判断错 →
+    `next_count` 为 None → 「下家剩 1 张必出最大」规则静默失效
+    （机器人2 出了 10♥ 而不是最大的 2♠）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._pdk_player_count)
+    assert "_robots" in src, "_pdk_player_count 要读 manager 的 _robots"
+    assert 'getattr(self.scheduler, "manager"' not in src,         "不要再用不存在的 scheduler.manager 属性"
+
+
+def test_pdk_next_count_two_player_fallback():
+    """2 人局 next_count 取不到时退回 opp_min（1.6.7）。"""
+    import io as _io
+    src = _io.open("robot/projects/pdk.py", encoding="utf-8").read()
+    assert 'next_count" not in ectx' in src,         "pdk.py 要有 next_count 缺失的兜底"
+    assert 'ectx["next_side"] = "opp_min"' in src,         "2 人局兜底要记 next_side=opp_min"
+
+
 def main():
     tests = [
         test_registered,
@@ -354,6 +376,8 @@ def main():
         test_pdk_room_flow_clicks_prepare,
         test_pdk_finished_round_recorded,
         test_pdk_in_game_clears_stale_finished,
+        test_pdk_player_count_reads_robots,
+        test_pdk_next_count_two_player_fallback,
     ]
     failed = 0
     for t in tests:

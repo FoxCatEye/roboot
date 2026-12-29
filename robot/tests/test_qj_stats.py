@@ -188,8 +188,10 @@ def test_step_body_has_fanji_fallback():
     import inspect
     from robot.flows.mj_qijiang_flow import QijiangFlow
     src = inspect.getsource(QijiangFlow.run)
-    assert "_run_fanji_flow" in src, "_step_body 必须有番鸡兜底调用"
-    assert "fanji" in src, "_step_body 要检查番鸡按钮"
+    # **必须检查真实调用**（用户 12-29）：1.6.2 生成 flow 时误删了番鸡块，
+    # 但测试只断言字符串 `_run_fanji_flow` —— 命中了注释 → 漏检。
+    assert "self._run_fanji_flow()" in src,         "_step_body 必须有番鸡兜底**调用**（不是注释）"
+    assert 'button_center(' in src and '"fanji"' in src,         "_step_body 要检查番鸡按钮"
 
 
 def test_describe_panel_marks_state():

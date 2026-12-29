@@ -7264,22 +7264,29 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             logger.debug("[跑得快] 结束判定异常：%s", e)
 
     def _pdk_player_count(self) -> int:
-        """本局**实际参与对局**的人数（用户 12-16）。
+        """本局**实际参与对局**的人数（用户 12-16 / 12-29）。
 
         = 绑定了模拟器的机器人数（不含待命区/调查员）。
         原来用 `scheduler._exec` 长度 —— 那是"执行区机器人数"，
         调查员/待命区会混进来 → 2 人局被当成 3 人局。
+
+        **用户 12-29 实测修复**：原来先找 `self.scheduler.manager` /
+        `self.manager`，这两个属性**都不存在** → `_mgr=None` → 退回
+        `len(_exec)`（含调查员 = 3）→ 2 人局被判成 3 人局 →
+        下家侧位判断错 → `next_count` 为 None →
+        「下家剩 1 张必出最大」规则静默失效（实测 17:07:37 出了 10♥）。
+        现在**直接读 manager 的 `_robots`**。
         """
         try:
-            _mgr = getattr(self.scheduler, "manager", None) or \
-                getattr(self, "manager", None)
+            _sch = getattr(self, "scheduler", None)
             _pc = 0
-            if _mgr is not None:
-                for _r in (getattr(_mgr, "_robots", {}) or {}).values():
+            _robots = getattr(_sch, "_robots", None) if _sch is not None else None
+            if _robots:
+                for _r in _robots.values():
                     if getattr(_r, "emulator_indexes", None):
                         _pc += 1
             if not _pc:
-                _pc = len(list(getattr(self.scheduler, "_exec", []) or []))
+                _pc = len(list(getattr(_sch, "_exec", []) or []))
             return int(_pc) or 3
         except Exception:
             return 3

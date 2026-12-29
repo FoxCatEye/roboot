@@ -418,7 +418,19 @@ class QijiangFlow(object):
                         # 一旦走不到就永久卡在番鸡界面（三台都在
                         # 「暂未轮到我出牌」空转，0 次点击）。
                         # 这里改成**每步先看一眼**：只要番鸡按钮在，就点。
-            # 本项目无番鸡流程
+                        try:
+                            if (str(getattr(self.kb, "id", "") or "")
+                                    == "qijiang_mahjong"
+                                    and self.poco_game.button_center(
+                                        "fanji", root=_gr) is not None
+                                    and (time.time() - float(getattr(
+                                        self, "_fanji_ts", 0.0))) > 5.0):
+                                if self._run_fanji_flow():
+                                    self._fanji_ts = time.time()
+                                    self._fanji_done = True
+                                    return None
+                        except Exception as _e_fj:
+                            logger.debug("[番鸡] 兜底检查异常：%s", _e_fj)
                         # **綦江麻将：小局结算 → 上报鸡牌数**（用户 12-17）
                         # 复用这次 dump，不额外增加一次控件树拉取。
                         _gc = (self.poco_game.gps_popup_close_center(_gr)
