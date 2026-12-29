@@ -1,3 +1,41 @@
+## [1.6.5] - 2026-12-29
+
+### 修复：切到跑得快后启动机器人无反应（房间准备界面没人点【准备】）
+
+#### 现象（用户 16:40:57 起）
+切到跑得快项目、点启动后，日志只有「启动机器人区 3 个机器人」，
+之后**每 800ms 只刷一条 `_pdk_in_game` 的 dump 诊断**，没有任何动作。
+
+#### 现场（画面 + 日志）
+- 截图（16:43）：模拟器停在**跑得快房间准备界面** —— 房间 762252、
+  局数 0/8，有【准备】按钮；
+- 日志：循环在跑（`[诊断/dump来源] ← robot_main.py:6934(_pdk_in_game)`），
+  但 `_pdk_in_game()` 返回 False（`detect_screen()=="ready"` → 直接 False）→
+  `_pdk_room_flow()` → 只处理 GPS 弹窗 / 结算按钮 / 大厅茶馆恢复 →
+  **没有人点【准备】** → 界面永远停在准备页。
+
+#### 根因
+1.6.1 把跑得快从麻将流程里拆出来独立后，**准备按钮的处理没跟着搬过来**
+（原来它在麻将 `_check_pre_game_phases` / 重开局流程里）。
+
+#### 修复（`robot/robot_main.py::_pdk_room_flow`）
+结算按钮处理之后、房间恢复之前，补【准备】按钮点击：
+```python
+_rd = _pg.button_center("准备", root=_root)
+if _rd is not None and 距上次点击 > 5s:
+    self._click_at(_em_r, _rd[0], _rd[1], times=1, device_coord=True)
+    self._pdk_ready_ts = time.time()
+    self._emit_log("INFO", "跑得快：准备界面 → 点【准备】")
+```
+`button_center("准备")` 已内置跑得快路径（`PPDKRoomPanel/内容区/wait/WaitCommon/ready`
+的文本节点 / 容器），并带 5 秒节流。
+
+#### 测试
+- `test_pdk_project.py` 增至 **17 项**（新增 `test_pdk_room_flow_clicks_prepare`）。
+- 全量 50 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.4 → 1.6.5**
+
 ## [1.6.4] - 2026-12-25
 
 ### 修复：全自动模式下检测到【碰】/【杠】/【胡】按钮却从不点击

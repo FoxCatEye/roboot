@@ -285,6 +285,21 @@ def test_card_game_ready_phase_enabled():
     assert "ready" in src,         "_has_pre_game_phase 必须识别 ready/ready_done 界面"
 
 
+def test_pdk_room_flow_clicks_prepare():
+    """跑得快独立流程必须点【准备】（1.6.5）。
+
+    现象（用户 12-29）：切到跑得快后模拟器停在房间准备界面（房间 762252 /
+    局数 0/8），`_pdk_in_game()` 因 detect_screen()=="ready" 返回 False →
+    `_pdk_room_flow()` 只处理 GPS/结算/房间恢复，**没人点【准备】** →
+    启动后完全无反应（日志只有 _pdk_in_game dump）。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._pdk_room_flow)
+    assert 'button_center("准备"' in src,         "_pdk_room_flow 必须点【准备】（跑得快房间准备界面）"
+    assert "_pdk_ready_ts" in src, "准备点击要有节流时间戳"
+
+
 def main():
     tests = [
         test_registered,
@@ -303,6 +318,7 @@ def main():
         test_card_game_skips_restart_state_machine,
         test_card_game_skips_mahjong_only_checks,
         test_card_game_ready_phase_enabled,
+        test_pdk_room_flow_clicks_prepare,
     ]
     failed = 0
     for t in tests:

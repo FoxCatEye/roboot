@@ -1167,6 +1167,24 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     return None
             except Exception as _pe:
                 logger.debug("[跑得快] 结算按钮处理异常：%s", _pe)
+            # **准备按钮**（用户 12-29 实测）：跑得快房间准备界面 → 点【准备】
+            #   切到跑得快后模拟器停在「房间准备界面」（房间 762252 / 局数 0/8），
+            #   `_pdk_in_game()` 因 `detect_screen()=="ready"` 返回 False →
+            #   走到这里没人点【准备】→ 启动后完全无反应（日志只有 _pdk_in_game dump）。
+            try:
+                _rd = _pg.button_center("准备", root=_root)
+                _em_r = self._primary_emulator_index()
+                if (_rd is not None and _em_r is not None
+                        and (time.time() - float(getattr(
+                            self, "_pdk_ready_ts", 0.0))) > 5.0):
+                    if self._click_at(_em_r, _rd[0], _rd[1], times=1,
+                                      device_coord=True):
+                        self._pdk_ready_ts = time.time()
+                        self._emit_log("INFO", "跑得快：准备界面 → 点【准备】")
+                        self._notify_siblings()
+                        return None
+            except Exception as _e_rd:
+                logger.debug("[跑得快] 准备按钮异常：%s", _e_rd)
             return self._pdk_room_restore(_root)
         except Exception as e:
             logger.debug("[跑得快] 房间流程异常：%s", e)
