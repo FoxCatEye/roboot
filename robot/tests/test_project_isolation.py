@@ -69,6 +69,59 @@ def test_rc_score_whitelist():
         assert pid not in D._RC_SCORE_PROJECTS
 
 
+# ---------------- 1.6.2：麻将 4 项目物理拆分 ----------------
+def test_mahjong_flows_own_phase_methods():
+    """麻将 4 项目 flow 各自**独占**阶段方法（1.6.2 物理拆分）。"""
+    import importlib
+    mods = [
+        ("mj_qijiang_flow", "QijiangFlow"),
+        ("mj_rongchang_flow", "RongchangFlow"),
+        ("mj_rongchang_yaojibian_flow", "YaojibianFlow"),
+        ("mj_xuezhan_flow", "XuezhanFlow"),
+    ]
+    for m, c in mods:
+        mod = importlib.import_module("robot.flows." + m)
+        cls = getattr(mod, c)
+        for name in mod._PHASE_METHODS:
+            assert hasattr(cls, name), "%s 缺少独占阶段方法 %s" % (c, name)
+            # 必须是本类自己定义的方法（不是从 RobotLoop 继承来的）
+            assert name in cls.__dict__,                 "%s.%s 不是本类定义（应独占实现）" % (c, name)
+
+
+def test_robotloop_has_no_shared_phase_methods():
+    """RobotLoop 不再保留共用麻将阶段方法（已下沉到各项目 flow）。"""
+    for name in ("_step_restart", "_step_settle", "_step_continue",
+                 "_step_check_screen", "_check_pre_game_phases",
+                 "_handle_baoting_check_transition", "_report_ready",
+                 "_act_by_screen", "_step_inner", "_step_probe",
+                 "_step_checker_only"):
+        assert not hasattr(RobotLoop, name),             "RobotLoop 不应再有共用阶段方法 %s（应属于各项目 flow）" % name
+
+
+def test_flow_guard_blocks_shared_fallback():
+    """flow 的 __getattr__ 禁止阶段方法回落到 RobotLoop。"""
+    from robot.flows.mj_rongchang_flow import RongchangFlow
+    f = RongchangFlow.__new__(RongchangFlow)
+    f.loop = None
+    # 直接调 __getattr__：阶段方法名不得回落到 RobotLoop
+    try:
+        RongchangFlow.__getattr__(f, "_step_restart")
+        raise AssertionError("应禁止阶段方法回落")
+    except AttributeError:
+        pass
+
+
+def test_no_baoting_flows_have_noop_handler():
+    """无报听的綦江/血战 flow 有 no-op 报听过渡态（返回 False）。"""
+    import importlib
+    for m, c in (("mj_qijiang_flow", "QijiangFlow"),
+                 ("mj_xuezhan_flow", "XuezhanFlow")):
+        mod = importlib.import_module("robot.flows." + m)
+        f = getattr(mod, c).__new__(getattr(mod, c))
+        f.loop = None
+        assert f._handle_baoting_check_transition({}) is False,             "%s 的报听过渡态应返回 False" % c
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

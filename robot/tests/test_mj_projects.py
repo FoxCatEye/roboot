@@ -286,8 +286,8 @@ def test_step_inner_calls_try_baoting():
     界面，5.5 分钟刷 11.5 万条「暂未轮到我出牌」。
     """
     import inspect
-    from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_inner)
+    from robot.flows.mj_rongchang_flow import RongchangFlow
+    src = inspect.getsource(RongchangFlow._step_inner)
     assert "_try_baoting" in src, \
         "_step_inner 必须调用 _try_baoting，否则报听（报叫）界面会卡死"
     assert "_need_baoting" in src, \
@@ -303,8 +303,8 @@ def test_step_body_handles_baoting_transition():
     `_report_role_for_order` 无限重复上报（实测 1033 次，零出牌）。
     """
     import inspect
-    from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body_impl)
+    from robot.flows.mj_rongchang_flow import RongchangFlow
+    src = inspect.getsource(RongchangFlow.run)
     assert "_handle_baoting_check_transition" in src,         "_step_body 必须处理报听检查过渡态，否则问询顺序永远设不了"
 
 

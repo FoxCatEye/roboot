@@ -1,3 +1,46 @@
+## [1.6.2] - 2026-12-25
+
+### 开发版：全项目完全独立（第二阶段）—— 麻将 4 项目物理拆分
+
+#### 改动
+1. **新建 `robot/flows/`（4 个独立 flow 模块）**
+   - `mj_qijiang_flow.py`（綦江麻将：番鸡 + 换三张，**无**报听/定缺）
+   - `mj_rongchang_flow.py`（荣昌麻将：换三张 + 报听 + 计分决策）
+   - `mj_rongchang_yaojibian_flow.py`（荣昌幺鸡变：幺鸡变牌 + 报听 + 计分）
+   - `mj_xuezhan_flow.py`（血战麻将：换三张 + 定缺 + 血战到底）
+   每个模块独占**全部阶段方法**：`run`（主流程）、`_step_restart`、
+   `_step_settle`、`_step_continue`、`_step_check_screen`、
+   `_check_pre_game_phases`、`_handle_baoting_check_transition`、
+   `_report_ready`、`_act_by_screen`、`_step_inner`、`_step_probe`、
+   `_step_checker_only`。按项目规则裁剪（无定缺项目 `_need_dingque()` 恒 False；
+   无报听项目报听过渡态为 no-op 返回 False；无番鸡项目删除番鸡块）。
+   `__getattr__` 把设备/点击/日志等基础设施代理到 RobotLoop，但**阶段方法
+   禁止回落**（`_PHASE_METHODS` 守卫）。
+
+2. **`robot/robot_main.py` 删除全部共用麻将阶段方法**（12 个方法），
+   `_step_body()` 保持纯项目路由；4 个麻将入口改为实例化各自 flow 的
+   `_run_project_flow()`。
+
+3. **跑得快独立流程补全**：`_pdk_room_flow()` 增加 GPS 弹窗关闭 +
+   结算按钮处理（`pdk_settle_action`，含房主判断），不再依赖麻将主体。
+
+4. **legacy 转发**：RobotLoop 里遗留的 `_act_by_screen` / `_step_restart` /
+   `_report_ready` 调用改为 `_flow_call(...)` 转发到当前项目 flow。
+
+5. **打包配置**：`打包.spec` 补 4 个 flow 的 hiddenimports。
+
+#### 测试
+- `test_project_isolation.py` 增至 **8 项**（新增：4 项目 flow 独占阶段方法、
+  RobotLoop 无共用阶段方法、阶段方法禁止回落、无报听项目 no-op）。
+- 更新 `test_mj_projects.py` / `test_qj_stats.py` / `test_pdk_project.py`
+  的源码断言目标到各自 flow 类。
+- 全量 50 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+#### 说明
+按用户要求**未启动应用**，等通知后再启动验证。
+
+**版本号：1.6.1 → 1.6.2**
+
 ## [1.6.1] - 2026-12-25
 
 ### 开发版：项目流程独立化（第一阶段）—— 路由拆分、跑得快/幺地人独立、荣昌计分白名单

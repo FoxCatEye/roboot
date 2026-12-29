@@ -32,6 +32,11 @@ hiddenimports = [
     "robot.engine.decision",
     "robot.engine.state",
     "robot.engine.rongchang_score",
+    # 项目独立流程（importlib 动态加载，用户 12-25）
+    "robot.flows.mj_qijiang_flow",
+    "robot.flows.mj_rongchang_flow",
+    "robot.flows.mj_rongchang_yaojibian_flow",
+    "robot.flows.mj_xuezhan_flow",
     # 麻将推理内核（paths.load_tiles 动态挂 sys.path）
     "tiles",
     # UI

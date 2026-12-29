@@ -206,19 +206,10 @@ def test_step_body_closes_gps_before_restart():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body_impl)
-    assert "gps_popup_close_center" in src,         "_step_body 必须关 GPS 弹窗（否则重开局流程被弹窗卡死）"
-    i_gps = src.find("gps_popup_close_center")
-    # 注意：_step_body 里 "is_restart_mode()" 有多处，
-    # 真正分流的是 "if sch.is_restart_mode():"
-    # 1.5.97 起跑得快**不走**重开局状态机，分流语句改成
-    # `if sch.is_restart_mode() and not self._is_card_game():`；
-    # 两种写法都接受（断言的是「GPS 关得比分流早」这个顺序）。
-    i_restart = src.find("is_restart_mode() and not self._is_card_game()")
-    if i_restart < 0:
-        i_restart = src.find("if sch.is_restart_mode():")
-    assert i_gps > 0 and i_restart > 0, "未找到关键语句"
-    assert i_gps < i_restart,         "关 GPS 弹窗必须在重开局分流 if sch.is_restart_mode() 之前执行"
+    # 用户 12-25：跑得快已完全独立 —— GPS 弹窗关闭在跑得快自己的
+    # `_pdk_room_flow()` 里，不再依赖麻将的 `_step_body_impl`。
+    src = inspect.getsource(RobotLoop._pdk_room_flow)
+    assert "gps_popup_close_center" in src,         "_pdk_room_flow 必须关 GPS 弹窗（否则结算流程被弹窗卡死）"
 
 
 def test_step_body_handles_pdk_settle_buttons():
@@ -231,13 +222,9 @@ def test_step_body_handles_pdk_settle_buttons():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body_impl)
-    assert "pdk_settle_action" in src,         "_step_body 必须用 pdk_settle_action 点跑得快结算按钮"
-    i_pdk = src.find("pdk_settle_action")
-    i_restart = src.find("is_restart_mode() and not self._is_card_game()")
-    if i_restart < 0:
-        i_restart = src.find("if sch.is_restart_mode():")
-    assert i_pdk < i_restart,         "跑得快结算按钮处理必须在 is_restart_mode() 分流之前"
+    # 用户 12-25：跑得快结算按钮在独立流程 `_pdk_room_flow()` 里处理
+    src = inspect.getsource(RobotLoop._pdk_room_flow)
+    assert "pdk_settle_action" in src,         "_pdk_room_flow 必须用 pdk_settle_action 点跑得快结算按钮"
 
 
 def test_card_game_skips_restart_state_machine():
@@ -250,8 +237,11 @@ def test_card_game_skips_restart_state_machine():
     """
     import inspect
     from robot.robot_main import RobotLoop
-    src = inspect.getsource(RobotLoop._step_body_impl)
-    assert "is_restart_mode() and not self._is_card_game()" in src,         "_step_body 必须让跑得快绕过 _step_restart"
+    # 用户 12-25：跑得快有自己的独立流程 `_step_pdk_flow`，
+    # **完全不进麻将重开局状态机**（不调 _step_restart / _step_continue）。
+    src = inspect.getsource(RobotLoop._step_pdk_flow)
+    assert "_step_restart" not in src,         "_step_pdk_flow 不应调用麻将 _step_restart"
+    assert "_step_continue" not in src,         "_step_pdk_flow 不应调用麻将 _step_continue"
     src2 = inspect.getsource(RobotLoop._pdk_check_finished)
     assert "not self._is_card_game()" in src2,         "_pdk_check_finished 不应给跑得快调 begin_restart"
 
