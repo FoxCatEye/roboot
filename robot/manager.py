@@ -967,7 +967,18 @@ class RobotManager:
         if not robot_id or not role:
             return False
         with self._turn_lock:
+            _old_role = self._mj_roles.get(robot_id, "")
             self._mj_roles[robot_id] = role
+            # **庄家轮换 → 旧问询顺序作废**（用户 12-29 实测）：每小局庄家轮换，
+            #   所有机器人相对位置都变了；旧顺序（庄家→庄下→庄对→庄上）失效。
+            if _old_role and _old_role != role:
+                self._default_play_order = []
+                self._mj_roles = {robot_id: role}
+                self._mj_order_gave_up = False
+                self._mj_roles_ts = 0.0
+                self._mj_dealer_ts = 0.0
+                logger.info("[顺序] %s 身份变化 %s → %s → 清空重算",
+                            robot_id, _old_role, role)
             # **参与者/身份变化 → 旧问询顺序作废**（用户 12-29 实测 4 人局）：
             #   2 人局时定的 `_default_play_order`（robot_2 → robot_1）在切到
             #   4 人局后不会重算 → 新加入的 robot_3 / robot_4 永远

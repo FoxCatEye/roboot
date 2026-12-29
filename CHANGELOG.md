@@ -1,3 +1,33 @@
+## [1.6.11] - 2026-12-29
+
+### 修复：庄家每小局轮换后，问询顺序不跟着重算（不再是「庄家→庄下→庄对→庄上」）
+
+#### 现象（18:25 设过一次顺序后）
+```
+18:25:33 麻将默认问询顺序已设置（4 人）：robot_1 → robot_3 → robot_4 → robot_2
+18:28:01 机器人3 庄家 … 18:29:06 机器人2 庄家 … 18:29:45 机器人4 庄家 …
+```
+庄家每小局轮换（`[庄家]` 标签 1~3 分钟变一次），但 `_mj_roles` /
+`_default_play_order` 还是 18:25 那一局的 → 问询顺序不再按「庄家 → 庄下 →
+庄对 → 庄上」走。
+
+#### 根因
+`report_mj_role()` 只在 `not _order_ok` 时被调用（顺序已设就再也不上报），
+而 `_maybe_finalize_order()` 开头 `if self._default_play_order: return`
+→ 庄家轮换后不会重算。
+
+#### 修复
+1. `report_mj_role()`：**同一机器人身份变了**（如 robot_3 从 `down` 变 `dealer`）
+   → 清空 `_default_play_order` + `_mj_roles` + 放弃标志/时间戳 → 重新收身份重算。
+2. 4 个麻将 flow 的 `_order_ok` 块：每步比对 `poco_game.mj_banker_side()` 与
+   `scheduler._mj_roles[本机]`，不一致就 `report_mj_role()` → 触发重算。
+
+#### 测试
+- `test_mj_order_rebuild.py` 增至 **4 项**（新增 `test_role_change_clears_order`）。
+- 全量 51 个测试文件：**44 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.10 → 1.6.11**
+
 ## [1.6.10] - 2026-12-29
 
 ### 修复：切到 4 人局后问询顺序仍是 2 人局 → 真机（robot_3/robot_4）永远「非问询目标」

@@ -87,6 +87,16 @@ def test_report_mj_role_new_member_clears_order():
         "新成员上报身份后顺序必须重算（当前 %r）" % (order,)
 
 
+def test_role_change_clears_order():
+    """庄家轮换（身份变化）→ 旧问询顺序作废重算（1.6.11）。"""
+    m, ids = _mgr(4)
+    m._mj_roles = {ids[0]: "dealer", ids[1]: "up2",
+                   ids[2]: "down", ids[3]: "up"}
+    m._default_play_order = list(ids)
+    m.report_mj_role(ids[2], "dealer")      # 机器人3 变庄家
+    assert not getattr(m, "_default_play_order", None),         "身份变化后旧顺序必须作废（否则问询顺序不再庄家优先）"
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

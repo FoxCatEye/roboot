@@ -581,6 +581,27 @@ class RongchangFlow(object):
                                     self.scheduler, "_default_play_order", None))
                         except Exception:
                             pass
+                    # **庄家轮换 → 重新收身份重算顺序**（用户 12-29 实测）：
+                    #   每小局庄家轮换后 `_mj_roles`/`_default_play_order` 还是
+                    #   上一局的 → 问询顺序不再「庄家 → 庄下 → 庄对 → 庄上」。
+                    if _order_ok:
+                        try:
+                            _pg_o = getattr(self, "poco_game", None)
+                            _side_now = ""
+                            if (_pg_o is not None
+                                    and getattr(self, "_use_poco", False)):
+                                _side_now = str(_pg_o.mj_banker_side() or "")
+                            if _side_now:
+                                _roles_now = getattr(
+                                    self.scheduler, "_mj_roles", None) or {}
+                                if _side_now != str(
+                                        _roles_now.get(self.robot.id, "") or ""):
+                                    self.scheduler.report_mj_role(
+                                        self.robot.id, _side_now)
+                                    _order_ok = bool(getattr(
+                                        self.scheduler, "_default_play_order", None))
+                        except Exception:
+                            pass
                     if (not _order_ok) and self._report_role_for_order():
                         self._emit_log_throttled(
                             "WARN",
