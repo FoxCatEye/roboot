@@ -122,6 +122,16 @@ def test_no_baoting_flows_have_noop_handler():
         assert f._handle_baoting_check_transition({}) is False,             "%s 的报听过渡态应返回 False" % c
 
 
+def test_flow_modules_have_required_globals():
+    """flow 模块必须自带 logger / time / _HAS_QT（1.6.3 修复：NameError）。"""
+    import importlib
+    for m in ("mj_qijiang_flow", "mj_rongchang_flow",
+              "mj_rongchang_yaojibian_flow", "mj_xuezhan_flow"):
+        mod = importlib.import_module("robot.flows." + m)
+        for name in ("logger", "time", "_HAS_QT"):
+            assert hasattr(mod, name),                 "%s 缺少全局 %s（会 NameError）" % (m, name)
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

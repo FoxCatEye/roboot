@@ -3,8 +3,18 @@
 本模块独占该项目全部阶段判断与流程代码，不与其他项目共享任何阶段方法。
 由 RobotLoop 对应入口实例化并调用 run()。
 """
+import logging
+import time
 from typing import Optional
 from robot.engine.state import Decision
+
+logger = logging.getLogger(__name__)
+
+try:
+    from PySide6.QtCore import QThread, Signal
+    _HAS_QT = True
+except Exception:
+    _HAS_QT = False
 _PHASE_METHODS = frozenset(('_step_restart', '_step_settle', '_step_continue', '_step_check_screen', '_check_pre_game_phases', '_handle_baoting_check_transition', '_report_ready', '_act_by_screen', '_step_inner', '_step_probe', '_step_checker_only'))
 
 class XuezhanFlow(object):

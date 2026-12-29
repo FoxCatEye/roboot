@@ -1,3 +1,42 @@
+## [1.6.3] - 2026-12-25
+
+### 修复：1.6.2 的 flow 模块缺少 import → `name 'logger' is not defined` / `name 'time' is not defined`
+
+#### 现象（用户 15:56:45 日志）
+```
+[机器人2] step_error: name 'logger' is not defined
+[机器人1] step_error: name 'time' is not defined
+[机器人1] step 异常：name 'time' is not defined
+```
+准备阶段点击成功后，两个机器人的 step 直接抛 NameError → 机器人1 状态 paused，
+换三张阶段无人推进。
+
+#### 根因
+1.6.2 把阶段方法从 `robot_main.py` 下沉到 `robot/flows/*.py` 时，
+只带了 `from typing import Optional` 和 `Decision`，**漏掉了原文件顶部的
+`import time`、`import logging` + `logger = logging.getLogger(__name__)`、
+`_HAS_QT`** 三个全局。
+
+#### 修复
+4 个 flow 模块顶部补齐：
+```python
+import logging
+import time
+logger = logging.getLogger(__name__)
+try:
+    from PySide6.QtCore import QThread, Signal
+    _HAS_QT = True
+except Exception:
+    _HAS_QT = False
+```
+
+#### 测试
+- `test_project_isolation.py` 增至 **9 项**（新增
+  `test_flow_modules_have_required_globals`：4 个 flow 必须有 logger/time/_HAS_QT）。
+- 全量 50 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.2 → 1.6.3**
+
 ## [1.6.2] - 2026-12-25
 
 ### 开发版：全项目完全独立（第二阶段）—— 麻将 4 项目物理拆分
