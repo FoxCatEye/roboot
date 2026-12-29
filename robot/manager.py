@@ -979,6 +979,21 @@ class RobotManager:
                 self._mj_dealer_ts = 0.0
                 logger.info("[顺序] %s 身份变化 %s → %s → 清空重算",
                             robot_id, _old_role, role)
+            # **顺序是用不完整身份建的 → 补报后重算**（用户 12-29 实测）：
+            #   庄家轮换后只收到 3 个身份就先定了顺序（第 4 台被追加到末尾，
+            #   位置不对）→ 第 4 台补报身份时清空重算一次。
+            try:
+                if getattr(self, "_default_play_order", None):
+                    _parts_p = self._participants()
+                    if _parts_p and (set(_parts_p) - set(self._mj_roles.keys())):
+                        self._default_play_order = []
+                        self._mj_order_gave_up = False
+                        self._mj_roles_ts = 0.0
+                        self._mj_dealer_ts = 0.0
+                        logger.info("[顺序] 身份补报（%s=%s）→ 清空重算",
+                                    robot_id, role)
+            except Exception:
+                pass
             # **参与者/身份变化 → 旧问询顺序作废**（用户 12-29 实测 4 人局）：
             #   2 人局时定的 `_default_play_order`（robot_2 → robot_1）在切到
             #   4 人局后不会重算 → 新加入的 robot_3 / robot_4 永远
