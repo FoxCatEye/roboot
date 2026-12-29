@@ -1,3 +1,46 @@
+## [1.6.4] - 2026-12-25
+
+### 修复：全自动模式下检测到【碰】/【杠】/【胡】按钮却从不点击
+
+#### 现象（用户 16:04:17 日志）
+```
+[机器人1][庄家] 检测到【请出牌】，轮到我出牌，开始出牌
+[机器人1][庄家] 检测到「pong」按钮（非出牌回合），本轮不出牌；如需自动碰/杠/胡请扩展决策引擎
+```
+同一条日志出现 **69 次**，屏幕上明明有【碰】按钮（`[诊断/操作区] names=['Down','Guo','Peng']`）。
+
+#### 根因
+`_decide_and_execute()` 里：
+```python
+pending = getattr(self, "_pending_action", None)
+if pending and pending != "discard":
+    self._emit_log("INFO", "检测到「%s」按钮（非出牌回合）...")
+    return None          # ← 只打日志，从不点击
+```
+`_is_my_turn()` 在检测到操作按钮时返回 True（action 非 None），进入该分支后直接
+return None。**真正的点击实现 `_try_action_button_with_retry()` 只在
+`_step_probe`（死代码，run() 从不调用）和报听分支里被调用** → 正常对局中
+碰/杠/胡按钮永远没人点。
+
+#### 修复
+`pending` 分支改为**自动点击**：
+```python
+if self._try_action_button_with_retry():
+    self._turn_prompt_fail_count = 0
+    self._mark_activity()
+    self._emit_log("INFO", "自动操作：检测到「%s」按钮并已点击" % _plbl)
+    return None
+# 点不成才打节流日志（5 秒）
+```
+`_try_action_button_with_retry()` 自带冷却（`gang_pong_cooldown` 5s）与
+「检测到操作按钮（碰），点击碰」日志。
+
+#### 测试
+- `test_project_isolation.py` 增至 **10 项**（新增 `test_auto_action_button_clicked`）。
+- 全量 50 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.3 → 1.6.4**
+
 ## [1.6.3] - 2026-12-25
 
 ### 修复：1.6.2 的 flow 模块缺少 import → `name 'logger' is not defined` / `name 'time' is not defined`

@@ -8425,10 +8425,26 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         # 检测到的是碰/杠/胡/吃按钮（而非「请出牌」）：
         # 当前决策引擎只处理出牌与胡牌，这里先明确记录，避免误按出牌逻辑处理
         pending = getattr(self, "_pending_action", None)
+        # **全自动模式：自动点碰/杠/胡/吃**（用户 12-25）
+        #   原逻辑只打日志跳过 → 屏幕上的【碰】按钮永远没人点，
+        #   错过碰/杠/胡（实测 16:04:17 出现 69 次「非出牌回合」）。
+        #   真正的点击实现是 `_try_action_button_with_retry()`（含冷却/日志）。
         if pending and pending != "discard":
-            self._emit_log(
-                "INFO", "检测到「%s」按钮（非出牌回合），本轮不出牌；"
-                        "如需自动碰/杠/胡请扩展决策引擎" % pending)
+            _plbl = {"hu": "胡", "pong": "碰", "gang": "杠",
+                     "chi": "吃"}.get(pending, str(pending))
+            try:
+                if self._try_action_button_with_retry():
+                    self._turn_prompt_fail_count = 0
+                    self._mark_activity()
+                    self._emit_log(
+                        "INFO", "自动操作：检测到「%s」按钮并已点击" % _plbl)
+                    return None
+            except Exception as _e_pa:
+                logger.debug("[自动操作] 点击异常：%s", _e_pa)
+            self._emit_log_throttled(
+                "INFO",
+                "检测到「%s」按钮（非出牌回合），本轮不出牌" % _plbl,
+                key="pending_action_skip", interval=5.0)
             return None
 
         # 定缺规则优先：手中还有缺门牌时，必须先打缺牌，不能按最优向听选牌。

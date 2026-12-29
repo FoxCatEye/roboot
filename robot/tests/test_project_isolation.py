@@ -132,6 +132,14 @@ def test_flow_modules_have_required_globals():
             assert hasattr(mod, name),                 "%s 缺少全局 %s（会 NameError）" % (m, name)
 
 
+def test_auto_action_button_clicked():
+    """全自动模式：检测到碰/杠/胡/吃按钮必须**自动点击**（1.6.4）。"""
+    import inspect
+    src = inspect.getsource(RobotLoop._decide_and_execute)
+    assert "_try_action_button_with_retry" in src,         "pending 分支必须调用 _try_action_button_with_retry 自动点按钮"
+    assert "请扩展决策引擎" not in src,         "旧的「如需自动碰/杠/胡请扩展决策引擎」占位日志应已删除"
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]
