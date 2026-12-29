@@ -140,6 +140,24 @@ def test_auto_action_button_clicked():
     assert "请扩展决策引擎" not in src,         "旧的「如需自动碰/杠/胡请扩展决策引擎」占位日志应已删除"
 
 
+def test_flow_watchdog_call_no_args():
+    """4 个 flow 调 `_watchdog_tick` 不能传参（1.6.8）。
+
+    现象（用户 17:33:09）：綦江胡牌后「番鸡：未找到「番鸡」按钮」反复出现。
+    根因：`self._watchdog_tick(_scr_wd)` 传了 1 个参数，而
+    `_watchdog_tick(self)` 不接受参数 → 每步 TypeError 被外层 except 吞掉
+    → try 块后面所有兜底（统计上报/结算点击/准备/邀请/继续游戏/番鸡/GPS）
+    **全被跳过**（日志里这些兜底日志全是 0 次）。
+    """
+    import importlib
+    for m in ("mj_qijiang_flow", "mj_rongchang_flow",
+              "mj_rongchang_yaojibian_flow", "mj_xuezhan_flow"):
+        src = importlib.import_module("robot.flows." + m).__loader__.get_source(
+            "robot.flows." + m)
+        assert "_watchdog_tick(_scr_wd)" not in src,             "%s 仍在传参调 _watchdog_tick" % m
+        assert "self._watchdog_tick()" in src,             "%s 应以无参方式调用 _watchdog_tick" % m
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

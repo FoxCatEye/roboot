@@ -1990,7 +1990,10 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
         self._mj_role_logged = role
         return True
 
-    def _watchdog_tick(self) -> None:
+    def _watchdog_tick(self, *_args, **_kwargs) -> None:
+        # **签名容错**（用户 12-29）：flow 里曾传 `_watchdog_tick(_scr_wd)`
+        #   → 每步 TypeError 被外层 except 吞掉 → try 块后面的兜底全被跳过
+        #   （番鸡/结算/准备/GPS 一次都没执行）。这里接受多余参数。
 
         # **注意：本方法已整体回退到 1.5.132 版本**（用户 12-21 验证后决定）。
         # 1.5.134~1.5.147 在这方法里堆了 4 倍代码（54→213 行），其中

@@ -313,7 +313,11 @@ class XuezhanFlow(object):
                             _scr_wd = self.poco_game.detect_screen(_gr)
                         except Exception:
                             _scr_wd = ""
-                        self._watchdog_tick(_scr_wd)
+                        # **不带参数**（用户 12-29）：`_watchdog_tick(self)` 不接受参数，
+                        #   原来传了 `_scr_wd` → 每步 TypeError 被外层 except
+                        #   吞掉 → try 块后面所有兜底（统计上报/结算点击/
+                        #   准备按钮/邀请/继续游戏/番鸡/GPS）**全被跳过**。
+                        self._watchdog_tick()
                         self._qj_try_report(_gr)
                         # **重开局流程残留兜底**（用户 12-18 实测 16:46）：
                         # 三台其实都在 playing（对局中），但重开局流程还停在
