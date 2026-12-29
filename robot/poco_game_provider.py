@@ -226,6 +226,18 @@ class PocoGameProvider:
         #   Close tex=关闭按钮(通用）  pos=(0.756,0.162)
         "gps_panel": ["画布", "面板区", "IPGPSPanel"],
         "gps_close": ["画布", "面板区", "IPGPSPanel", "4", "Content", "Close"],
+        # **麻将 GPS「距离显示」弹窗**（用户 12-30 实测 01:05）：
+        #   綦江/荣昌 4 人局里弹窗节点是 `MJRoomPanel/GPS/GpsPanel`
+        #   （**不是**跑得快的 IPGPSPanel）→ 原来路径匹配 0 命中 →
+        #   弹窗永不关 → 界面未识别、手牌 0 张 → 机器人空转 →
+        #   看门狗二级自愈把 loop 停掉（实测 01:06 四台全停）。
+        #   弹窗子树里**没有 Close 节点** → 关闭方式 = 点右上角 GPS 切换按钮
+        #   （MJRoomPanel/Tops/CommonTops/TopRight/Gps/GPS，clickable=True）。
+        "gps_panel_mj": ["画布", "面板区", "麻将牌桌", "内容区",
+                         "房间面板管理", "房间面板", "GPS", "GpsPanel"],
+        "gps_toggle_mj": ["画布", "面板区", "麻将牌桌", "内容区",
+                          "房间面板管理", "房间面板", "Tops", "CommonTops",
+                          "TopRight", "Gps", "GPS"],
         # 闲1 / 闲2 的庄家标记（判断谁是庄）
         "ydr_banker_left": ["画布", "面板区", "YDRRoomPanel", "内容区",
                             "gameview", "identity", "left", "button",
@@ -1816,6 +1828,30 @@ class PocoGameProvider:
             c = self._node_center(n)
             if c is not None:
                 return c
+        return None
+
+    def gps_popup_close_center_mj(self, root: Optional[dict] = None):
+        """**麻将版** GPS「距离显示」弹窗关闭坐标（用户 12-30 实测 01:05）。
+
+        綦江/荣昌 4 人局弹窗是 `MJRoomPanel/GPS/GpsPanel`，子树里没有 Close
+        节点 → 关闭方式 = 点右上角 GPS 切换按钮（Tops/.../TopRight/Gps/GPS）。
+        Returns: 弹窗存在且找到 GPS 按钮 → (x, y)；否则 None。
+        """
+        root = root if root is not None else self._dump()
+        if not root:
+            return None
+        try:
+            if not self._find_by_path(root, self.PATHS["gps_panel_mj"]):
+                return None
+        except Exception:
+            return None
+        try:
+            for n in self._find_by_path(root, self.PATHS["gps_toggle_mj"]):
+                c = self._node_center(n)
+                if c is not None:
+                    return c
+        except Exception:
+            pass
         return None
 
     def button_center(self, name: str,

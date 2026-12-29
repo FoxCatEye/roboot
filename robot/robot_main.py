@@ -2053,6 +2053,17 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                     "WARNING",
                     "看门狗：已 %d 秒无动作 → 二级自愈（重启本机器人 loop）"
                     % int(idle))
+                # **发 auto_restart 信号让 UI 重启 loop**（用户 12-30 实测
+                #   01:06）：原来只 `self.stop()`，UI 那边没有任何重启 →
+                #   四台 loop 全停、牌局永远不动。UI 收到 auto_restart 会
+                #   走 `_auto_restart_robot` → 停止→启动（等同手动点按钮）。
+                try:
+                    if _HAS_QT:
+                        self.alert_signal.emit(
+                            "auto_restart",
+                            "看门狗：180 秒无动作 → 二级自愈（重启本机器人 loop）")
+                except Exception:
+                    pass
                 self.stop()
         except Exception as _e_wd:
             logger.debug("[看门狗] 异常：%s", _e_wd)

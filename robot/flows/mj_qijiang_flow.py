@@ -391,6 +391,17 @@ class QijiangFlow(object):
                                     self._invite_ts = time.time()
                                     self._emit_log(
                                         "INFO", "重开局邀请弹窗 → 点【确定】")
+                                    # **点完「确定」要上报「同意」**（用户 12-30
+                                    #   实测 00:53）：原来只点了按钮、没调
+                                    #   mark_agree_done → 调查员「已加入 1/4」
+                                    #   永远不涨 → 卡在 settle:settle 循环。
+                                    try:
+                                        _sch_iv = getattr(self, "scheduler", None)
+                                        if _sch_iv is not None:
+                                            _sch_iv.mark_again_done(self.robot.id)
+                                            _sch_iv.mark_agree_done(self.robot.id)
+                                    except Exception:
+                                        pass
                                     return None
                         except Exception as _e_iv:
                             logger.debug("[邀请] 处理异常：%s", _e_iv)
@@ -454,6 +465,16 @@ class QijiangFlow(object):
                         # 复用这次 dump，不额外增加一次控件树拉取。
                         _gc = (self.poco_game.gps_popup_close_center(_gr)
                                if _gr else None)
+                        # **麻将版 GPS「距离显示」弹窗**（用户 12-30 实测 01:05）：
+                        #   綦江/荣昌 4 人局弹窗是 MJRoomPanel/GPS/GpsPanel
+                        #   （不是跑得快的 IPGPSPanel）→ 原路径匹配 0 命中 →
+                        #   弹窗永不关 → 界面未识别、手牌 0 张 → 看门狗停 loop。
+                        #   关闭方式 = 点右上角 GPS 切换按钮。
+                        if _gc is None and _gr:
+                            try:
+                                _gc = self.poco_game.gps_popup_close_center_mj(_gr)
+                            except Exception:
+                                _gc = None
                         if _gc is not None:
                             _em = self._primary_emulator_index()
                             if _em is not None and self._click_at(
