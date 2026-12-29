@@ -968,6 +968,19 @@ class RobotManager:
             return False
         with self._turn_lock:
             self._mj_roles[robot_id] = role
+            # **参与者/身份变化 → 旧问询顺序作废**（用户 12-29 实测 4 人局）：
+            #   2 人局时定的 `_default_play_order`（robot_2 → robot_1）在切到
+            #   4 人局后不会重算 → 新加入的 robot_3 / robot_4 永远
+            #   「本机非问询目标」→ 真机（手机）看着像"识别不了"。
+            try:
+                _dflt = list(getattr(self, "_default_play_order", None) or [])
+                if _dflt and robot_id not in _dflt:
+                    self._default_play_order = []
+                    logger.info(
+                        "[顺序] 新成员 %s（%s）加入 → 清空旧顺序（%d 人）重算",
+                        robot_id, role, len(_dflt))
+            except Exception:
+                pass
         self._maybe_finalize_order()
         return True
 
@@ -1469,7 +1482,27 @@ class RobotManager:
             # → `_default_play_order` 永远是空 → 每次上报都重算一遍，
             # 每秒刷 5 条「无人报听，进入对局」，牌局一动不动。
             if getattr(self, "_default_play_order", None):
-                return
+                # **参与者变了 → 顺序作废重算**（用户 12-29 实测 4 人局）：
+                #   2 人局时定的 `_default_play_order` 在切到 4 人局后不会重算
+                #   → 新加入的 robot_3 / robot_4 永远「本机非问询目标」
+                #   → 真机（手机）看着像"识别不了"。
+                try:
+                    _parts = self._participants()
+                    if _parts and set(self._default_play_order) != set(_parts):
+                        _n0 = len(self._default_play_order)
+                        self._default_play_order = []
+                        # **身份也重新收**（人数/座位/庄家都可能变了）
+                        self._mj_roles = {}
+                        self._mj_order_gave_up = False
+                        self._mj_roles_ts = 0.0
+                        self._mj_dealer_ts = 0.0
+                        logger.info(
+                            "[顺序] 参与者变化（%d 人 → %d 人）→ 清空重算",
+                            _n0, len(_parts))
+                    else:
+                        return
+                except Exception:
+                    return
             if getattr(self, "_mj_order_gave_up", False):
                 return
             _need = set(self._exec)

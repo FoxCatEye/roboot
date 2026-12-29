@@ -567,6 +567,20 @@ class RongchangFlow(object):
                     #   门控2 仍每轮打「卡在问询顺序未就绪」并 return。
                     _order_ok = bool(getattr(self.scheduler,
                                              "_default_play_order", None))
+                    # **参与者变化 → 重算问询顺序**（用户 12-29 实测 4 人局）：
+                    #   2 人局定的顺序在切到 4 人局后不会重算 → robot_3/robot_4
+                    #   永远「非问询目标」。这里发现人数不一致就重算一次。
+                    if _order_ok:
+                        try:
+                            _parts_o = self.scheduler._participants()
+                            if (_parts_o and set(getattr(
+                                    self.scheduler, "_default_play_order", [])
+                                    or []) != set(_parts_o)):
+                                self.scheduler._maybe_finalize_order()
+                                _order_ok = bool(getattr(
+                                    self.scheduler, "_default_play_order", None))
+                        except Exception:
+                            pass
                     if (not _order_ok) and self._report_role_for_order():
                         self._emit_log_throttled(
                             "WARN",
