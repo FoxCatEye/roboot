@@ -300,6 +300,39 @@ def test_pdk_room_flow_clicks_prepare():
     assert "_pdk_ready_ts" in src, "准备点击要有节流时间戳"
 
 
+def test_pdk_finished_round_recorded():
+    """「本局结束」标记要记下局号（1.6.6：识别陈旧标记）。"""
+    import threading
+    from robot.manager import RobotManager
+    m = RobotManager.__new__(RobotManager)
+    m._turn_lock = threading.Condition()
+    m._pdk_finished = False
+    m._pdk_finished_by = ""
+    m._pdk_finished_round = None
+    assert m.pdk_finished_round() is None
+    m.pdk_mark_finished("r1", 1)
+    assert m.pdk_is_finished() is True
+    assert m.pdk_finished_round() == 1, m.pdk_finished_round()
+    m.pdk_reset_finished()
+    assert m.pdk_is_finished() is False
+    assert m.pdk_finished_round() is None
+
+
+def test_pdk_in_game_clears_stale_finished():
+    """_pdk_in_game 必须按局号清除陈旧「本局结束」标记（1.6.6）。
+
+    现象（用户 12-29）：点过「继续游戏」、画面已推进到下一局，但
+    `_pdk_finished` 还留着 → `_pdk_in_game()` 永远 False → 卡在「继续游戏」。
+    """
+    import inspect
+    from robot.robot_main import RobotLoop
+    src = inspect.getsource(RobotLoop._pdk_in_game)
+    assert "pdk_reset_finished" in src, "_pdk_in_game 要清除陈旧标记"
+    assert "pdk_finished_round" in src, "_pdk_in_game 要按局号识别陈旧标记"
+    src2 = inspect.getsource(RobotLoop._pdk_room_flow)
+    assert "pdk_reset_finished" in src2,         "点完【继续游戏】/【再来一局】后要清除「本局结束」标记"
+
+
 def main():
     tests = [
         test_registered,
@@ -319,6 +352,8 @@ def main():
         test_card_game_skips_mahjong_only_checks,
         test_card_game_ready_phase_enabled,
         test_pdk_room_flow_clicks_prepare,
+        test_pdk_finished_round_recorded,
+        test_pdk_in_game_clears_stale_finished,
     ]
     failed = 0
     for t in tests:

@@ -174,6 +174,9 @@ class RobotManager:
         self._pdk_pass_count = 0
         self._pdk_finished = False
         self._pdk_finished_by = ""
+        # 标记「本局结束」时的**局号**（用户 12-29）：用于识别陈旧标记
+        #   （已点过「继续游戏」、画面已到下一局，但 _pdk_finished 还留着）。
+        self._pdk_finished_round = None
         self._pdk_turn_gen = 0
         # **全局**问询失败轮次（用户 16:56）：
         #   1 轮 = 所有机器人都问询 1 次；
@@ -515,15 +518,20 @@ class RobotManager:
     # （实测 17:44 机器人1/2/3 同时首出）。
     # ------------------------------------------------------------------
 
-    def pdk_mark_finished(self, robot_id: str = "") -> None:
+    def pdk_mark_finished(self, robot_id: str = "",
+                          round_no=None) -> None:
         """标记跑得快本局结束（某家手牌出完）。
 
         用户需求（11-12）：「跑得快对局结束标志：1 家手牌出完」。
         标记后所有机器人停止出牌问询，转入结算流程。
+
+        round_no（用户 12-29）：记下**标记时的局号**，用于识别陈旧标记
+        （点过「继续游戏」、画面已到下一局，但标记还留着）。
         """
         with self._turn_lock:
             self._pdk_finished = True
             self._pdk_finished_by = robot_id or ""
+            self._pdk_finished_round = round_no
             self._turn_lock.notify_all()
         logger.info("[跑得快] 本局结束（%s 手牌出完）", robot_id or "-")
 
@@ -537,6 +545,12 @@ class RobotManager:
         with self._turn_lock:
             self._pdk_finished = False
             self._pdk_finished_by = ""
+            self._pdk_finished_round = None
+
+    def pdk_finished_round(self):
+        """标记「本局结束」时的局号（未标记返回 None）。"""
+        with self._turn_lock:
+            return getattr(self, "_pdk_finished_round", None)
 
     # ---- 跑得快：房间号（掉回大厅/茶馆后自动回房用，用户 12-17）----
     #

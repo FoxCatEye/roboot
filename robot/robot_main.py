@@ -1157,6 +1157,16 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                                     _sch.report_screen(self.robot.id, _pscr)
                             except Exception:
                                 pass
+                            # **点完「继续游戏」/「再来一局」→ 清除「本局结束」标记**
+                            #   （用户 12-29 实测：点了继续游戏、画面已到下一局，
+                            #    但 _pdk_finished 还留着 → _pdk_in_game() 永远 False
+                            #    → 流程卡在「继续游戏」）
+                            try:
+                                if _sch is not None and _pact in (
+                                        "continue", "again", "back"):
+                                    _sch.pdk_reset_finished()
+                            except Exception:
+                                pass
                             self._notify_siblings()
                             return None
                     self._emit_log_throttled(
@@ -6943,7 +6953,12 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
     def _pdk_in_game(self) -> bool:
         """当前是否处于跑得快的**牌局中**（有 PPDKRoomPanel 且有手牌）。
 
-        准备/结算/邀请界面走麻将通用流程，不进扑克出牌流程。
+        准备/结算/邀请界面走跑得快自己的结算/准备流程，不进扑克出牌流程。
+
+        **陈旧「本局结束」标记自愈**（用户 12-29 实测）：点过「继续游戏」、
+        画面已推进到下一局（局号变了），但 `_pdk_finished` 还留着 →
+        `_pdk_in_game()` 永远 False → 流程卡在「继续游戏」。
+        这里按**局号**识别陈旧标记并自动清除。
         """
         try:
             poco = getattr(self, "poco_game", None)
@@ -6954,15 +6969,7 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                 return False
             if not poco.pdk_is_card_game(root):
                 return False
-            # **本局已结束**（某家手牌出完）→ 不进扑克出牌流程，
-            # 交给重开局/结算流程处理（用户需求2）
-            try:
-                sch = getattr(self, "scheduler", None)
-                if sch is not None and sch.pdk_is_finished():
-                    return False
-            except Exception:
-                pass
-            # 结算/邀请弹窗优先（这些界面即使有 PPDK 也要走麻将流程）
+            # 结算/邀请/准备界面优先（这些界面不进扑克出牌流程）
             try:
                 scr = poco.detect_screen()
             except Exception:
@@ -6971,6 +6978,32 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
                        "bigsettle_invite", "bigsettle_noinvite",
                        "ready", "ready_done"):
                 return False
+            # **本局已结束**（某家手牌出完）→ 不进扑克出牌流程
+            try:
+                sch = getattr(self, "scheduler", None)
+                if sch is not None and sch.pdk_is_finished():
+                    # 局号变了 → 标记陈旧（新一局已开始）→ 清除
+                    _cur = None
+                    try:
+                        _cur, _tot = poco.pdk_round_no(root)
+                    except Exception:
+                        _cur = None
+                    _fin = None
+                    try:
+                        _fin = sch.pdk_finished_round()
+                    except Exception:
+                        _fin = None
+                    if _cur is not None and _fin is not None and _cur != _fin:
+                        sch.pdk_reset_finished()
+                        self._emit_log_throttled(
+                            "INFO",
+                            "跑得快：「本局结束」标记陈旧（局号 %s → %s）"
+                            "→ 已清除，进入第 %s 局" % (_fin, _cur, _cur),
+                            key="pdk_stale_finished", interval=10.0)
+                    else:
+                        return False
+            except Exception:
+                pass
             return True
         except Exception:
             return False
@@ -7203,7 +7236,14 @@ class RobotLoop(QThread if _HAS_QT else _QThreadBase):
             if sch is not None:
                 # 标记本局结束：让所有机器人停止出牌问询，转结算流程
                 try:
-                    sch.pdk_mark_finished(getattr(self.robot, "id", ""))
+                    # **记下标记时的局号**（用户 12-29）：用于识别陈旧标记
+                    _frnd = None
+                    try:
+                        if getattr(self, "poco_game", None) is not None:
+                            _frnd, _ftot = self.poco_game.pdk_round_no()
+                    except Exception:
+                        _frnd = None
+                    sch.pdk_mark_finished(getattr(self.robot, "id", ""), _frnd)
                 except Exception:
                     pass
                 try:

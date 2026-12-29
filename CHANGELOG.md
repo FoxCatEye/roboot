@@ -1,3 +1,41 @@
+## [1.6.6] - 2026-12-29
+
+### 修复：跑得快点过【继续游戏】后卡住（「本局结束」标记陈旧）
+
+#### 现象（用户 16:52:55 起）
+```
+16:52:54 [机器人2] 跑得快：本机手牌已出完 → 本局结束，通知全场停止出牌
+16:52:55 [机器人2] 跑得快：结算界面（settle_continue）→ 点击「继续游戏」
+16:52:55 [机器人1] 跑得快：结算界面（settle_continue）→ 点击「继续游戏」
+16:52:56 之后：每 800ms 只有 [诊断/dump来源] ← _pdk_in_game，没有任何动作
+```
+游戏实际已推进到下一局，但应用一直停在「继续游戏」。
+
+#### 根因
+1. 手牌出完 → `pdk_mark_finished()` 置 `_pdk_finished = True`；
+2. 点【继续游戏】后**没有人清除这个标记**（原来靠麻将 `_clear_melds()` 里
+   的 `pdk_reset_finished()`，跑得快独立后不再走那条路）；
+3. → `_pdk_in_game()` 里 `if sch.pdk_is_finished(): return False` **永远为真**
+   → 永远不进 `_pdk_step()` → 死循环空转。
+
+#### 修复
+1. `manager.pdk_mark_finished(robot_id, round_no=None)`：记下**标记时的局号**
+   （`_pdk_finished_round`），新增 `pdk_finished_round()` 访问器；
+   `pdk_reset_finished()` 一并清掉局号。
+2. `robot_main._pdk_check_finished()`：标记时传入 `poco.pdk_round_no()`。
+3. **`_pdk_room_flow()` 点完【继续游戏】/【再来一局】/【返回】后立即
+   `pdk_reset_finished()`**。
+4. **`_pdk_in_game()` 陈旧标记自愈**：先判结算/准备界面，再判
+   `pdk_is_finished()`；若当前局号 ≠ 标记局号 → 清标记并打日志
+   「跑得快：「本局结束」标记陈旧（局号 1 → 2）→ 已清除，进入第 2 局」。
+
+#### 测试
+- `test_pdk_project.py` 增至 **19 项**（新增 `test_pdk_finished_round_recorded`、
+  `test_pdk_in_game_clears_stale_finished`）。
+- 全量 50 个测试文件：**43 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.5 → 1.6.6**
+
 ## [1.6.5] - 2026-12-29
 
 ### 修复：切到跑得快后启动机器人无反应（房间准备界面没人点【准备】）
