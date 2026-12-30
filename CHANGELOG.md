@@ -1,3 +1,52 @@
+## [1.6.15] - 2026-12-30
+
+### 修复：荣昌麻将 2 人局 庄家轮换后卡在「门控2 问询顺序未就绪」死循环（报听状态没跟着清）
+
+#### 现象（11:05:33 起，11:09:38 看门狗把 loop 停掉）
+```
+11:05:33 [顺序] robot_2 身份变化 up → dealer → 清空重算
+11:05:33 [机器人2][庄对] 麻将默认问询顺序已设置（启动时收齐身份，身份=dealer）
+11:05:33 [机器人2][庄对] [门控2] 卡在问询顺序未就绪（_report_role_for_order=True）→ 本轮跳过
+11:05:33 有人报听，进入报听问询
+11:05:33 有人报听，进入报听问询（闲家优先，庄家不问）：robot_1
+… 之后每秒刷「有人报听，进入报听问询」+「门控2 卡在问询顺序未就绪」
+11:09:38 [机器人2] RobotLoop 结束 / [机器人1] RobotLoop 结束
+```
+现场查询：两台设备都在**换三张**界面（荣昌麻将2人 第4/4局 房号961594）。
+
+#### 根因（1.6.11 的「庄家轮换→清空顺序重算」只清了一半）
+`report_mj_role()` 身份变化时清了 `_default_play_order` + `_mj_roles`，
+**没清报听状态**（`_baoting_done` / `_baoting_has` / `_baoting_phase_active` 还是上一局的）：
+1. `_maybe_finalize_order` 每次都走 `elif _baoting_done: _has_baoting = bool(_has)` → True
+2. → `set_baoting_play_order(_roles)`：只设 `_turn_queue`（报听闲家优先），
+   **永远不设 `_default_play_order`**
+3. → 门控2 `_order_ok = bool(_default_play_order)` 恒 False →
+   `_report_role_for_order()` → `report_mj_role` → `_maybe_finalize_order` → 死循环。
+
+（非报听项目如綦江没有这条路径，所以只有荣昌系 2 人局踩到。）
+
+#### 修复
+`manager.py` 新增 `_reset_baoting_for_new_round()`：清
+`_baoting_check_pending / _baoting_has / _baoting_done / _baoting_reports /
+_baoting_dealer / _baoting_phase_active / _baoting_xianjia / _baoting_asked /
+_baoting_role_names`。
+在 **两处**「清空顺序重算」里一并调用：
+1. `report_mj_role()` 的「身份变化」分支
+2. `_maybe_finalize_order()` 的「参与者变化」分支
+
+#### 顺手做的系统性审计（用户要求）
+对 4 个麻将 flow 的**所有点击点**（`_click_at` / `_click_other_button` /
+`_try_continue_button`）做了「后面是否跟着状态上报」的自动审计：
+- 现已全部 OK；剩下 3 处没有上报的是 GPS 关闭 / 点击屏幕进入结算，不需要上报。
+- 审计出的同类漏报（1.6.13 邀请确定、1.6.14 准备+继续游戏）已在前面版本补上。
+
+#### 测试
+- `test_mj_order_rebuild.py` 增至 **5 项**（新增
+  `test_role_change_clears_baoting_state`）。
+- 全量 51 个测试文件：**44 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.14 → 1.6.15**
+
 ## [1.6.14] - 2026-12-30
 
 ### 修复：荣昌麻将 2 人局重开局卡在 `settle:ready`（准备/继续游戏兜底点了按钮但没上报）

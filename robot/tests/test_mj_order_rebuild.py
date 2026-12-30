@@ -97,6 +97,28 @@ def test_role_change_clears_order():
     assert not getattr(m, "_default_play_order", None),         "身份变化后旧顺序必须作废（否则问询顺序不再庄家优先）"
 
 
+def test_role_change_clears_baoting_state():
+    """庄家轮换清空顺序时，报听状态也要清（1.6.15）。
+
+    否则 _maybe_finalize_order 一直走「有人报听 → set_baoting_play_order」
+    （只设 _turn_queue，不设 _default_play_order）→ 门控2 恒 False → 死循环。
+    """
+    m, ids = _mgr(2)
+    m._mj_roles = {ids[0]: "up", ids[1]: "dealer"}
+    m._default_play_order = list(ids)
+    m._baoting_done = True
+    m._baoting_has = True
+    m._baoting_phase_active = True
+    m._baoting_check_pending = False
+    m.report_mj_role(ids[0], "dealer")          # robot_1 变庄家
+    assert not m._baoting_done and m._baoting_has is None,         "身份变化后报听状态必须清空"
+    assert not m._baoting_phase_active
+    m.report_mj_role(ids[1], "up")
+    order = list(getattr(m, "_default_play_order", None) or [])
+    assert order, "报听状态清掉后应能重建默认顺序"
+    assert order[0] == ids[0], order
+
+
 if __name__ == "__main__":
     _tests = [(k, v) for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

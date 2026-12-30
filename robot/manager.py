@@ -952,6 +952,32 @@ class RobotManager:
         with self._notify_cv:
             self._screen_reports = {}
 
+    def _reset_baoting_for_new_round(self) -> None:
+        """**新一局（庄家轮换）→ 报听状态作废**（用户 12-30 实测 11:05）。
+
+        1.6.11 的「身份变化 → 清空顺序重算」只清了 `_default_play_order`
+        和 `_mj_roles`，**没清报听状态**：
+          · `_baoting_done=True` / `_baoting_has=True` 还是上一局的；
+          · `_maybe_finalize_order` 每次都走「有人报听 → set_baoting_play_order」
+            → 只设 `_turn_queue`（报听闲家优先），**永远不设 `_default_play_order`**；
+          · 门控2 `_order_ok = bool(_default_play_order)` 恒 False →
+            每步刷「有人报听，进入报听问询」+「卡在问询顺序未就绪」→ 死循环。
+        所以清顺序时必须一并把报听状态清掉，让 `_maybe_finalize_order`
+        走「无人报听 → set_default_play_order」把顺序建起来。
+        """
+        try:
+            self._baoting_check_pending = False
+            self._baoting_has = None
+            self._baoting_done = False
+            self._baoting_reports = {}
+            self._baoting_dealer = ""
+            self._baoting_phase_active = False
+            self._baoting_xianjia = set()
+            self._baoting_asked = set()
+            self._baoting_role_names = {}
+        except Exception:
+            pass
+
     def report_mj_role(self, robot_id: str, role: str) -> bool:
         """上报本机的麻将身份（庄家/下家/对家/上家）。
 
@@ -977,6 +1003,9 @@ class RobotManager:
                 self._mj_order_gave_up = False
                 self._mj_roles_ts = 0.0
                 self._mj_dealer_ts = 0.0
+                # **报听状态一并清**（用户 12-30 实测 11:05）：否则荣昌系
+                #   会一直走「有人报听」分支，`_default_play_order` 永远建不起来。
+                self._reset_baoting_for_new_round()
                 logger.info("[顺序] %s 身份变化 %s → %s → 清空重算",
                             robot_id, _old_role, role)
             # **顺序是用不完整身份建的 → 补报后重算**（用户 12-29 实测）：
@@ -1522,6 +1551,8 @@ class RobotManager:
                         self._mj_order_gave_up = False
                         self._mj_roles_ts = 0.0
                         self._mj_dealer_ts = 0.0
+                        # 报听状态一并清（同身份变化分支）
+                        self._reset_baoting_for_new_round()
                         logger.info(
                             "[顺序] 参与者变化（%d 人 → %d 人）→ 清空重算",
                             _n0, len(_parts))
