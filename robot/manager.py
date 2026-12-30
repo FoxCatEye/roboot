@@ -2936,9 +2936,18 @@ class RobotManager:
         return True
 
     def mark_again_done(self, robot_id: str) -> bool:
-        """点完「再来一局」→ 其余机器人开始点「同意」。"""
+        """点完「再来一局」→ 其余机器人开始点「同意」。
+
+        **允许从 `settle` 直接跳到 `agree`**（用户 12-30 实测）：
+        界面是 `bigsettle_noinvite` / `bigsettle_invite` 时，`_step_settle`
+        的 `_skip_settle` 为 True → **不点「结算」、直接点「再来一局」** →
+        `mark_settle_done()` 从未被调用 → `_restart_phase` 还是 `settle` →
+        这里 `phase != PHASE_AGAIN` 返回 False → **状态机永远停在 settle**
+        （日志里「重开局流程：阶段=settle」刷屏，agree/ready/continue 全靠兜底）。
+        现在 `settle` 也接受：等价于「结算已做过」。
+        """
         with self._notify_cv:
-            if self._restart_phase != PHASE_AGAIN:
+            if self._restart_phase not in (PHASE_SETTLE, PHASE_AGAIN):
                 return False
             self._restart_phase = PHASE_AGREE
             # **发起者也计入完成**（用户 12-23 规则 6）：大局结算阶段 n/n =

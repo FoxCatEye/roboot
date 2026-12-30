@@ -1018,6 +1018,14 @@ class QijiangFlow(object):
             # ③-3 点「再来一局」，点完**立即**通知其他人点「同意」
             if self._click_settle_button("zailiayiju", "再来一局"):
                 self._reset_fail("again")
+                # **跳过「结算」点击时补一次 mark_settle_done**（用户 12-30）：
+                #   `_skip_settle`（bigsettle_noinvite/invite 界面）时上面没点
+                #   「结算」→ 阶段还是 settle → mark_again_done 会因
+                #   phase != again 返回 False → 状态机永远停在 settle。
+                try:
+                    sch.mark_settle_done(self.robot.id)
+                except Exception:
+                    pass
                 # mark_again_done 内部把阶段推到 agree + notify_all，
                 # 其他机器人随即被唤醒去点「同意」。
                 try:

@@ -1,3 +1,43 @@
+## [1.6.16] - 2026-12-30
+
+### 修复（系统性）：重开局状态机一直卡在 `settle` 阶段 → 后面全靠兜底
+
+#### 现象（稳定期统计 10:39–11:05）
+```
+单击「结算」/「已点「结算」，进入再来一局阶段」        0 次
+单击「再来一局」                                        8 次
+准备界面 → 点【准备】（run() 兜底）                     29 次
+结算面板(settle_continue) → 点【继续游戏】（run() 兜底）  70 次
+重开局流程：阶段=settle（本机点【结算】）                反复刷
+```
+→ **主状态机只到过 check / settle，从来没进过 again / agree / ready / continue**，
+后面全是 run() 的兜底在干活（这就是"稳定阶段很多靠兜底"的来源）。
+
+#### 根因
+`_step_settle` 里 `_skip_settle = _scr in (SCREEN_BIGSETTLE_NOINVITE, SCREEN_BIGSETTLE_INVITE)`
+为 True 时**不点「结算」直接点「再来一局」** → `sch.mark_settle_done()` 从未被调用
+→ `_restart_phase` 还是 `PHASE_SETTLE` → `mark_again_done()` 里
+`if self._restart_phase != PHASE_AGAIN: return False` → **阶段永远停在 settle**。
+
+#### 修复
+1. `manager.mark_again_done()`：`_restart_phase in (PHASE_SETTLE, PHASE_AGAIN)`
+   都接受（`settle` 等价于"结算已做过"）。
+2. 4 个麻将 flow 的「再来一局」点击处：先补一次 `sch.mark_settle_done(robot_id)`
+   再 `mark_again_done()`。
+
+#### 系统性审计结论（本轮）
+| 审计项 | 结果 |
+|---|---|
+| 4 个 flow 所有点击点后面是否跟状态上报 | ✅ 全部 OK（剩余 3 处是 GPS 关闭/点击屏幕，无需上报） |
+| 清空顺序时是否清报听状态 | ✅ 已修（1.6.15） |
+| 重开局阶段机能否推进 | ✅ 已修（1.6.16） |
+| 身份变化/参与者变化后的顺序重算 | ✅ 1.6.10–1.6.12 + 1.6.15 |
+
+#### 测试
+- 全量 51 个测试文件：**44 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.15 → 1.6.16**
+
 ## [1.6.15] - 2026-12-30
 
 ### 修复：荣昌麻将 2 人局 庄家轮换后卡在「门控2 问询顺序未就绪」死循环（报听状态没跟着清）
