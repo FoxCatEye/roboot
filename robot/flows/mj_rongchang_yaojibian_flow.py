@@ -373,6 +373,18 @@ class YaojibianFlow(object):
                                     self._ready_ts = time.time()
                                     self._emit_log(
                                         "INFO", "准备界面 → 点【准备】")
+                                    # **点完【准备】要上报**（用户 12-30 实测
+                                    #   10:26）：原来只点了按钮、没调
+                                    #   mark_ready/mark_ready_done → 调查员
+                                    #   settle:ready 永远 1/2 → 卡在 ready 循环
+                                    #   （游戏其实已进换三张）。
+                                    try:
+                                        _sch_r = getattr(self, "scheduler", None)
+                                        if _sch_r is not None:
+                                            _sch_r.mark_ready(self.robot.id)
+                                            _sch_r.mark_ready_done(self.robot.id)
+                                    except Exception:
+                                        pass
                                     return None
                         except Exception as _e_rd:
                             logger.debug("[准备] 兜底点击异常：%s", _e_rd)
@@ -439,6 +451,14 @@ class YaojibianFlow(object):
                                         "结算面板(%s) → 点【继续游戏】"
                                         % (self.poco_game.detect_screen(_gr)
                                            or "?"))
+                                    # **点完【继续游戏】要上报**（用户 12-30）：
+                                    #   调查员靠 `_continue_ready` 判「已完成」。
+                                    try:
+                                        _sch_c = getattr(self, "scheduler", None)
+                                        if _sch_c is not None:
+                                            _sch_c.mark_continue_done(self.robot.id)
+                                    except Exception:
+                                        pass
                                     return None
                         except Exception as _e_cn:
                             logger.debug("[结算] 继续游戏异常：%s", _e_cn)
