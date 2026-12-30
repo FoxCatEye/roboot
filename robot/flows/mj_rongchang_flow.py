@@ -1131,7 +1131,11 @@ class RongchangFlow(object):
                     self._emit_log_throttled(
                         "INFO", "已准备，等待其他机器人",
                         key="wait_ready2", interval=5.0)
-                    self._wait_for_check()
+                    # **前置阶段（准备/换三张/定缺）不能阻塞等通知**（用户 12-30 实测 12:24）：
+                    #   定向问询时 `_notify_target` 指向别人 → `wait_for_check` 立刻返回 False
+                    #   → 死循环且永远不再检查画面 → 错过「换三张确定」。改为直接返回，
+                    #   下一步重新看界面（与其它前置分支一致）。
+                    pass  # 不阻塞：下一步重新检测前置阶段
                 return None
 
             # **点「准备」之前先关 GPS 弹窗**（用户 11-13）：
@@ -1769,14 +1773,22 @@ class RongchangFlow(object):
                         self._emit_log_throttled(
                             "INFO", "前置阶段：已准备，等待其他机器人",
                             key="wait_ready", interval=10.0)
-                        self._wait_for_check()
+                        # **前置阶段（准备/换三张/定缺）不能阻塞等通知**（用户 12-30 实测 12:24）：
+                        #   定向问询时 `_notify_target` 指向别人 → `wait_for_check` 立刻返回 False
+                        #   → 死循环且永远不再检查画面 → 错过「换三张确定」。改为直接返回，
+                        #   下一步重新看界面（与其它前置分支一致）。
+                        pass  # 不阻塞：下一步重新检测前置阶段
                     return True
                 if screen == self.SCREEN_READY:
                     if getattr(self, "_ready_done_flag", False):
                         self._emit_log_throttled(
                             "INFO", "前置阶段：已准备，等待其他机器人",
                             key="wait_ready", interval=5.0)
-                        self._wait_for_check()
+                        # **前置阶段（准备/换三张/定缺）不能阻塞等通知**（用户 12-30 实测 12:24）：
+                        #   定向问询时 `_notify_target` 指向别人 → `wait_for_check` 立刻返回 False
+                        #   → 死循环且永远不再检查画面 → 错过「换三张确定」。改为直接返回，
+                        #   下一步重新看界面（与其它前置分支一致）。
+                        pass  # 不阻塞：下一步重新检测前置阶段
                         return True
                     # **先关 GPS 弹窗**（用户 11-12）：
                     # 再来一局/同意后所有玩家都会弹 GPS 授权框，
@@ -1857,7 +1869,11 @@ class RongchangFlow(object):
                     self._emit_log_throttled(
                         "INFO", "前置阶段：已准备，等待其他机器人",
                         key="wait_ready", interval=10.0)
-                    self._wait_for_check()
+                    # **前置阶段（准备/换三张/定缺）不能阻塞等通知**（用户 12-30 实测 12:24）：
+                    #   定向问询时 `_notify_target` 指向别人 → `wait_for_check` 立刻返回 False
+                    #   → 死循环且永远不再检查画面 → 错过「换三张确定」。改为直接返回，
+                    #   下一步重新看界面（与其它前置分支一致）。
+                    pass  # 不阻塞：下一步重新检测前置阶段
                 return True
 
             # ①-b 准备界面（有准备按钮）→ 点它
@@ -1868,7 +1884,11 @@ class RongchangFlow(object):
                     self._emit_log_throttled(
                         "INFO", "前置阶段：已准备，等待其他机器人",
                         key="wait_ready", interval=5.0)
-                    self._wait_for_check()
+                    # **前置阶段（准备/换三张/定缺）不能阻塞等通知**（用户 12-30 实测 12:24）：
+                    #   定向问询时 `_notify_target` 指向别人 → `wait_for_check` 立刻返回 False
+                    #   → 死循环且永远不再检查画面 → 错过「换三张确定」。改为直接返回，
+                    #   下一步重新看界面（与其它前置分支一致）。
+                    pass  # 不阻塞：下一步重新检测前置阶段
                     return True
                 if self._click_other_button("zhunbei", "准备",
                                             region_rect=self._ready_area()):
@@ -1914,7 +1934,11 @@ class RongchangFlow(object):
                     self._emit_log_throttled(
                         "INFO", "前置阶段：已换三张，等待其他机器人",
                         key="wait_exchange", interval=5.0)
-                    self._wait_for_check()
+                    # **前置阶段（准备/换三张/定缺）不能阻塞等通知**（用户 12-30 实测 12:24）：
+                    #   定向问询时 `_notify_target` 指向别人 → `wait_for_check` 立刻返回 False
+                    #   → 死循环且永远不再检查画面 → 错过「换三张确定」。改为直接返回，
+                    #   下一步重新看界面（与其它前置分支一致）。
+                    pass  # 不阻塞：下一步重新检测前置阶段
                     return True
                 self._emit_log("INFO", "前置阶段：换三张界面")
                 self._step_exchange()
