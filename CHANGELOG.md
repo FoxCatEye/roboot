@@ -1,3 +1,33 @@
+## [1.6.19] - 2026-12-31
+
+### 修复：换电脑运行「刷新」出不来运行中的模拟器（只认 MuMu 的写死路径）
+
+#### 现象（用户 12-31）
+把打包版（1.6.18）拿到其他电脑运行，「刷新」出 0 个实例，看不到运行中的模拟器。
+
+#### 根因
+`EmulatorManager.refresh()` 只调 `MuMuManager.exe info -v all` 拿实例列表，
+路径来自 `config/app_config.json` 的 `mumu.*`（开发机上的绝对路径
+`D:\MuMu Player 12\...`）。换电脑后路径不存在（或者对方用的根本不是 MuMu）
+→ 调用失败 → 实例列表为空。
+
+#### 修复
+1. `services/emulator_manager.py` 新增 **`_merge_adb_emulators()`**：
+   用 `adb devices` 扫运行中的模拟器（**不依赖 MuMu**）——
+   - `127.0.0.1:端口` / `localhost:端口` / `emulator-XXXX` 且状态为 `device`
+   - 索引：MuMu 12 端口 `16384 + 32*i` → 反推 i（16736→11、16832→14，兼容现有绑定）；
+     其他模拟器用端口号当索引；`emulator-5554` → 5554
+   - 已被 MuMuManager 收录的 serial 不重复添加
+2. `connect()`：`emulator-XXXX`（adb 已直连）直接标记已连接
+3. `services/mumu_paths.py` + `main.py`：启动时自动探测 MuMu 安装路径
+   （常见目录 / 注册表 / 盘符扫描），找不到就保持原值
+
+#### 测试
+- 新增 `robot/tests/test_adb_emulator_scan.py`（5 项）。
+- 全量 52 个测试文件：**45 通过 / 7 失败**（失败均为 HEAD 上已知项）。
+
+**版本号：1.6.18 → 1.6.19**
+
 ## [1.6.18] - 2026-12-31
 
 ### 正式版：綦江/荣昌麻将 全链路稳定性修复（1.6.1 → 1.6.17 汇总）

@@ -166,6 +166,16 @@ class EmulatorManager:
         except Exception as e:
             logger.error(f"Failed to refresh emulator instances: {e}")
 
+        # **adb 实例扫描**（用户 12-31）：不依赖 MuMu。
+        #   打包版换电脑后 mumu.* 路径不存在（或对方用的根本不是 MuMu）→
+        #   MuMuManager 调不起来 → 刷新 0 个实例。
+        #   这里直接把 adb devices 里处于 device 状态的模拟器收进来：
+        #     127.0.0.1:端口 / localhost:端口 / emulator-XXXX
+        try:
+            self._merge_adb_emulators(instances)
+        except Exception as e:
+            logger.warning("adb 扫描模拟器失败：%s", e)
+
         # 真机独立合并：模拟器查询失败也要能发现真机
         try:
             self._merge_phones(instances)
@@ -175,6 +185,66 @@ class EmulatorManager:
         self._unauthorized_phones = {}
         self.instances = instances
         return list(self.instances.values())
+
+    def _merge_adb_emulators(self, instances):
+        """用 `adb devices` 扫出运行中的模拟器（不依赖 MuMu，换模拟器也能用）。
+
+        用户 12-31：打包版到其他电脑，config 里的 mumu.* 是开发机路径
+        （或者对方用的根本不是 MuMu）→ MuMuManager 调不起来 → 刷新 0 个实例。
+        这里直接把 adb 里处于 device 状态的模拟器 serial 收进来：
+          · 127.0.0.1:端口 / localhost:端口  → adb_port = 端口
+          · emulator-XXXX                     → adb_port = None（adb 已直连）
+        索引：
+          · MuMu 12 的端口 = 16384 + 32*i → 反推出 i（与 MuMuManager 的 index 一致）
+          · 其他模拟器用端口号当索引（唯一、稳定）
+          · emulator-XXXX 用 XXXX
+        已被 MuMuManager 收录的 serial 不重复添加。
+        """
+        try:
+            devs = self.adb.devices(detailed=True)
+        except Exception as e:
+            logger.debug("adb devices 失败：%s", e)
+            return
+        known = set()
+        for _inst in instances.values():
+            _ser = getattr(_inst, "serial", None)
+            if _ser:
+                known.add(_ser)
+        for d in devs or []:
+            serial = str(d.get("serial", "") or "")
+            state = str(d.get("state", "") or "")
+            if not serial or state != "device":
+                continue
+            is_tcp = serial.startswith("127.0.0.1:") or serial.startswith("localhost:")
+            is_emu = serial.startswith("emulator-")
+            if not (is_tcp or is_emu):
+                continue
+            if serial in known:
+                continue
+            port = None
+            idx = None
+            if is_tcp:
+                try:
+                    port = int(serial.split(":")[-1])
+                except Exception:
+                    port = None
+                if port and 16384 <= port < 16384 + 32 * 64 and (port - 16384) % 32 == 0:
+                    idx = (port - 16384) // 32          # MuMu 12：16384 + 32*i
+                elif port:
+                    idx = port                          # 其他模拟器：端口当索引
+            else:
+                try:
+                    idx = int(serial.split("-")[-1])
+                except Exception:
+                    idx = None
+            if idx is None or idx in instances:
+                continue
+            inst = EmulatorInstance(idx, "模拟器(%s)" % serial, port, None,
+                                    "start_finished")
+            inst.serial = serial
+            instances[idx] = inst
+            logger.info("[adb扫描] 发现运行中的模拟器：%s（index=%s）",
+                        serial, idx)
 
     def _merge_phones(self, instances):
         """把 USB 直连的真机并入 instances（索引为负数）。
@@ -306,6 +376,15 @@ class EmulatorManager:
                 self._prewarm_scrcpy(inst.serial)
             else:
                 logger.warning("真机 %s 未就绪（USB 未授权或已拔出）", inst.serial)
+            return ok
+        # **adb 扫描到的 emulator-XXXX**：adb 已直连，无需 adb connect
+        if not inst.adb_port and str(getattr(inst, "serial", "") or "").startswith("emulator-"):
+            ok = self.adb.is_connected(inst.serial)
+            if ok:
+                inst.connected = True
+                inst.display_id = None
+                inst.touch_device = None
+                self._prewarm_scrcpy(inst.serial)
             return ok
         if not inst.adb_port:
             return False

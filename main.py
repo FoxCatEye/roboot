@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtGui import QIcon
 
-from config.app_config import get, base_dir, full_path
+from config.app_config import get, set_val, base_dir, full_path
 from core.adb_wrapper import ADBWrapper
 from core.screenshot_service import ScreenshotService
 from core.cv_matcher import CVMatcher
@@ -117,6 +117,20 @@ def main():
 
     adb_path = get("mumu.adb_path")
     manager_path = get("mumu.manager_path")
+    # **换电脑 / MuMu 装在其他路径 → 自动探测**（用户 12-31）：
+    #   打包版 config 里是开发机的绝对路径，换电脑后不存在 →
+    #   MuMuManager 调不起来 → 刷新 0 个实例。
+    try:
+        from services import mumu_paths as _mp
+        _mgr2, _adb2 = _mp.resolve(manager_path, adb_path)
+        if _mgr2 and _mgr2 != manager_path:
+            manager_path = _mgr2
+            set_val("mumu.manager_path", _mgr2)
+        if _adb2 and _adb2 != adb_path:
+            adb_path = _adb2
+            set_val("mumu.adb_path", _adb2)
+    except Exception as _e_mp:
+        logger.debug("MuMu 路径自动探测失败：%s", _e_mp)
     target_w = get("target_resolution.width", 1920)
     target_h = get("target_resolution.height", 1080)
     threshold = get("template.match_threshold", 0.8)
